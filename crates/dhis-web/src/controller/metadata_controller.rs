@@ -80,6 +80,15 @@ pub const GIST_TYPES: &[&str] = &[
     "relationshipType",
     "program",
     "trackedEntityAttribute",
+    "predictor",
+    "predictorGroup",
+    "dataEntryForm",
+    "dataApprovalLevel",
+    "dataApprovalWorkflow",
+    "dataSetNotificationTemplate",
+    "programNotificationTemplate",
+    "externalMapLayer",
+    "validationRuleGroup",
 ];
 
 pub fn routes() -> Router<Arc<AppState>> {

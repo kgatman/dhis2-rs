@@ -1336,3 +1336,273 @@ methods = ["GET", "HEAD"]
 path = "/api/trackedEntityAttributes/{uid}/{property}/gist"
 backend = "rust"
 note = "TrackedEntityTypeController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictors"
+backend = "rust"
+note = "PredictorController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictors/gist"
+backend = "rust"
+note = "PredictorController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictors/{uid}"
+backend = "rust"
+note = "PredictorController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictors/{uid}/gist"
+backend = "rust"
+note = "PredictorController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictors/{uid}/{property}/gist"
+backend = "rust"
+note = "PredictorController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictorGroups"
+backend = "rust"
+note = "PredictorGroupController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictorGroups/gist"
+backend = "rust"
+note = "PredictorGroupController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictorGroups/{uid}"
+backend = "rust"
+note = "PredictorGroupController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictorGroups/{uid}/gist"
+backend = "rust"
+note = "PredictorGroupController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictorGroups/{uid}/{property}/gist"
+backend = "rust"
+note = "PredictorGroupController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataEntryForms"
+backend = "rust"
+note = "DataEntryFormController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataEntryForms/gist"
+backend = "rust"
+note = "DataEntryFormController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataEntryForms/{uid}"
+backend = "rust"
+note = "DataEntryFormController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataEntryForms/{uid}/gist"
+backend = "rust"
+note = "DataEntryFormController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataEntryForms/{uid}/{property}/gist"
+backend = "rust"
+note = "DataEntryFormController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalLevels"
+backend = "rust"
+note = "DataApprovalLevelController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalLevels/gist"
+backend = "rust"
+note = "DataApprovalLevelController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalLevels/{uid}"
+backend = "rust"
+note = "DataApprovalLevelController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalLevels/{uid}/gist"
+backend = "rust"
+note = "DataApprovalLevelController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalLevels/{uid}/{property}/gist"
+backend = "rust"
+note = "DataApprovalLevelController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalWorkflows"
+backend = "rust"
+note = "DataApprovalWorkflowController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalWorkflows/gist"
+backend = "rust"
+note = "DataApprovalWorkflowController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalWorkflows/{uid}"
+backend = "rust"
+note = "DataApprovalWorkflowController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalWorkflows/{uid}/gist"
+backend = "rust"
+note = "DataApprovalWorkflowController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalWorkflows/{uid}/{property}/gist"
+backend = "rust"
+note = "DataApprovalWorkflowController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSetNotificationTemplates"
+backend = "rust"
+note = "DataSetNotificationTemplateController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSetNotificationTemplates/gist"
+backend = "rust"
+note = "DataSetNotificationTemplateController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSetNotificationTemplates/{uid}"
+backend = "rust"
+note = "DataSetNotificationTemplateController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSetNotificationTemplates/{uid}/gist"
+backend = "rust"
+note = "DataSetNotificationTemplateController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSetNotificationTemplates/{uid}/{property}/gist"
+backend = "rust"
+note = "DataSetNotificationTemplateController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programNotificationTemplates"
+backend = "rust"
+note = "ProgramNotificationTemplateController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programNotificationTemplates/gist"
+backend = "rust"
+note = "ProgramNotificationTemplateController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programNotificationTemplates/{uid}"
+backend = "rust"
+note = "ProgramNotificationTemplateController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programNotificationTemplates/{uid}/gist"
+backend = "rust"
+note = "ProgramNotificationTemplateController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programNotificationTemplates/{uid}/{property}/gist"
+backend = "rust"
+note = "ProgramNotificationTemplateController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/externalMapLayers"
+backend = "rust"
+note = "ExternalMapLayerController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/externalMapLayers/gist"
+backend = "rust"
+note = "ExternalMapLayerController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/externalMapLayers/{uid}"
+backend = "rust"
+note = "ExternalMapLayerController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/externalMapLayers/{uid}/gist"
+backend = "rust"
+note = "ExternalMapLayerController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/externalMapLayers/{uid}/{property}/gist"
+backend = "rust"
+note = "ExternalMapLayerController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRuleGroups"
+backend = "rust"
+note = "ValidationRuleGroupController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRuleGroups/gist"
+backend = "rust"
+note = "ValidationRuleGroupController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRuleGroups/{uid}"
+backend = "rust"
+note = "ValidationRuleGroupController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRuleGroups/{uid}/gist"
+backend = "rust"
+note = "ValidationRuleGroupController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRuleGroups/{uid}/{property}/gist"
+backend = "rust"
+note = "ValidationRuleGroupController#getObjectPropertyGist"

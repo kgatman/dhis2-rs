@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2887 | 0 | 216 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2842 | 0 | 261 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -558,6 +558,19 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   starts). Rust writes the usual `CONSTANT`. Restart Java and compare again.
 - Evidence: `corpus/phase2/programs-attributes-{objects,lists,gist}.jsonl` (1506 cases, four
   users) and all other corpora, `ci/e2e/compare-java.sh`.
+
+## Predictors, forms, approval, notification templates, map layers (session 4)
+
+- `predictors`, `predictorGroups`, `dataEntryForms`, `dataApprovalLevels`, `dataApprovalWorkflows`,
+  `dataSetNotificationTemplates`, `programNotificationTemplates`, `externalMapLayers` and
+  `validationRuleGroups`: 45 new routes. None of their Java controllers overrides a read handler.
+- The enums of `ExternalMapLayer` are Java-serialized objects in the database; their name is read in
+  SQL (`gist::plan::serialized_enum`). Filters and orders on them go to Java.
+- `DataApprovalLevel.orgUnitLevelName` is transient and never written by these endpoints.
+- Goes to Java, which answers 400: Gist `access` or `sharing` of the types without a sharing column,
+  and a single predictor in Gist with its default fields.
+- Evidence: `corpus/phase2/planning-types-{objects,lists,gist}.jsonl` (2030 cases, four users) and
+  all other corpora, `ci/e2e/compare-java.sh`.
 
 ## Next tasks (session 4)
 

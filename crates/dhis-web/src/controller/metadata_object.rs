@@ -239,8 +239,10 @@ fn column_type(p: &Property, entity: &Entity) -> Result<(String, ColumnType), No
     let col = m.column.clone().ok_or(NotPorted("no column"))?;
     if p.property_type.name() == "CONSTANT" {
         return match m.hibernate_type.as_deref() {
-            Some("enum-string") => Ok((col, ColumnType::Text)),
-            _ => Err(NotPorted("enum mapping")),
+            Some("enum-string") => Ok((format!("e.{col}"), ColumnType::Text)),
+            _ => dhis_query::gist::plan::serialized_enum(entity, p, "e")
+                .map(|name| (name, ColumnType::Text))
+                .ok_or(NotPorted("enum mapping")),
         };
     }
     let ty = match p.klass.as_deref() {
@@ -753,6 +755,15 @@ fn translated_label(simple_name: &str, name: &str) -> Option<(&'static str, &'st
         ("Program", "displayEventLabel") => ("EVENT_LABEL", "eventLabel"),
         ("Program", "displayEventsLabel") => ("EVENTS_LABEL", "eventsLabel"),
         ("ProgramRuleAction", "displayContent") => ("CONTENT", "content"),
+        (
+            "DataSetNotificationTemplate" | "ProgramNotificationTemplate",
+            "displayMessageTemplate",
+        ) => ("MESSAGE_TEMPLATE", "messageTemplate"),
+        (
+            "DataSetNotificationTemplate" | "ProgramNotificationTemplate",
+            "displaySubjectTemplate",
+        ) => ("SUBJECT_TEMPLATE", "subjectTemplate"),
+        ("ExternalMapLayer", "displayAttribution") => ("ATTRIBUTION", "attribution"),
         ("TrackedEntityType", "displayTrackedEntityTypesLabel") => {
             ("TRACKED_ENTITY_TYPES_LABEL", "trackedEntityTypesLabel")
         }
@@ -892,6 +903,8 @@ fn class_override(
                 kind: CollectionKind::Refs,
             })
         }
+        // transient: set only while the approval service resolves levels
+        ("DataApprovalLevel", "orgUnitLevelName") => None,
         // CategoryOption: no aggregation type unless query modifiers (never set here)
         ("CategoryOption", "aggregationType" | "totalAggregationType") => None,
         ("CategoryOption", "hasAggregationType") => {

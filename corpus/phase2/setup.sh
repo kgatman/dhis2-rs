@@ -482,3 +482,69 @@ if ! trigram; then
   for _ in $(seq 60); do trigram && break; sleep 1; done
   trigram || { echo "no trigram index" >&2; exit 1; }
 fi
+
+# Predictors, data entry forms, data approval, notification templates, external map layers and
+# validation rule groups (corpus/phase2/planning-types*.jsonl): one object of each kind with
+# everything set and one nearly empty.
+planning=$(python3 - <<'PY'
+import json
+def sh(public, user=None, group=None):
+    return {"public": public, "users": {"Crp0User001": {"id": "Crp0User001", "access": user}} if user else {},
+            "userGroups": {"Crp0Grp0001": {"id": "Crp0Grp0001", "access": group}} if group else {}}
+def tr(**kv): return [{"property": k, "locale": "fr", "value": v} for k, v in kv.items()]
+ref = lambda i: {"id": i}
+ids = lambda *a: [ref(i) for i in a]
+expr = lambda e, d, **kv: dict({"expression": e, "description": d, "missingValueStrategy": "NEVER_SKIP", "slidingWindow": False}, **kv)
+m = {
+  "predictors": [
+    {"id": "Crp0Pred001", "name": "Corpus predictor 1", "shortName": "CPr 1", "code": "CORPUS_PRED", "description": "Predicts \"more\"",
+     "generator": expr("#{Crp0DEl0000} * 1.1", "Generator", translations=tr(DESCRIPTION="Générateur"), slidingWindow=True),
+     "sampleSkipTest": expr("#{Crp0DEl0000} < 1", "Skip", missingValueStrategy="SKIP_IF_ALL_VALUES_MISSING"),
+     "output": ref("Crp0DEl0001"), "periodType": "Monthly", "organisationUnitDescendants": "SELECTED", "sequentialSampleCount": 3, "annualSampleCount": 2,
+     "sequentialSkipCount": 1, "organisationUnitLevels": ids("Crp0OULv001", "Crp0OULv002"), "predictorGroups": [], "translations": tr(NAME="Prédicteur", SHORT_NAME="Préd", DESCRIPTION="décrit")},
+    {"id": "Crp0Pred002", "name": "Corpus predictor 2", "shortName": "CPr 2", "generator": expr("1", "One"), "output": ref("Crp0DEl0001"),
+     "periodType": "Weekly", "organisationUnitDescendants": "DESCENDANTS", "sequentialSampleCount": 0, "annualSampleCount": 0, "organisationUnitLevels": [], "predictorGroups": []}],
+  "predictorGroups": [
+    {"id": "Crp0PrGr001", "name": "Corpus predictor group 1", "code": "CORPUS_PRG", "description": "Group", "predictors": ids("Crp0Pred001", "Crp0Pred002"),
+     "sharing": sh("r-------"), "translations": tr(NAME="Groupe de prédicteurs")},
+    {"id": "Crp0PrGr002", "name": "Corpus predictor group 2", "sharing": sh("--------")}],
+  "dataApprovalLevels": [
+    {"id": "Crp0DALv001", "name": "Corpus approval level 1", "code": "CORPUS_DAL", "level": 1, "orgUnitLevel": 1, "sharing": sh("r-------"),
+     "translations": tr(NAME="Niveau d'approbation")},
+    {"id": "Crp0DALv002", "name": "Corpus approval level 2", "level": 2, "orgUnitLevel": 2, "sharing": sh("--------", user="r-------")}],
+  "dataApprovalWorkflows": [
+    {"id": "Crp0DAWf001", "name": "Corpus workflow 1", "code": "CORPUS_DAW", "periodType": "Monthly", "categoryCombo": ref("Crp0CCmb002"),
+     "dataApprovalLevels": ids("Crp0DALv001", "Crp0DALv002"), "sharing": sh("r-------"), "translations": tr(NAME="Flux d'approbation")},
+    {"id": "Crp0DAWf002", "name": "Corpus workflow 2", "periodType": "Weekly", "sharing": sh("--------")}],
+  "dataSetNotificationTemplates": [
+    {"id": "Crp0DSNT001", "name": "Corpus data set template 1", "code": "CORPUS_DSNT", "messageTemplate": "Data set V{data_set_name} \"done\"",
+     "subjectTemplate": "Subject", "dataSetNotificationTrigger": "SCHEDULED_DAYS", "relativeScheduledDays": -2, "notificationRecipient": "USER_GROUP",
+     "recipientUserGroup": ref("Crp0Grp0001"), "sendStrategy": "SINGLE_NOTIFICATION", "deliveryChannels": ["SMS", "EMAIL"],
+     "notifyUsersInHierarchyOnly": True, "notifyParentOrganisationUnitOnly": False, "dataSets": ids("Crp0DSet010", "Crp0DSet011"),
+     "translations": tr(NAME="Modèle", MESSAGE_TEMPLATE="Jeu terminé", SUBJECT_TEMPLATE="Sujet")},
+    {"id": "Crp0DSNT002", "name": "Corpus data set template 2", "messageTemplate": "Done", "dataSetNotificationTrigger": "DATA_SET_COMPLETION",
+     "notificationRecipient": "ORGANISATION_UNIT_CONTACT"}],
+  "programNotificationTemplates": [
+    {"id": "Crp0PNTm001", "name": "Corpus program template 1", "code": "CORPUS_PNT", "messageTemplate": "Program V{program_name} \"done\"",
+     "subjectTemplate": "Subject", "notificationTrigger": "SCHEDULED_DAYS_DUE_DATE", "relativeScheduledDays": 3, "notificationRecipient": "USER_GROUP",
+     "recipientUserGroup": ref("Crp0Grp0001"), "deliveryChannels": ["SMS", "EMAIL"], "notifyUsersInHierarchyOnly": True,
+     "notifyParentOrganisationUnitOnly": True, "sendRepeatable": True, "translations": tr(NAME="Modèle", MESSAGE_TEMPLATE="Terminé", SUBJECT_TEMPLATE="Sujet")},
+    {"id": "Crp0PNTm002", "name": "Corpus program template 2", "messageTemplate": "Done", "notificationTrigger": "COMPLETION",
+     "notificationRecipient": "PROGRAM_ATTRIBUTE", "recipientProgramAttribute": ref("Crp0TEA0000")}],
+  "externalMapLayers": [
+    {"id": "Crp0EMLy001", "name": "Corpus map layer 1", "code": "CORPUS_EML", "description": "Layer \"one\"", "mapService": "WMS", "url": "https://example.org/wms?a=1&b=2",
+     "attribution": "Corpus <maps>", "layers": "a,b", "imageFormat": "PNG", "mapLayerPosition": "BASEMAP", "legendSetUrl": "https://example.org/legend",
+     "sharing": sh("r-------"), "translations": tr(NAME="Couche", DESCRIPTION="décrite", ATTRIBUTION="Cartes")},
+    {"id": "Crp0EMLy002", "name": "Corpus map layer 2", "mapService": "XYZ", "url": "https://example.org/{z}/{x}/{y}", "imageFormat": "JPG",
+     "mapLayerPosition": "OVERLAY", "sharing": sh("--------")}],
+  "validationRules": [
+    {"id": "Crp0VRul00%d" % i, "name": "Corpus validation rule %d" % i, "shortName": "CVR %d" % i, "operator": "less_than_or_equal_to", "importance": "HIGH",
+     "periodType": "Monthly", "leftSide": expr("#{Crp0DEl0000}", "Left"), "rightSide": expr("10", "Right")} for i in (1, 2)],
+  "validationRuleGroups": [
+    {"id": "Crp0VRGr001", "name": "Corpus validation group 1", "code": "CORPUS_VRG", "description": "Group", "validationRules": ids("Crp0VRul001", "Crp0VRul002"),
+     "sharing": sh("r-------"), "translations": tr(NAME="Groupe de validation")},
+    {"id": "Crp0VRGr002", "name": "Corpus validation group 2", "sharing": sh("--------")}]}
+print(json.dumps(m))
+PY
+)
+post "$planning"
