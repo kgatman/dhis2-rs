@@ -474,3 +474,18 @@ reason = "OrganisationUnit#users and UserRole#members are HashSets of entities, 
 key = "userRoles.users"
 paths = ["/api/me", "/api/programs"]
 reason = "OrganisationUnit#users and UserRole#members are HashSets of entities, whose order has no meaning. Known difference: Java's order was stable in nine measurements (three cache clears), Rust writes the rows in the order of the database."
+
+[[unordered]]
+key = "authorities"
+paths = ["/api/users"]
+reason = "UserRole#authorities is a HashSet<String>, see `/api/userRoles` (measured here: on unchanged rows the list and the object of one user hold them in different orders)."
+
+[[unordered]]
+key = "managedGroups"
+paths = ["/api/users"]
+reason = "A Set of entities: its HashSet order depends on what Hibernate has cached, see `/api/userGroups`."
+
+[[unordered]]
+key = "managedByGroups"
+paths = ["/api/users"]
+reason = "A Set of entities, see `managedGroups`."

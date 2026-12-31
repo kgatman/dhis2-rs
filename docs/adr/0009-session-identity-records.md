@@ -91,3 +91,16 @@ session, unchecked and wrong credentials, a switch on a path Java answers, a sup
 changes during a session) and compares every answer; it also runs in the e2e workflow, against
 the pinned commit. It found that `GET /api/{type}/{uid}` filtered by the session's groups; Java
 uses the user's current groups from the database there, as in metadata lists (fixed).
+
+## Amendment (2026-12-31): roles, managed groups and organisation units
+
+`GET /api/users` compares users with the current one, by more of its `UserDetails`: role ids, all
+authorities, managed group ids, and the organisation units for data capture, data view and search.
+They are now recorded with the groups (`Identity::details`).
+
+- From the database, in the same statement as the groups (one snapshot).
+- For sessions recorded through `/api/me`: from the database right after it, and only if the user
+  and groups it reads equal those of `/api/me`. Otherwise `details` is `None` and what needs them
+  goes to Java. As before, a change within those few milliseconds could be missed.
+- Changing a user's roles ends its sessions in Java; changes of units and managed groups do not.
+- Authority sets are shared between sessions, as many users have few combinations of roles.
