@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use dhis_auth::{CurrentUser, Impersonation};
 use dhis_core_model::jsonb;
 use dhis_core_model::locale::Locale;
-use dhis_query::field_filter::{Node, filter, include_paths};
+use dhis_query::field_filter::{Node, filter, select};
 use dhis_query::gist::output::Cell;
 use dhis_query::gist::plan::{ColumnType, data_read_condition};
 use dhis_schema::hibernate::{self, Entity, MappedProperty};
@@ -20,7 +20,7 @@ use dhis_schema::registered;
 use serde_json::Value;
 
 use super::{NotPorted, RenderCtx, Select, acl_sharing, mapped_column, prepare_with, render};
-use super::{super_select, text};
+use super::{attribute_values_node, super_select, text};
 use crate::controller::metadata_controller::decode;
 
 const ME: &str = "org.hisp.dhis.webapi.controller.user.MeDto";
@@ -351,7 +351,8 @@ pub(crate) async fn current_user(
         .ok_or(NotPorted("session identity unknown"))?;
     let session_super = session.is_super().ok_or(NotPorted("no authorities"))?;
     let paths = dhis_query::fields::parse(req.fields).map_err(|_| NotPorted("fields"))?;
-    let includes = include_paths(&paths, ME).map_err(|_| NotPorted("transformers"))?;
+    let selection = select(&paths, ME).map_err(|_| NotPorted("transformers"))?;
+    let includes = selection.includes;
 
     let entity = hibernate::entity(USER).ok_or(NotPorted("not mapped"))?;
     let mut user = user_row(db, entity, &identity.username)
@@ -509,24 +510,10 @@ pub(crate) async fn current_user(
                 }
                 Node::Scalar(Value::Bool(true))
             }
-            // AttributeValuesSerializer: the array form, written raw (not filtered)
             "attributeValues" => {
                 let stored = user.text(name).ok_or(NotPorted("no attribute values"))?;
-                let values =
-                    jsonb::attribute_values(stored).ok_or(NotPorted("attribute values"))?;
-                Node::Array(
-                    values
-                        .into_iter()
-                        .map(|(k, v)| {
-                            Node::Map(vec![
-                                ("value".into(), string(v)),
-                                (
-                                    "attribute".into(),
-                                    Node::Map(vec![("id".into(), string(k))]),
-                                ),
-                            ])
-                        })
-                        .collect(),
+                attribute_values_node(
+                    jsonb::attribute_values(stored).ok_or(NotPorted("attribute values"))?,
                 )
             }
             text => match user.text(text) {
@@ -536,7 +523,9 @@ pub(crate) async fn current_user(
         };
         props.push((name.to_string(), node));
     }
-    Ok(filter(&Node::Bean { klass: ME, props }, &includes).to_json_string())
+    let mut me = filter(&Node::Bean { klass: ME, props }, &includes);
+    selection.transforms.apply(&mut me);
+    Ok(me.to_json_string())
 }
 
 #[cfg(test)]
@@ -544,7 +533,9 @@ mod tests {
     use super::*;
 
     fn includes(fields: &str) -> BTreeSet<String> {
-        include_paths(&dhis_query::fields::parse(fields).unwrap(), ME).unwrap()
+        select(&dhis_query::fields::parse(fields).unwrap(), ME)
+            .unwrap()
+            .includes
     }
 
     #[test]

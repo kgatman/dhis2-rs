@@ -22,7 +22,7 @@ use axum::routing::get;
 use dhis_auth::CurrentUser;
 use dhis_core_model::jsonb;
 use dhis_core_model::locale::Locale;
-use dhis_query::field_filter::{Node, filter, include_paths};
+use dhis_query::field_filter::{Node, Transforms, filter, select};
 use dhis_query::gist::output::Cell;
 use dhis_query::gist::plan::ColumnType;
 use dhis_schema::hibernate::{self, Entity};
@@ -414,7 +414,11 @@ fn plan_sources(
                                 out.push((key, Source::Fixed(empty_sharing())));
                                 continue;
                             }
-                            "attributeValues" | "translations" => {
+                            "attributeValues" => {
+                                out.push((key, Source::Fixed(attribute_values_node(vec![]))));
+                                continue;
+                            }
+                            "translations" => {
                                 out.push((key, Source::Fixed(Node::Array(vec![]))));
                                 continue;
                             }
@@ -1008,6 +1012,24 @@ pub(crate) fn acl_sharing(text: Option<&str>) -> Option<dhis_acl::Sharing> {
     })
 }
 
+/// `AttributeValuesSerializer`: the array form, written raw.
+fn attribute_values_node(values: Vec<(String, String)>) -> Node {
+    let string = |v: String| Node::Scalar(Value::String(v));
+    let items = values
+        .into_iter()
+        .map(|(k, v)| {
+            Node::Map(vec![
+                ("value".into(), string(v)),
+                (
+                    "attribute".into(),
+                    Node::Map(vec![("id".into(), string(k))]),
+                ),
+            ])
+        })
+        .collect();
+    Node::Raw(Node::Array(items).to_json_string())
+}
+
 /// `UserPropertyTransformer.JacksonSerialize`: always the five fields, nulls written.
 fn user_node(cells: &[Cell], c: UserCols, locale: &Locale) -> Option<Node> {
     let Some(uid) = text(cells, c.uid) else {
@@ -1094,25 +1116,11 @@ fn render(
                 )
             }
             Source::AttributeValues(i) => {
-                // AttributeValuesSerializer: the array form, written raw (not filtered)
                 let values = match text(cells, *i) {
                     None => continue,
                     Some(t) => jsonb::attribute_values(t).ok_or(bad)?,
                 };
-                Node::Array(
-                    values
-                        .into_iter()
-                        .map(|(k, v)| {
-                            Node::Map(vec![
-                                ("value".into(), Node::Scalar(Value::String(v))),
-                                (
-                                    "attribute".into(),
-                                    Node::Map(vec![("id".into(), Node::Scalar(Value::String(k)))]),
-                                ),
-                            ])
-                        })
-                        .collect(),
-                )
+                attribute_values_node(values)
             }
             Source::User(c) => match user_node(cells, *c, &ctx.locale).ok_or(bad)? {
                 Node::Scalar(Value::Null) => continue,
@@ -1331,6 +1339,7 @@ struct Prepared<'u> {
     acl_user: dhis_acl::User<'u>,
     locale: Locale,
     includes: std::collections::BTreeSet<String>,
+    transforms: Transforms,
     table: &'static str,
     uid_col: String,
     sel: Select,
@@ -1368,9 +1377,18 @@ fn prepare<'u>(
     let locale = Locale::parse(&locale_text).map_err(|_| NotPorted("locale"))?;
 
     let paths = dhis_query::fields::parse(fields).map_err(|_| NotPorted("fields"))?;
-    let includes = include_paths(&paths, &schema.klass).map_err(|_| NotPorted("transformers"))?;
+    let selection = select(&paths, &schema.klass).map_err(|_| NotPorted("transformers"))?;
 
-    prepare_with(acl_user, locale, schema, includes)
+    // addAttributeFieldsInAttributeValues: properties of the attributes themselves
+    if selection.includes.iter().any(|p| {
+        p.strip_prefix("attributeValues.attribute.")
+            .is_some_and(|f| f != "id" && !f.contains('.'))
+    }) {
+        return Err(NotPorted("attribute properties in attribute values"));
+    }
+    let mut prepared = prepare_with(acl_user, locale, schema, selection.includes)?;
+    prepared.transforms = selection.transforms;
+    Ok(prepared)
 }
 
 /// [`prepare`] for known include paths (relative to `schema`).
@@ -1400,6 +1418,7 @@ fn prepare_with<'u>(
         acl_user,
         locale,
         includes,
+        transforms: Transforms::default(),
         table,
         uid_col,
         sel,
@@ -1499,6 +1518,7 @@ impl Prepared<'_> {
             }
         }
         let mut node = filter(&node, &self.includes);
+        self.transforms.apply(&mut node);
         if defaults.is_some()
             && let Node::Bean { props, .. } | Node::Map(props) = &mut node
         {

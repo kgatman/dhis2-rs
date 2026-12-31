@@ -431,20 +431,39 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Java remembers a user's groups for sharing filters and does not forget them when a metadata
   import adds the user to a group (seen locally: old answers until the next change through
   `/api/userGroups` or `/api/users`). Rust reads the groups from the database.
-- Goes to Java: field transformers (`~size`, `~rename`, ...), repeated or empty `settings[...]`
-  keys, confidential settings, sessionless credentials (access tokens), nested properties the object
+- Goes to Java: repeated or empty `settings[...]` keys, confidential settings, sessionless credentials (access tokens), nested properties the object
   renderer does not have (`patTokens[*]`), and errors.
 - Evidence: `corpus/phase2/me-user.jsonl` (361 cases, four users; new fixture user `corpusme`),
   equal to Java locally; `ci/e2e/session-switch.py` now also reads `/api/me` after every step and
   impersonates a user. CI (PR #5): 361/361 equal on the pinned Java; in the e2e suite Rust
   answered 1,116 of 1,139 `GET /api/me` requests.
 
+## Field transformers (session 3)
+
+- `dhis_query::field_filter::select` now returns the include paths and the `Transforms`
+  (`~size`, `~isEmpty`, `~isNotEmpty`, `~pluck(x)`, `~keyBy(x)`, `~rename(x)`; unknown names are
+  ignored). Applied to the filtered tree by metadata objects and lists, `/api/me`,
+  `/api/system/info` and `/api/schemas`.
+- Rules kept from Java: each transformer of a field gets the original value; `rename` runs last and
+  moves the member to the end; fields are visited in `HashMap<PropertyPath, _>` order, which
+  decides the order of renamed members and whether a field beneath a renamed one is found
+  (json-tree's `Text#hashCode`, the same in 1.9.5, the pinned version, and 1.15.0).
+- `attributeValues` is raw JSON (`Node::Raw`): only `rename` has an effect.
+- Fixed on the way: `attributeValues[attribute[name]]` lost the attribute's name on objects and
+  lists; such requests now go to Java.
+- Goes to Java: `~rename` without a name (an error there) and two transformed fields in the same
+  hash bucket (their order depends on how another map was filled).
+- Evidence: `corpus/phase2/field-transformers.jsonl` (748 cases), equal to Java locally but one
+  that shows a property limit the newer image changed. diffcheck ignores member order, so the
+  order of renamed members was compared byte by byte, once, locally.
+
 ## Next tasks (session 3)
 
 1. Gist extras: done in session 3 except the last list under "Gist extras" above; more types.
    Metadata-list extras: done in session 3 except the list under "Metadata-list extras" above.
 2. `/api/me`: done in session 3 except the list under "`/api/me`" above.
-3. Field transformers (`~size`, `~rename`, ...), which every `fields=` endpoint shares.
+3. Field transformers: done in session 3, see above.
+4. Attribute properties in `attributeValues[attribute[...]]`, nested collection fields.
 
 ## Earlier next-tasks (slice 7 start, done or superseded)
 
