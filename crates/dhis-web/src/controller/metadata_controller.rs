@@ -66,6 +66,18 @@ pub const GIST_TYPES: &[&str] = &[
     "organisationUnitGroupSet",
     "organisationUnitLevel",
     "attribute",
+    "dataSet",
+    "section",
+    "programStage",
+    "programStageSection",
+    "programSection",
+    "programRule",
+    "programRuleVariable",
+    "programRuleAction",
+    "programIndicator",
+    "programIndicatorGroup",
+    "trackedEntityType",
+    "relationshipType",
 ];
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -965,6 +977,16 @@ fn json_value(text: &str, kind: JsonKind) -> Option<String> {
             out.push(']');
             Some(out)
         }
+        JsonKind::Environments => {
+            serde_json::to_string(&jsonb::evaluation_environments(text)?).ok()
+        }
+        JsonKind::RenderType => jsonb::section_render_type(text).map(|devices| {
+            let items: Vec<String> = devices
+                .iter()
+                .map(|(device, ty)| format!("\"{device}\":{{\"type\":\"{ty}\"}}"))
+                .collect();
+            format!("{{{}}}", items.join(","))
+        }),
         JsonKind::NullOnly => None,
         JsonKind::AttributeValues => {
             // LazyAttributeValues#addTo: an object of strings (json-tree escaping)
@@ -986,7 +1008,7 @@ fn json_value(text: &str, kind: JsonKind) -> Option<String> {
 /// A `timestamp` (as `YYYY-MM-DD HH24:MI:SS.US`) the way Java renders it: read into a
 /// `java.util.Date` in the JVM zone (sub-millisecond digits dropped), printed with
 /// `DateUtils.toIso8601NoTz` in the same zone.
-fn java_date(text: &str) -> Option<String> {
+pub(super) fn java_date(text: &str) -> Option<String> {
     use dhis_core_model::java::time::{SYSTEM_TZ, format_iso_millis_in, parse_local_date_time};
     let (date, time) = text.split_once(' ')?;
     if date.len() != 10 {

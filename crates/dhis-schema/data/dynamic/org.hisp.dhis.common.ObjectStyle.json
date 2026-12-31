@@ -1,0 +1,32 @@
+{
+ "color": {
+  "name": "color",
+  "fieldName": "color",
+  "klass": "java.lang.String",
+  "propertyType": "TEXT",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "icon": {
+  "name": "icon",
+  "fieldName": "icon",
+  "klass": "java.lang.String",
+  "propertyType": "TEXT",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ }
+}

@@ -258,6 +258,13 @@ const DYNAMIC: &[(&str, &str)] = &[
     dynamic!("org.hisp.dhis.translation.Translation"),
     dynamic!("org.hisp.dhis.schema.transformer.UserPropertyTransformer$UserDto"),
     dynamic!("org.hisp.dhis.webapi.controller.user.MeDto"),
+    dynamic!("org.hisp.dhis.common.ObjectStyle"),
+    dynamic!("org.hisp.dhis.dataset.DataInputPeriod"),
+    dynamic!("org.hisp.dhis.period.Period"),
+    dynamic!("org.hisp.dhis.trackerdataview.TrackerDataView"),
+    dynamic!("org.hisp.dhis.render.type.SectionRenderingObject"),
+    dynamic!("org.hisp.dhis.render.type.ValueTypeRenderingObject"),
+    dynamic!("org.hisp.dhis.render.DeviceRenderTypeMap"),
 ];
 
 static SCHEMAS: LazyLock<BTreeMap<&'static str, Schema>> = LazyLock::new(|| {

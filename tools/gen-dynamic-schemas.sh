@@ -25,11 +25,18 @@ classes=(
   org.hisp.dhis.translation.Translation
   'org.hisp.dhis.schema.transformer.UserPropertyTransformer$UserDto'
   org.hisp.dhis.webapi.controller.user.MeDto
+  org.hisp.dhis.common.ObjectStyle
+  org.hisp.dhis.dataset.DataInputPeriod
+  org.hisp.dhis.period.Period
+  org.hisp.dhis.trackerdataview.TrackerDataView
+  org.hisp.dhis.render.type.SectionRenderingObject
+  org.hisp.dhis.render.type.ValueTypeRenderingObject
+  org.hisp.dhis.render.DeviceRenderTypeMap
 )
 cp=$(ls "$app"/libs/*.jar | tr '\n' ':')$app/classes
 out=$(mktemp)
 "$jdk/bin/jshell" -q --class-path "$cp" -R-Dclasses="$(IFS=,; echo "${classes[*]}")" \
-  "$repo/tools/jshell/dynamic-schemas.jsh" > "$out"
+  "$repo/tools/jshell/dynamic-schemas.jsh" | grep -P '^org\.hisp\.[\w.$]+\t\{' > "$out"  # not the log lines of static initialisers
 mkdir -p "$repo/crates/dhis-schema/data/dynamic"
 while IFS=$'\t' read -r cls json; do
   printf '%s\n' "$json" | python3 -m json.tool --indent 1 > "$repo/crates/dhis-schema/data/dynamic/$cls.json"

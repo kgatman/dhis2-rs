@@ -284,3 +284,126 @@ print(json.dumps(m))
 PY
 )
 post "$more"
+
+# Data sets, sections, program stages, rules, indicators, tracked entity and relationship types
+# (corpus/phase2/program-types*.jsonl): one object of each kind with everything set, one nearly
+# empty, and data sets and stages of every form type (default, section, custom).
+programs=$(python3 - <<'PY'
+import json
+def sh(i, data="--"):
+    s = {"public": "r-%s----" % data if i % 4 == 0 else "--------", "users": {}, "userGroups": {}}
+    if i % 4 == 2: s["users"] = {"Crp0User001": {"id": "Crp0User001", "access": "r-%s----" % data}}
+    if i % 4 == 3: s["userGroups"] = {"Crp0Grp0001": {"id": "Crp0Grp0001", "access": "rw%s----" % data}}
+    return s
+def tr(**kv): return [{"property": k, "locale": "fr", "value": v} for k, v in kv.items()]
+ref = lambda i: {"id": i}
+ids = lambda *a: [ref(i) for i in a]
+style = {"color": "#ff0000", "icon": "corpus_icon"}
+P, S, A = "Crp0Prog010", "Crp0PStg001", "Crp0TEA0001"
+m = {
+  "attributes": [{"id": "Crp0Attr006", "name": "Corpus program attribute", "valueType": "TEXT", "dataSetAttribute": True, "sectionAttribute": True,
+                  "programStageAttribute": True, "programIndicatorAttribute": True, "trackedEntityTypeAttribute": True,
+                  "relationshipTypeAttribute": True, "sharing": sh(0)}],
+  "trackedEntityAttributes": [{"id": "Crp0TEA000%d" % i, "name": "Corpus tea %d" % i, "shortName": "CTEA %d" % i, "valueType": "TEXT",
+                               "aggregationType": "NONE", "sharing": sh(i)} for i in (0, 1)],
+  "trackedEntityTypes": [
+    {"id": "Crp0TETy001", "name": "Corpus entity type 1", "shortName": "CTET 1", "code": "CORPUS_TET", "description": "A \"type\" & <more>",
+     "trackedEntityTypesLabel": "Corpus entities", "minAttributesRequiredToSearch": 2, "maxTeiCountToReturn": 5, "allowAuditLog": True,
+     "featureType": "POINT", "style": style, "sharing": sh(0, "r-"), "attributeValues": [{"attribute": ref("Crp0Attr006"), "value": "x"}],
+     "translations": tr(NAME="Type d'entité", SHORT_NAME="TE", TRACKED_ENTITY_TYPES_LABEL="Entités"),
+     "trackedEntityTypeAttributes": [{"id": "Crp0TETA00%d" % i, "trackedEntityAttribute": ref("Crp0TEA000%d" % i), "mandatory": i == 0,
+                                      "displayInList": True, "searchable": i == 1} for i in (0, 1)]},
+    {"id": "Crp0TETy002", "name": "Corpus entity type 2", "shortName": "CTET 2", "sharing": sh(1)}],
+  "dataEntryForms": [{"id": "Crp0DEFm001", "name": "Corpus form 1", "htmlCode": "<p>one</p>", "style": "NORMAL"},
+                     {"id": "Crp0DEFm002", "name": "Corpus form 2", "htmlCode": "<p>two</p>", "style": "NORMAL"}],
+  "dataSets": [
+    {"id": "Crp0DSet010", "name": "Corpus full data set", "shortName": "CFDS", "code": "CORPUS_DS", "description": "Everything \"set\"",
+     "formName": "Full form", "periodType": "Monthly", "categoryCombo": ref("Crp0CCmb002"), "sharing": sh(0, "rw"), "style": style,
+     "displayOptions": "{\"tabsDirection\":\"horizontal\"}", "expiryDays": 5, "openFuturePeriods": 2, "timelyDays": 10, "mobile": True, "version": 3,
+     "translations": tr(NAME="Jeu complet", SHORT_NAME="JC", DESCRIPTION="décrit", FORM_NAME="Formulaire"),
+     "dataSetElements": [{"dataElement": ref("Crp0DEl0000"), "dataSet": ref("Crp0DSet010")},
+                         {"dataElement": ref("Crp0DEl0001"), "dataSet": ref("Crp0DSet010"), "categoryCombo": ref("Crp0CCmb002")}],
+     "indicators": ids("Crp0Ind0000"), "organisationUnits": ids("Crp0OrgU001", "Crp0OrgU002"), "legendSets": [],
+     "notificationRecipients": ref("Crp0Grp0001"), "attributeValues": [{"attribute": ref("Crp0Attr006"), "value": "ds"}],
+     "dataInputPeriods": [{"period": {"id": "202401"}, "openingDate": "2024-01-01T00:00:00.000", "closingDate": "2024-02-01T00:00:00.000"}]},
+    {"id": "Crp0DSet011", "name": "Corpus custom data set", "shortName": "CCDS", "periodType": "Weekly", "sharing": sh(2, "r-"),
+     "dataEntryForm": ref("Crp0DEFm001")}],
+  "sections": [
+    {"id": "Crp0Sect001", "name": "Corpus section 1", "code": "CORPUS_SEC", "description": "First <section>", "sortOrder": 1, "dataSet": ref("Crp0DSet010"),
+     "dataElements": ids("Crp0DEl0001", "Crp0DEl0000"), "indicators": ids("Crp0Ind0000"), "showRowTotals": True, "disableDataElementAutoGroup": True,
+     "displayOptions": "{\"pivotMode\":\"n/a\"}", "translations": tr(NAME="Section (fr)", DESCRIPTION="décrite"),
+     "attributeValues": [{"attribute": ref("Crp0Attr006"), "value": "sec"}]},
+    {"id": "Crp0Sect002", "name": "Corpus section 2", "sortOrder": 2, "dataSet": ref("Crp0DSet010")}],
+  "programs": [
+    {"id": P, "name": "Corpus tracker program", "shortName": "CTP", "programType": "WITH_REGISTRATION", "trackedEntityType": ref("Crp0TETy001"),
+     "sharing": sh(0, "rw"), "translations": tr(NAME="Programme (fr)"), "programStages": ids(S, "Crp0PStg002", "Crp0PStg003"),
+     "programTrackedEntityAttributes": [{"id": "Crp0PTEA001", "trackedEntityAttribute": ref(A), "sortOrder": 1}]}],
+  "programStages": [
+    {"id": S, "name": "Corpus stage 1", "shortName": "CSt 1", "code": "CORPUS_STG", "description": "Stage \"one\"", "formName": "Stage form", "sortOrder": 1,
+     "program": ref(P), "repeatable": True, "minDaysFromStart": 3, "standardInterval": 7, "periodType": "Monthly", "style": style, "featureType": "POINT",
+     "validationStrategy": "ON_UPDATE_AND_INSERT", "enableUserAssignment": True, "executionDateLabel": "Seen on", "dueDateLabel": "Due on",
+     "programStageLabel": "Visit kind", "eventLabel": "Visit", "eventsLabel": "Visits", "sharing": sh(0, "rw"),
+     "translations": tr(NAME="Étape 1", EXECUTION_DATE_LABEL="Vu le", DUE_DATE_LABEL="Dû le", PROGRAM_STAGE_LABEL="Type", EVENT_LABEL="Visite", EVENTS_LABEL="Visites"),
+     "attributeValues": [{"attribute": ref("Crp0Attr006"), "value": "st"}],
+     "programStageSections": ids("Crp0PSSe001", "Crp0PSSe002"),
+     "programStageDataElements": [{"id": "Crp0PSDE00%d" % i, "dataElement": ref("Crp0DEl000%d" % i), "sortOrder": i, "compulsory": i == 0,
+                                   "displayInReports": True} for i in (0, 1)]},
+    {"id": "Crp0PStg002", "name": "Corpus stage 2", "sortOrder": 2, "program": ref(P), "sharing": sh(2, "r-"), "dataEntryForm": ref("Crp0DEFm002")},
+    {"id": "Crp0PStg003", "name": "Corpus stage 3", "sortOrder": 3, "program": ref(P), "sharing": sh(1)}],
+  "programIndicators": [
+    {"id": "Crp0PInd001", "name": "Corpus program indicator 1", "shortName": "CPI 1", "code": "CORPUS_PI", "description": "Counts \"events\"", "formName": "PI form",
+     "program": ref(P), "expression": "V{event_count}", "filter": "V{event_count} > 0", "aggregationType": "COUNT", "analyticsType": "EVENT",
+     "decimals": 2, "displayInForm": True, "style": style, "sharing": sh(0), "translations": tr(NAME="Indicateur", SHORT_NAME="IP", FORM_NAME="IF"),
+     "attributeValues": [{"attribute": ref("Crp0Attr006"), "value": "pi"}],
+     "analyticsPeriodBoundaries": [{"id": "Crp0APBd001", "boundaryTarget": "EVENT_DATE", "analyticsPeriodBoundaryType": "AFTER_START_OF_REPORTING_PERIOD",
+                                    "offsetPeriods": 1, "offsetPeriodType": "Monthly"}]},
+    {"id": "Crp0PInd002", "name": "Corpus program indicator 2", "shortName": "CPI 2", "program": ref(P), "expression": "1",
+     "analyticsType": "ENROLLMENT", "sharing": sh(3)}],
+  "programIndicatorGroups": [
+    {"id": "Crp0PIGr001", "name": "Corpus pi group 1", "shortName": "CPIG 1", "code": "CORPUS_PIG", "description": "Group", "sharing": sh(0),
+     "programIndicators": ids("Crp0PInd001", "Crp0PInd002"), "translations": tr(NAME="Groupe IP")},
+    {"id": "Crp0PIGr002", "name": "Corpus pi group 2", "sharing": sh(1)}],
+  "programStageSections": [
+    {"id": "Crp0PSSe001", "name": "Corpus stage section 1", "code": "CORPUS_PSS", "description": "Section", "formName": "PSS form", "sortOrder": 1,
+     "programStage": ref(S), "dataElements": ids("Crp0DEl0001", "Crp0DEl0000"), "programIndicators": ids("Crp0PInd001"), "style": style,
+     "renderType": {"DESKTOP": {"type": "LISTING"}, "MOBILE": {"type": "SEQUENTIAL"}}, "translations": tr(NAME="Section d'étape")},
+    {"id": "Crp0PSSe002", "name": "Corpus stage section 2", "sortOrder": 2, "programStage": ref(S)}],
+  "programSections": [
+    {"id": "Crp0PSec001", "name": "Corpus program section 1", "shortName": "CPS 1", "code": "CORPUS_PS", "description": "Section", "sortOrder": 1,
+     "program": ref(P), "trackedEntityAttributes": ids(A), "style": style, "renderType": {"DESKTOP": {"type": "MATRIX"}},
+     "translations": tr(NAME="Section de programme")},
+    {"id": "Crp0PSec002", "name": "Corpus program section 2", "sortOrder": 2, "program": ref(P)}],
+  "programRuleVariables": [
+    {"id": "Crp0PRVa001", "name": "corpus_var_1", "program": ref(P), "programStage": ref(S), "dataElement": ref("Crp0DEl0000"),
+     "programRuleVariableSourceType": "DATAELEMENT_NEWEST_EVENT_PROGRAM_STAGE", "useCodeForOptionSet": True, "valueType": "TEXT"},
+    {"id": "Crp0PRVa002", "name": "corpus_var_2", "program": ref(P), "trackedEntityAttribute": ref(A), "programRuleVariableSourceType": "TEI_ATTRIBUTE",
+     "valueType": "TEXT"}],
+  "programRules": [
+    {"id": "Crp0PRul001", "name": "Corpus rule 1", "code": "CORPUS_RULE", "description": "If \"so\"", "program": ref(P), "programStage": ref(S), "priority": 1,
+     "condition": "true && 1 < 2", "translations": tr(NAME="Règle"), "programRuleActions": ids("Crp0PRAc001", "Crp0PRAc002", "Crp0PRAc003")},
+    {"id": "Crp0PRul002", "name": "Corpus rule 2", "program": ref(P), "condition": "false"}],
+  "programRuleActions": [
+    {"id": "Crp0PRAc001", "programRule": ref("Crp0PRul001"), "programRuleActionType": "SHOWWARNING", "content": "Careful", "data": "'x'",
+     "dataElement": ref("Crp0DEl0000"), "translations": tr(CONTENT="Attention")},
+    {"id": "Crp0PRAc002", "programRule": ref("Crp0PRul001"), "programRuleActionType": "HIDESECTION", "programStageSection": ref("Crp0PSSe001")},
+    {"id": "Crp0PRAc003", "programRule": ref("Crp0PRul001"), "programRuleActionType": "ASSIGN", "trackedEntityAttribute": ref(A), "data": "1 + 1"}],
+  "relationshipTypes": [
+    {"id": "Crp0RTyp001", "name": "Corpus relationship type 1", "code": "CORPUS_RT", "description": "From & to", "bidirectional": True, "fromToName": "Parent of",
+     "toFromName": "Child of", "sharing": sh(0, "rw"), "translations": tr(NAME="Relation", RELATIONSHIP_FROM_TO_NAME="Parent de", RELATIONSHIP_TO_FROM_NAME="Enfant de"),
+     "attributeValues": [{"attribute": ref("Crp0Attr006"), "value": "rt"}],
+     "fromConstraint": {"relationshipEntity": "TRACKED_ENTITY_INSTANCE", "trackedEntityType": ref("Crp0TETy001"), "trackerDataView": {"attributes": [A], "dataElements": []}},
+     "toConstraint": {"relationshipEntity": "PROGRAM_STAGE_INSTANCE", "programStage": ref(S)}},
+    {"id": "Crp0RTyp002", "name": "Corpus relationship type 2", "fromToName": "Knows", "sharing": sh(1),
+     "fromConstraint": {"relationshipEntity": "TRACKED_ENTITY_INSTANCE", "trackedEntityType": ref("Crp0TETy002")},
+     "toConstraint": {"relationshipEntity": "TRACKED_ENTITY_INSTANCE", "trackedEntityType": ref("Crp0TETy001")}}],
+}
+print(json.dumps(m))
+PY
+)
+# Java cannot replace a program rule that has actions: only on the first run
+if ! curl -sf "${auth[@]}" "$java/api/programRules/Crp0PRul001" -o /dev/null; then
+  post "$programs"
+  # the import loses this reference to an object created with it
+  curl -sf "${auth[@]}" -H 'Content-Type: application/json-patch+json' -X PATCH "$java/api/programStageSections/Crp0PSSe001" \
+    -d '[{"op":"add","path":"/programIndicators","value":[{"id":"Crp0PInd001"}]}]' -o /dev/null -w "%{http_code}\n"
+fi

@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use super::{
     CollectionKind, NotPorted, Prepared, RenderCtx, Select, Source, clear_default,
-    collection_count_sql, prepare_with, render, text,
+    collection_count_sql, embedded_entity, prepare_with, render, text,
 };
 
 const ATTRIBUTE: &str = "org.hisp.dhis.attribute.Attribute";
@@ -76,7 +76,11 @@ pub(super) fn plan_children(
             .filter_map(|p| p.strip_prefix(*name)?.strip_prefix('.'))
             .map(str::to_string)
             .collect();
-        if beneath.iter().all(|p| p == "id") {
+        let embedded = schema
+            .property(name)
+            .and_then(|p| p.item_klass.as_deref().or(p.klass.as_deref()))
+            .is_some_and(|k| embedded_entity(k).is_some());
+        if beneath.iter().all(|p| p == "id") && !embedded {
             continue;
         }
         let (cell, array, first) = match src {
@@ -234,11 +238,12 @@ impl Prepared<'_> {
             return Ok(HashMap::new());
         }
         let sql = format!(
-            "select {} from {} e{} where e.{} = any($1)",
+            "select {} from {} e{} where e.{} = any($1{})",
             self.select_list(),
             self.table,
             self.sel.joins.concat(),
-            self.uid_col
+            self.uid_col,
+            if self.by_id { "::text[]::bigint[]" } else { "" }
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(uids)

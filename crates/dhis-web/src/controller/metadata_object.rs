@@ -33,7 +33,9 @@ use dhis_schema::{Property, jackson};
 use http::{HeaderValue, header};
 use serde_json::Value;
 
-use super::metadata_controller::{GIST_TYPES, decode, json_requested, translation_locale};
+use super::metadata_controller::{
+    GIST_TYPES, decode, java_date, json_requested, translation_locale,
+};
 use crate::http::paths::api_path;
 use crate::http::web_message::WebMessage;
 use crate::http::{RequestContext, fallback, json_response};
@@ -132,6 +134,24 @@ enum Source {
     IsDefault(usize),
     /// `getLegendSet()`: the first of the legend sets, as a reference.
     FirstRef(usize),
+    /// `jbObjectStyle`: an `ObjectStyle`.
+    Style(usize),
+    /// `jbSectionRenderType`: a `DeviceRenderTypeMap` of objects with a `type`.
+    RenderType(usize),
+    /// `jbTrackerDataView`: a `TrackerDataView`.
+    TrackerDataView(usize),
+    /// `jsbString`: a `Set<String>` stored as a JSON array.
+    StringSet(usize),
+    /// The evaluation environments of a rule action ([`jsonb::evaluation_environments`]).
+    Environments(usize),
+    /// The translated names (or short names) of two referenced objects: for each its
+    /// `[name, translations]`, null without the object.
+    TwoNames {
+        cells: [usize; 2],
+        key: &'static str,
+    },
+    /// `DataSet#getDataInputPeriods()`: `[iso period, opening date, closing date]` rows.
+    InputPeriods(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -379,6 +399,7 @@ fn plan_sources(
                     .into(),
             ))),
             "queryMods" => continue,
+            "formType" => Source::Column(sel.add(form_type_sql(schema, entity)?, ColumnType::Text)),
             "optionSetValue" => {
                 let fk = entity
                     .properties
@@ -446,6 +467,34 @@ fn plan_sources(
                     tracing::debug!(class = %schema.klass, property = name, "computed property not ported");
                     return Err(NotPorted("computed property"));
                 }
+                if let Some(m) = p
+                    .field_name
+                    .as_deref()
+                    .and_then(|f| entity.properties.get(f))
+                {
+                    if m.hibernate_type.as_deref() == Some("jsbString") {
+                        let col = m.column.as_deref().ok_or(NotPorted("col"))?;
+                        let i = sel.add(format!("e.{col}::text"), ColumnType::Text);
+                        out.push((key, Source::StringSet(i)));
+                        continue;
+                    }
+                    if m.element_class.as_deref() == Some("org.hisp.dhis.dataset.DataInputPeriod") {
+                        let owner = &entity.id.as_ref().ok_or(NotPorted("id"))?.column;
+                        let fk = m.key_column.as_deref().ok_or(NotPorted("key"))?;
+                        let date = |c: &str| format!("to_char(i.{c}, 'YYYY-MM-DD HH24:MI:SS.US')");
+                        let i = sel.add(
+                            format!(
+                                "(select json_agg(json_build_array(p.iso, {}, {})) from datainputperiod i \
+                                 join period p on p.periodid = i.periodid where i.{fk} = e.{owner})::text",
+                                date("openingdate"),
+                                date("closingdate")
+                            ),
+                            ColumnType::Text,
+                        );
+                        out.push((key, Source::InputPeriods(i)));
+                        continue;
+                    }
+                }
                 if p.collection
                     && !matches!(
                         entity
@@ -498,11 +547,34 @@ fn plan_sources(
                     }
                     ("many-to-one", _) => {
                         let fk = m.column.as_deref().ok_or(NotPorted("fk"))?;
-                        if p.property_transformer
+                        // Jackson finds the serializer on `IdentifiableObject#getLastUpdatedBy`
+                        // also where an override (`Section`) hides the transformer from the schema
+                        if (p.property_transformer || field == "lastUpdatedBy")
                             && m.column_table.is_none()
                             && p.klass.as_deref() == Some("org.hisp.dhis.user.User")
                         {
                             Source::User(user_ref(sel, fk)?)
+                        } else if p.klass.as_deref() == Some("org.hisp.dhis.period.PeriodType") {
+                            // JacksonPeriodTypeSerializer: getName(), the discriminator
+                            Source::Column(sel.add(
+                                format!(
+                                    "(select t.name from periodtype t where t.periodtypeid = e.{fk})"
+                                ),
+                                ColumnType::Text,
+                            ))
+                        } else if let Some((_, tid)) = m.class.as_deref().and_then(embedded_entity)
+                        {
+                            // read by its database id (see `nested`)
+                            let target = m.class.as_deref().and_then(hibernate::entity);
+                            let table = target
+                                .and_then(|t| t.table.as_deref())
+                                .ok_or(NotPorted("table"))?;
+                            Source::RefId(sel.add(
+                                format!(
+                                    "(select t.{tid}::text from {table} t where t.{tid} = e.{fk})"
+                                ),
+                                ColumnType::Text,
+                            ))
                         } else {
                             let target = m
                                 .class
@@ -545,8 +617,31 @@ fn plan_sources(
                             ColumnType::Text,
                         ))
                     }
+                    (
+                        "property",
+                        Some(
+                            t @ ("jbObjectStyle"
+                            | "jbSectionRenderType"
+                            | "jbTrackerDataView"
+                            | "jsbProgramRuleEvaluationEnvironments"),
+                        ),
+                    ) => {
+                        let col = m.column.as_deref().ok_or(NotPorted("col"))?;
+                        let i = sel.add(format!("e.{col}::text"), ColumnType::Text);
+                        match t {
+                            "jbObjectStyle" => Source::Style(i),
+                            "jbSectionRenderType" => Source::RenderType(i),
+                            "jbTrackerDataView" => Source::TrackerDataView(i),
+                            _ => Source::Environments(i),
+                        }
+                    }
+                    // JsonBinaryPlainStringType: the JSON text itself
+                    ("property", Some("jbPlainString")) => {
+                        let col = m.column.as_deref().ok_or(NotPorted("col"))?;
+                        Source::Column(sel.add(format!("e.{col}::text"), ColumnType::Text))
+                    }
                     // JSON values not reproduced yet: only their absence is
-                    ("property", Some("jbObjectStyle" | "jbValueTypeOptions")) => {
+                    ("property", Some("jbValueTypeOptions" | "jbValueRenderType")) => {
                         let col = m.column.as_deref().ok_or(NotPorted("col"))?;
                         Source::NullOnly(sel.add(format!("e.{col}::text"), ColumnType::Text))
                     }
@@ -564,6 +659,71 @@ fn plan_sources(
     Ok(out)
 }
 
+/// An object without a uid that is written inside its owner (`EmbeddedObject`, not
+/// identifiable), like `DataSetElement`: its schema and id column.
+fn embedded_entity(klass: &str) -> Option<(&'static RegisteredSchema, &'static str)> {
+    let schema = registered::by_klass(klass)?;
+    let entity = hibernate::entity(klass).filter(|e| e.is_plain_class())?;
+    // DataElementOperand has computed identity (`getUid()`)
+    if schema.identifiable_object
+        || entity.properties.contains_key("uid")
+        || klass == "org.hisp.dhis.dataelement.DataElementOperand"
+    {
+        return None;
+    }
+    Some((schema, entity.id.as_ref()?.column.as_str()))
+}
+
+/// `getFormType()` of `DataSet` and `ProgramStage`.
+fn form_type_sql(schema: &RegisteredSchema, entity: &Entity) -> Result<String, NotPorted> {
+    let (sections, needs_html) = match schema.simple_name() {
+        "DataSet" => ("sections", true),
+        "ProgramStage" => ("programStageSections", false),
+        _ => return Err(NotPorted("form type")),
+    };
+    let form = entity
+        .properties
+        .get("dataEntryForm")
+        .and_then(|m| m.column.as_deref())
+        .ok_or(NotPorted("form"))?;
+    let sections = schema.property(sections).ok_or(NotPorted("sections"))?;
+    let count = collection_count_sql(entity, sections).ok_or(NotPorted("sections"))?;
+    // DataEntryForm#hasForm(): String#trim strips every character up to a space
+    let custom = if needs_html {
+        format!(
+            "exists (select 1 from dataentryform f where f.dataentryformid = e.{form} \
+             and f.htmlcode ~ '[^\\x01-\\x20]')"
+        )
+    } else {
+        format!("e.{form} is not null")
+    };
+    Ok(format!(
+        "case when {custom} then 'CUSTOM' when {count} > 0 then 'SECTION' else 'DEFAULT' end"
+    ))
+}
+
+/// `getDisplay…()` getters of single types: the translation key and the untranslated property.
+fn translated_label(simple_name: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match (simple_name, name) {
+        ("ProgramStage", "displayExecutionDateLabel") => {
+            ("EXECUTION_DATE_LABEL", "executionDateLabel")
+        }
+        ("ProgramStage", "displayDueDateLabel") => ("DUE_DATE_LABEL", "dueDateLabel"),
+        ("ProgramStage", "displayProgramStageLabel") => {
+            ("PROGRAM_STAGE_LABEL", "programStageLabel")
+        }
+        ("ProgramStage", "displayEventLabel") => ("EVENT_LABEL", "eventLabel"),
+        ("ProgramStage", "displayEventsLabel") => ("EVENTS_LABEL", "eventsLabel"),
+        ("ProgramRuleAction", "displayContent") => ("CONTENT", "content"),
+        ("TrackedEntityType", "displayTrackedEntityTypesLabel") => {
+            ("TRACKED_ENTITY_TYPES_LABEL", "trackedEntityTypesLabel")
+        }
+        ("RelationshipType", "displayFromToName") => ("RELATIONSHIP_FROM_TO_NAME", "fromToName"),
+        ("RelationshipType", "displayToFromName") => ("RELATIONSHIP_TO_FROM_NAME", "toFromName"),
+        _ => return None,
+    })
+}
+
 /// Getters that particular classes override (read from their Java source). `Some(None)`: the
 /// value is always null (not written); `None`: no override.
 #[allow(clippy::type_complexity)]
@@ -575,7 +735,100 @@ fn class_override(
     includes: &std::collections::BTreeSet<String>,
 ) -> Result<Option<Option<Source>>, NotPorted> {
     let simple = schema.simple_name();
+    if let Some((key, base)) = translated_label(simple, name) {
+        let tr = mapped_column(entity, "translations").ok_or(NotPorted("translations"))?;
+        sel.add(format!("e.{tr}::text"), ColumnType::Text);
+        let col = mapped_column(entity, base).ok_or(NotPorted("label"))?;
+        return Ok(Some(Some(Source::Translated {
+            key,
+            base: Base::Column(sel.add(format!("e.{col}"), ColumnType::Text)),
+        })));
+    }
     Ok(Some(match (simple, name) {
+        // no name is mapped, and nothing sets one
+        (
+            "ProgramRuleAction" | "ProgramStageDataElement" | "AnalyticsPeriodBoundary",
+            "name" | "displayName",
+        ) => None,
+        // TrackedEntityTypeAttribute: "{type} {attribute}"; it has no translations of its own
+        ("TrackedEntityTypeAttribute", "name" | "displayName" | "displayShortName") => {
+            let (key, column) = match name {
+                "displayShortName" => ("SHORT_NAME", "shortName"),
+                _ => ("NAME", "name"),
+            };
+            let mut part = |field: &str| -> Result<usize, NotPorted> {
+                let m = entity.properties.get(field).ok_or(NotPorted("name part"))?;
+                let target = m
+                    .class
+                    .as_deref()
+                    .and_then(hibernate::entity)
+                    .ok_or(NotPorted("name part"))?;
+                let col = |f: &str| mapped_column(target, f).ok_or(NotPorted("name part"));
+                Ok(sel.add(
+                    format!(
+                        "(select json_build_array(t.{}, t.{}::text)::text from {} t where t.{} = e.{})",
+                        col(column)?,
+                        col("translations")?,
+                        target.table.as_deref().ok_or(NotPorted("table"))?,
+                        target.id.as_ref().ok_or(NotPorted("id"))?.column,
+                        m.column.as_deref().ok_or(NotPorted("name part"))?
+                    ),
+                    ColumnType::Text,
+                ))
+            };
+            Some(Source::TwoNames {
+                cells: [part("trackedEntityType")?, part("trackedEntityAttribute")?],
+                key,
+            })
+        }
+        ("TrackedEntityTypeAttribute", "valueType") => Some(Source::Column(
+            sel.add(
+                "(select t.valuetype from trackedentityattribute t \
+             where t.trackedentityattributeid = e.trackedentityattributeid)"
+                    .into(),
+                ColumnType::Text,
+            ),
+        )),
+        // DataSet: query modifiers and aggregation type are never set here
+        ("DataSet", "aggregationType") => None,
+        ("ProgramRuleAction", "templateUid") => {
+            let fk = entity
+                .properties
+                .get("notificationTemplate")
+                .and_then(|m| m.column.as_deref())
+                .ok_or(NotPorted("template"))?;
+            Some(Source::Column(sel.add(
+                format!(
+                    "(select t.uid from programnotificationtemplate t \
+                     where t.programnotificationtemplateid = e.{fk})"
+                ),
+                ColumnType::Text,
+            )))
+        }
+        // Section#getCategoryCombos(): each data element's combination in the section's data set
+        // (DataElement#getDataElementCategoryCombo)
+        ("Section", "categoryCombos") => {
+            let ds = entity
+                .properties
+                .get("dataSet")
+                .and_then(|m| m.column.as_deref())
+                .ok_or(NotPorted("data set"))?;
+            let id = &entity.id.as_ref().ok_or(NotPorted("id"))?.column;
+            Some(Source::Collection {
+                index: sel.add(
+                    format!(
+                        "(select json_agg(distinct c.uid) from sectiondataelements j \
+                         join dataelement d on d.dataelementid = j.dataelementid \
+                         left join datasetelement x on x.dataelementid = d.dataelementid \
+                         and x.datasetid = e.{ds} join categorycombo c on \
+                         c.categorycomboid = coalesce(x.categorycomboid, d.categorycomboid) \
+                         where j.sectionid = e.{id})::text"
+                    ),
+                    ColumnType::Text,
+                ),
+                kind: CollectionKind::Refs,
+            })
+        }
         // CategoryOption: no aggregation type unless query modifiers (never set here)
         ("CategoryOption", "aggregationType" | "totalAggregationType") => None,
         ("CategoryOption", "hasAggregationType") => {
@@ -865,6 +1118,9 @@ fn dimension_item_type(klass: &str) -> Option<&'static str> {
         "org.hisp.dhis.indicator.Indicator" => "INDICATOR",
         "org.hisp.dhis.organisationunit.OrganisationUnit" => "ORGANISATION_UNIT",
         "org.hisp.dhis.organisationunit.OrganisationUnitGroup" => "ORGANISATION_UNIT_GROUP",
+        "org.hisp.dhis.dataset.DataSet" => "REPORTING_RATE",
+        "org.hisp.dhis.program.ProgramIndicator" => "PROGRAM_INDICATOR",
+        "org.hisp.dhis.trackedentity.TrackedEntityAttribute" => "PROGRAM_ATTRIBUTE",
         _ => return None,
     })
 }
@@ -917,7 +1173,8 @@ fn collection_sql(entity: &Entity, p: &Property) -> Result<(String, CollectionKi
         .filter(|e| e.is_plain_class())
         .ok_or(NotPorted("item mapping"))?;
     let item_schema = registered::by_klass(item_klass).ok_or(NotPorted("item schema"))?;
-    if !item_schema.identifiable_object {
+    let embedded = embedded_entity(item_klass).map(|(_, id)| id);
+    if !item_schema.identifiable_object && embedded.is_none() {
         return Err(NotPorted("non-identifiable items"));
     }
     let itable = item.table.as_deref().ok_or(NotPorted("item table"))?;
@@ -934,6 +1191,8 @@ fn collection_sql(entity: &Entity, p: &Property) -> Result<(String, CollectionKi
             c("surname")?,
             c("username")?
         )
+    } else if let Some(id) = embedded {
+        format!("i.{id}::text")
     } else {
         format!(
             "i.{}",
@@ -1357,6 +1616,116 @@ fn render(
                 Cell::Null => continue,
                 _ => return Err(NotPorted("JSON value not reproduced")),
             },
+            Source::Style(i) => {
+                let Some(t) = text(cells, *i) else { continue };
+                let json = jsonb::style_json(t).ok_or(bad)?;
+                let v: Value = serde_json::from_str(&json).map_err(|_| bad)?;
+                Node::Bean {
+                    klass: "org.hisp.dhis.common.ObjectStyle",
+                    props: ["color", "icon"]
+                        .into_iter()
+                        .filter(|k| !v[*k].is_null())
+                        .map(|k| (k.into(), Node::Scalar(v[k].clone())))
+                        .collect(),
+                }
+            }
+            Source::RenderType(i) => {
+                let Some(t) = text(cells, *i) else { continue };
+                let devices = jsonb::section_render_type(t).ok_or(bad)?;
+                let entries = devices
+                    .into_iter()
+                    .map(|(device, ty)| {
+                        (
+                            device,
+                            Node::Bean {
+                                klass: "org.hisp.dhis.render.type.SectionRenderingObject",
+                                props: vec![("type".into(), s(Some(&ty)))],
+                            },
+                        )
+                    })
+                    .collect();
+                Node::Map(entries)
+            }
+            Source::TrackerDataView(i) => {
+                let Some(t) = text(cells, *i) else { continue };
+                let v: Value = serde_json::from_str(t).map_err(|_| bad)?;
+                if !v.is_object() {
+                    return Err(bad);
+                }
+                let mut view = Vec::new();
+                for name in ["attributes", "dataElements"] {
+                    // LinkedHashSets, empty when missing
+                    let mut set: Vec<String> = match v.get(name) {
+                        None => Vec::new(),
+                        Some(a) => serde_json::from_value(a.clone()).map_err(|_| bad)?,
+                    };
+                    let mut seen = HashSet::new();
+                    set.retain(|x| seen.insert(x.clone()));
+                    if set.iter().any(String::is_empty) {
+                        return Err(bad);
+                    }
+                    let items = set.iter().map(|x| s(Some(x))).collect();
+                    view.push((name.into(), Node::Array(items)));
+                }
+                Node::Bean {
+                    klass: "org.hisp.dhis.trackerdataview.TrackerDataView",
+                    props: view,
+                }
+            }
+            Source::StringSet(i) => {
+                let Some(t) = text(cells, *i) else { continue };
+                let set: Vec<String> = serde_json::from_str(t).map_err(|_| bad)?;
+                let order = dhis_core_model::java::hash::hash_set_order(
+                    set.iter().map(String::as_str),
+                    dhis_core_model::java::hash::Construction::Default,
+                )
+                .ok_or(bad)?;
+                Node::Array(order.into_iter().map(|x| s(Some(x))).collect())
+            }
+            Source::Environments(i) => {
+                let Some(t) = text(cells, *i) else { continue };
+                let set = jsonb::evaluation_environments(t).ok_or(bad)?;
+                Node::Array(set.into_iter().map(|x| s(Some(x))).collect())
+            }
+            Source::TwoNames { cells: parts, key } => {
+                let mut names = Vec::new();
+                for i in parts {
+                    let Some(t) = text(cells, *i) else { continue };
+                    let (name, tr): (Option<String>, Option<String>) =
+                        serde_json::from_str(t).map_err(|_| bad)?;
+                    let name = jsonb::translate(tr.as_deref(), &ctx.locale, key, name.as_deref())
+                        .ok_or(bad)?;
+                    names.push(name.unwrap_or_else(|| "null".into()));
+                }
+                // each but the last is followed by a space
+                if names.len() != 2 {
+                    return Err(bad);
+                }
+                s(Some(&names.join(" ")))
+            }
+            Source::InputPeriods(i) => {
+                let rows: Vec<(String, Option<String>, Option<String>)> = match text(cells, *i) {
+                    None => Vec::new(),
+                    Some(t) => serde_json::from_str(t).map_err(|_| bad)?,
+                };
+                let mut items = Vec::new();
+                for (iso, opening, closing) in rows {
+                    // JacksonPeriodSerializer
+                    let period = Node::Map(vec![("id".into(), s(Some(&iso)))]);
+                    let mut item = vec![("period".into(), period)];
+                    for (name, date) in [("openingDate", opening), ("closingDate", closing)] {
+                        if let Some(d) = date {
+                            let d = java_date(&d).ok_or(bad)?;
+                            item.push((name.into(), s(Some(&d))));
+                        }
+                    }
+                    items.push(Node::Bean {
+                        klass: "org.hisp.dhis.dataset.DataInputPeriod",
+                        props: item,
+                    });
+                }
+                Node::Array(items)
+            }
             Source::Uid(i) => s(text(cells, *i)),
             Source::Bool(i) => match &cells[*i] {
                 Cell::Bool(b) => Node::Scalar(Value::Bool(*b)),
@@ -1514,6 +1883,8 @@ struct Prepared<'u> {
     transforms: Transforms,
     table: &'static str,
     uid_col: String,
+    /// The object has no uid ([`embedded_entity`]): `uid_col` is its database id.
+    by_id: bool,
     sel: Select<'u>,
     sources: Vec<(&'static str, Source)>,
     sharing_col: Option<usize>,
@@ -1575,7 +1946,11 @@ fn prepare_with<'u>(
         return Err(NotPorted("mapping shape"));
     }
     let table = entity.table.as_deref().ok_or(NotPorted("table"))?;
-    let uid_col = mapped_column(entity, "uid").ok_or(NotPorted("uid"))?;
+    let by_id = embedded_entity(&schema.klass).map(|(_, id)| id.to_string());
+    let (by_id, uid_col) = match by_id {
+        Some(id) => (true, id),
+        None => (false, mapped_column(entity, "uid").ok_or(NotPorted("uid"))?),
+    };
     let mut sel = Select {
         columns: Vec::new(),
         joins: Vec::new(),
@@ -1588,7 +1963,8 @@ fn prepare_with<'u>(
         mapped_column(entity, "sharing").map(|c| sel.add(format!("e.{c}::text"), ColumnType::Text));
     let translations_col = mapped_column(entity, "translations")
         .map(|c| sel.add(format!("e.{c}::text"), ColumnType::Text));
-    let uid_index = sel.add(format!("e.{uid_col}"), ColumnType::Text);
+    let cast = if by_id { "::text" } else { "" };
+    let uid_index = sel.add(format!("e.{uid_col}{cast}"), ColumnType::Text);
     let required = mapped_column(entity, "name")
         .filter(|_| name_getter(entity, "name"))
         .map(|c| sel.add(format!("e.{c}"), ColumnType::Text));
@@ -1600,6 +1976,7 @@ fn prepare_with<'u>(
         transforms: Transforms::default(),
         table,
         uid_col,
+        by_id,
         sel,
         sources,
         sharing_col,

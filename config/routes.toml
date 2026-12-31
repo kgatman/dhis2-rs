@@ -916,3 +916,363 @@ methods = ["GET", "HEAD"]
 path = "/api/attributes/{uid}/{property}/gist"
 backend = "rust"
 note = "AttributeController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSets"
+backend = "rust"
+note = "DataSetController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSets/gist"
+backend = "rust"
+note = "DataSetController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSets/{uid}"
+backend = "rust"
+note = "DataSetController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSets/{uid}/gist"
+backend = "rust"
+note = "DataSetController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSets/{uid}/{property}/gist"
+backend = "rust"
+note = "DataSetController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sections"
+backend = "rust"
+note = "SectionController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sections/gist"
+backend = "rust"
+note = "SectionController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sections/{uid}"
+backend = "rust"
+note = "SectionController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sections/{uid}/gist"
+backend = "rust"
+note = "SectionController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sections/{uid}/{property}/gist"
+backend = "rust"
+note = "SectionController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStages"
+backend = "rust"
+note = "ProgramStageController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStages/gist"
+backend = "rust"
+note = "ProgramStageController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStages/{uid}"
+backend = "rust"
+note = "ProgramStageController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStages/{uid}/gist"
+backend = "rust"
+note = "ProgramStageController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStages/{uid}/{property}/gist"
+backend = "rust"
+note = "ProgramStageController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageSections"
+backend = "rust"
+note = "ProgramStageSectionController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageSections/gist"
+backend = "rust"
+note = "ProgramStageSectionController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageSections/{uid}"
+backend = "rust"
+note = "ProgramStageSectionController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageSections/{uid}/gist"
+backend = "rust"
+note = "ProgramStageSectionController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageSections/{uid}/{property}/gist"
+backend = "rust"
+note = "ProgramStageSectionController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programSections"
+backend = "rust"
+note = "ProgramSectionController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programSections/gist"
+backend = "rust"
+note = "ProgramSectionController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programSections/{uid}"
+backend = "rust"
+note = "ProgramSectionController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programSections/{uid}/gist"
+backend = "rust"
+note = "ProgramSectionController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programSections/{uid}/{property}/gist"
+backend = "rust"
+note = "ProgramSectionController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRules"
+backend = "rust"
+note = "ProgramRuleController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRules/gist"
+backend = "rust"
+note = "ProgramRuleController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRules/{uid}"
+backend = "rust"
+note = "ProgramRuleController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRules/{uid}/gist"
+backend = "rust"
+note = "ProgramRuleController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRules/{uid}/{property}/gist"
+backend = "rust"
+note = "ProgramRuleController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleVariables"
+backend = "rust"
+note = "ProgramRuleVariableController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleVariables/gist"
+backend = "rust"
+note = "ProgramRuleVariableController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleVariables/{uid}"
+backend = "rust"
+note = "ProgramRuleVariableController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleVariables/{uid}/gist"
+backend = "rust"
+note = "ProgramRuleVariableController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleVariables/{uid}/{property}/gist"
+backend = "rust"
+note = "ProgramRuleVariableController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleActions"
+backend = "rust"
+note = "ProgramRuleActionController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleActions/gist"
+backend = "rust"
+note = "ProgramRuleActionController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleActions/{uid}"
+backend = "rust"
+note = "ProgramRuleActionController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleActions/{uid}/gist"
+backend = "rust"
+note = "ProgramRuleActionController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleActions/{uid}/{property}/gist"
+backend = "rust"
+note = "ProgramRuleActionController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicators"
+backend = "rust"
+note = "ProgramIndicatorController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicators/gist"
+backend = "rust"
+note = "ProgramIndicatorController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicators/{uid}"
+backend = "rust"
+note = "ProgramIndicatorController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicators/{uid}/gist"
+backend = "rust"
+note = "ProgramIndicatorController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicators/{uid}/{property}/gist"
+backend = "rust"
+note = "ProgramIndicatorController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicatorGroups"
+backend = "rust"
+note = "ProgramIndicatorGroupController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicatorGroups/gist"
+backend = "rust"
+note = "ProgramIndicatorGroupController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicatorGroups/{uid}"
+backend = "rust"
+note = "ProgramIndicatorGroupController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicatorGroups/{uid}/gist"
+backend = "rust"
+note = "ProgramIndicatorGroupController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicatorGroups/{uid}/{property}/gist"
+backend = "rust"
+note = "ProgramIndicatorGroupController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityTypes"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityTypes/gist"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityTypes/{uid}"
+backend = "rust"
+note = "TrackedEntityTypeController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityTypes/{uid}/gist"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityTypes/{uid}/{property}/gist"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/relationshipTypes"
+backend = "rust"
+note = "RelationshipTypeController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/relationshipTypes/gist"
+backend = "rust"
+note = "RelationshipTypeController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/relationshipTypes/{uid}"
+backend = "rust"
+note = "RelationshipTypeController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/relationshipTypes/{uid}/gist"
+backend = "rust"
+note = "RelationshipTypeController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/relationshipTypes/{uid}/{property}/gist"
+backend = "rust"
+note = "RelationshipTypeController#getObjectPropertyGist"
