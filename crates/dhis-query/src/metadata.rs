@@ -16,7 +16,8 @@ use dhis_schema::registered::{self, RegisteredSchema};
 use dhis_schema::{Property, resolve_translation_base_property_name};
 
 use self::memory::{LeafKind, MemoryPlan, Test};
-use crate::gist::plan::{Join, SqlParam, collection_join};
+use crate::attribute_flags::{flag_sql, object_type};
+use crate::gist::plan::{Join, SqlParam, collection_join, foreign_key_sql};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unsupported(pub &'static str);
@@ -617,6 +618,12 @@ fn is_db_filter(f: &Parsed, any: bool) -> Result<bool> {
     if path.iter().any(|p| !p.persisted) {
         return Ok(false);
     }
+    // Attribute.ObjectType#isValidType
+    if let [p] = path[..]
+        && object_type(&p.name).is_some()
+    {
+        return Ok(false);
+    }
     let (Some(last), aliases) = (path.last(), &path[..path.len() - 1]) else {
         return Err(Unsupported("empty path"));
     };
@@ -725,13 +732,13 @@ fn table_and_id(entity: &'static Entity) -> Result<(&'static str, &'static str)>
     Ok((table, &id.column))
 }
 
-/// The foreign key of a reference and the type it points to.
-fn reference<'m>(entity: &'m Entity, p: &Property) -> Result<(&'m str, &'static Entity)> {
+/// The foreign key of a reference of the row `alias` and the type it points to.
+fn reference(entity: &Entity, alias: &str, p: &Property) -> Result<(String, &'static Entity)> {
     let m = mapped(entity, p)?;
-    if m.kind != "many-to-one" || m.column_table.is_some() {
+    if m.kind != "many-to-one" {
         return Err(Unsupported("reference mapping"));
     }
-    let fk = m.column.as_deref().ok_or(Unsupported("no fk column"))?;
+    let fk = foreign_key_sql(entity, m, alias).ok_or(Unsupported("no fk column"))?;
     Ok((fk, plain_entity(m.class.as_deref())?))
 }
 
@@ -809,7 +816,7 @@ fn db_filter(q: &ListQuery<'_>, f: &Parsed, b: &mut Builder) -> Result<Option<St
         if !q.entity.properties.contains_key(field) {
             return Err(Unsupported("alias unknown to the object"));
         }
-        let (fk, target) = reference(entity, p)?;
+        let (fk, target) = reference(entity, &alias, p)?;
         key = format!("{key}.{field}");
         alias = match b.joined.iter().find(|(k, _)| *k == key) {
             Some((_, a)) => a.clone(),
@@ -817,7 +824,7 @@ fn db_filter(q: &ListQuery<'_>, f: &Parsed, b: &mut Builder) -> Result<Option<St
                 let (table, id) = table_and_id(target)?;
                 let a = b.alias();
                 b.join_sql
-                    .push_str(&format!(" join {table} {a} on {a}.{id} = {alias}.{fk}"));
+                    .push_str(&format!(" join {table} {a} on {a}.{id} = {fk}"));
                 b.joined.push((key.clone(), a.clone()));
                 a
             }
@@ -871,10 +878,10 @@ fn root_filter(
         return Ok(Some(format!("{sql} {} {size}", op.sql())));
     }
     if !p.simple {
-        let (fk, _) = reference(q.entity, p)?;
+        let (fk, _) = reference(q.entity, "e", p)?;
         return match f.op {
-            Op::Null => Ok(Some(format!("e.{fk} is null"))),
-            Op::NotNull => Ok(Some(format!("e.{fk} is not null"))),
+            Op::Null => Ok(Some(format!("{fk} is null"))),
+            Op::NotNull => Ok(Some(format!("{fk} is not null"))),
             _ => Err(Unsupported("filter operator on a reference")),
         };
     }
@@ -914,11 +921,11 @@ fn collection_id_sql(
             conditions.push(on);
             (alias, entity) = (a, item);
         } else {
-            let (fk, target) = reference(entity, p)?;
+            let (fk, target) = reference(entity, &alias, p)?;
             let (table, id) = table_and_id(target)?;
             let a = b.alias();
             tables.push(format!("{table} {a}"));
-            conditions.push(format!("{a}.{id} = {alias}.{fk}"));
+            conditions.push(format!("{a}.{id} = {fk}"));
             (alias, entity) = (a, target);
         }
     }
@@ -1102,6 +1109,12 @@ fn memory_test(
         LeafKind::Text | LeafKind::Translated(_) => ValueType::Text,
         LeafKind::Date => ValueType::Date { day: false },
         LeafKind::Size => ValueType::Int,
+        LeafKind::Bool => {
+            if !matches!(op, Op::Eq | Op::Ne | Op::Null | Op::NotNull) {
+                return Err(Unsupported("filter operator on a boolean"));
+            }
+            ValueType::Bool
+        }
         LeafKind::Object => {
             if !matches!(op, Op::Null | Op::NotNull) {
                 return Err(Unsupported("filter operator on a reference"));
@@ -1150,14 +1163,14 @@ fn values_sql(
             kind,
         ));
     }
-    let (fk, target) = reference(entity, p)?;
+    let (fk, target) = reference(entity, alias, p)?;
     let (table, id) = table_and_id(target)?;
     let a = b.alias();
     let (inner, kind) = values_sql(target, &a, rest, b)?;
     Ok((
         format!(
-            "(case when {alias}.{fk} is null then '[null]'::jsonb \
-             else (select {inner} from {table} {a} where {a}.{id} = {alias}.{fk}) end)"
+            "(case when {fk} is null then '[null]'::jsonb \
+             else (select {inner} from {table} {a} where {a}.{id} = {fk}) end)"
         ),
         kind,
     ))
@@ -1224,11 +1237,15 @@ fn leaf_sql(
         return Ok((size_sql(entity, alias, p, b)?, LeafKind::Size));
     }
     if !p.simple {
-        let (fk, _) = reference(entity, p)?;
+        let (fk, _) = reference(entity, alias, p)?;
         return Ok((
-            format!("case when {alias}.{fk} is null then null else true end"),
+            format!("case when {fk} is null then null else true end"),
             LeafKind::Object,
         ));
+    }
+    if let Some(t) = object_type(&p.name) {
+        let sql = flag_sql(entity, alias, t).ok_or(Unsupported("object types"))?;
+        return Ok((sql, LeafKind::Bool));
     }
     match p.field_name.as_deref() {
         Some("created" | "lastUpdated") => {

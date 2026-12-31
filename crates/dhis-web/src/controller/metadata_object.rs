@@ -23,6 +23,7 @@ use axum::routing::get;
 use dhis_auth::CurrentUser;
 use dhis_core_model::jsonb;
 use dhis_core_model::locale::Locale;
+use dhis_query::attribute_flags::{OBJECT_TYPES, flag_sql, object_type, object_types_column};
 use dhis_query::field_filter::{Node, Transforms, select};
 use dhis_query::gist::output::Cell;
 use dhis_query::gist::plan::ColumnType;
@@ -99,7 +100,7 @@ enum Source {
     AttributeValues(usize),
     /// `UserPropertyTransformer`: columns of a joined `userinfo` row.
     User(UserCols),
-    /// The id of a referenced object (`{"id": ...}`).
+    /// The id of a referenced object (`{"id": ...}`); `?` marks one not reproducible here.
     RefId(usize),
     /// `getTranslation(key, base)`.
     Translated {
@@ -125,6 +126,8 @@ enum Source {
     Uid(usize),
     /// A boolean computed in SQL.
     Bool(usize),
+    /// `Attribute#getObjectTypes()`: an `EnumSet`'s names collected into a `HashSet`.
+    ObjectTypes(usize),
     /// `isDefault()`: `"default".equals(name)`.
     IsDefault(usize),
     /// `getLegendSet()`: the first of the legend sets, as a reference.
@@ -186,9 +189,16 @@ impl Select<'_> {
 
 fn mapped_column(entity: &Entity, field: &str) -> Option<String> {
     let m = entity.properties.get(field)?;
-    (m.kind == "property" && !m.formula && !m.getter && m.column_table.is_none())
+    let getter = m.getter && !name_getter(entity, field);
+    (m.kind == "property" && !m.formula && !getter && m.column_table.is_none())
         .then(|| m.column.clone())
         .flatten()
+}
+
+/// `CategoryOptionCombo#getName()`: the stored name, which `prepare_with` requires (without one
+/// Java builds the name from the category options).
+fn name_getter(entity: &Entity, field: &str) -> bool {
+    field == "name" && entity.table.as_deref() == Some("categoryoptioncombo")
 }
 
 fn column_type(p: &Property, entity: &Entity) -> Result<(String, ColumnType), NotPorted> {
@@ -197,7 +207,8 @@ fn column_type(p: &Property, entity: &Entity) -> Result<(String, ColumnType), No
         .properties
         .get(field)
         .ok_or(NotPorted("property not mapped"))?;
-    if m.kind != "property" || m.formula || m.getter || m.column_table.is_some() {
+    let getter = m.getter && !name_getter(entity, field);
+    if m.kind != "property" || m.formula || getter || m.column_table.is_some() {
         return Err(NotPorted("mapping kind"));
     }
     let col = m.column.clone().ok_or(NotPorted("no column"))?;
@@ -485,9 +496,10 @@ fn plan_sources(
                         let col = m.column.as_deref().ok_or(NotPorted("col"))?;
                         Source::AttributeValues(sel.add(format!("e.{col}::text"), ColumnType::Text))
                     }
-                    ("many-to-one", _) if m.column_table.is_none() => {
+                    ("many-to-one", _) => {
                         let fk = m.column.as_deref().ok_or(NotPorted("fk"))?;
                         if p.property_transformer
+                            && m.column_table.is_none()
                             && p.klass.as_deref() == Some("org.hisp.dhis.user.User")
                         {
                             Source::User(user_ref(sel, fk)?)
@@ -502,10 +514,25 @@ fn plan_sources(
                                 mapped_column(target, "uid").ok_or(NotPorted("target uid"))?;
                             let tid = &target.id.as_ref().ok_or(NotPorted("target id"))?.column;
                             let table = target.table.as_deref().ok_or(NotPorted("table"))?;
-                            Source::RefId(sel.add(
-                                format!("(select t.{uid} from {table} t where t.{tid} = e.{fk})"),
-                                ColumnType::Text,
-                            ))
+                            let expr = match &m.column_table {
+                                None => {
+                                    format!(
+                                        "(select t.{uid} from {table} t where t.{tid} = e.{fk})"
+                                    )
+                                }
+                                // the join column kept in a secondary table of this type
+                                Some(st) => {
+                                    let id = &entity.id.as_ref().ok_or(NotPorted("id"))?.column;
+                                    let key = match entity.secondary_tables.get(st) {
+                                        Some(k) => k.as_deref().unwrap_or(id),
+                                        None => return Err(NotPorted("secondary table")),
+                                    };
+                                    format!(
+                                        "(select t.{uid} from {table} t join {st} s on s.{fk} = t.{tid} where s.{key} = e.{id})"
+                                    )
+                                }
+                            };
+                            Source::RefId(sel.add(expr, ColumnType::Text))
                         }
                     }
                     // geometries (GeoJSON through Jackson) not reproduced yet: only absence
@@ -555,10 +582,24 @@ fn class_override(
             Some(Source::Fixed(Node::Scalar(Value::Bool(false))))
         }
         // BaseDimensionalItemObject fields these types do not map: initial values
-        ("DataElementGroup" | "OrganisationUnitGroup" | "OrganisationUnit", "legendSets") => {
-            Some(Source::Fixed(Node::Array(vec![])))
-        }
-        ("Indicator" | "OrganisationUnitGroup" | "OrganisationUnit", "aggregationType") => None,
+        (
+            "DataElementGroup"
+            | "OrganisationUnitGroup"
+            | "OrganisationUnit"
+            | "CategoryOptionCombo"
+            | "CategoryOptionGroup"
+            | "OptionGroup",
+            "legendSets",
+        ) => Some(Source::Fixed(Node::Array(vec![]))),
+        (
+            "Indicator"
+            | "OrganisationUnitGroup"
+            | "OrganisationUnit"
+            | "CategoryOptionCombo"
+            | "CategoryOptionGroup"
+            | "OptionGroup",
+            "aggregationType",
+        ) => None,
         // Indicator: transient values, only set while exploding expressions
         ("Indicator", "explodedNumerator" | "explodedDenominator") => None,
         ("Indicator", "displayNumeratorDescription" | "displayDenominatorDescription") => {
@@ -584,7 +625,58 @@ fn class_override(
             )))
         }
         // the first of an always-empty legend set list
-        ("DataElementGroup" | "OrganisationUnitGroup" | "OrganisationUnit", "legendSet") => None,
+        (
+            "DataElementGroup"
+            | "OrganisationUnitGroup"
+            | "OrganisationUnit"
+            | "CategoryOptionCombo"
+            | "CategoryOptionGroup"
+            | "OptionGroup",
+            "legendSet",
+        ) => None,
+        // CategoryOptionCombo#getShortName(): the name
+        ("CategoryOptionCombo", "displayShortName") => {
+            let tr = mapped_column(entity, "translations").ok_or(NotPorted("translations"))?;
+            sel.add(format!("e.{tr}::text"), ColumnType::Text);
+            let col = mapped_column(entity, "name").ok_or(NotPorted("name"))?;
+            Some(Source::Translated {
+                key: "SHORT_NAME",
+                base: Base::Column(sel.add(format!("e.{col}"), ColumnType::Text)),
+            })
+        }
+        // isCompulsory(): false when null
+        ("DataElementGroupSet" | "IndicatorGroupSet", "compulsory") => {
+            let col = mapped_column(entity, "compulsory").ok_or(NotPorted("compulsory"))?;
+            Some(Source::Bool(
+                sel.add(format!("coalesce(e.{col}, false)"), ColumnType::Bool),
+            ))
+        }
+        // IndicatorGroup#getGroupSet(): the first of a set, so any of them if there are several
+        ("IndicatorGroup", "indicatorGroupSet") => {
+            let sets = schema
+                .property("groupSets")
+                .ok_or(NotPorted("group sets"))?;
+            let (expr, _) = collection_sql(entity, sets)?;
+            Some(Source::RefId(sel.add(
+                format!(
+                    "(select case json_array_length(c.j) when 1 then c.j->>0 else '?' end \
+                     from (select {expr}::json as j) c where c.j is not null)"
+                ),
+                ColumnType::Text,
+            )))
+        }
+        // Attribute: `objectTypes` as a string set, and one boolean per constant of `ObjectType`
+        ("Attribute", "objectTypes") => {
+            let column = object_types_column(entity).ok_or(NotPorted("object types"))?;
+            Some(Source::ObjectTypes(
+                sel.add(format!("e.{column}::text"), ColumnType::Text),
+            ))
+        }
+        ("Attribute", _) if object_type(name).is_some() => {
+            let constant = object_type(name).ok_or(NotPorted("object type"))?;
+            let sql = flag_sql(entity, "e", constant).ok_or(NotPorted("object types"))?;
+            Some(Source::Bool(sel.add(sql, ColumnType::Bool)))
+        }
         // OrganisationUnit: transient values set by some API calls only
         ("OrganisationUnit", "type" | "memberCount") => None,
         // OrganisationUnit#isLeaf(): no children
@@ -624,9 +716,26 @@ fn class_override(
                 kind: CollectionKind::Refs,
             })
         }
-        // Category: BaseDimensionalObject values that only analytics requests set
+        // OptionGroupSet#getOptionSet() is a mapped field of its own
+        ("OptionGroupSet", "optionSet") => return Ok(None),
+        // unmapped in these types, never set
         (
-            "Category",
+            "DataElementGroupSet" | "OptionGroupSet" | "OrganisationUnitGroupSet",
+            "dataDimensionType",
+        ) => None,
+        (_, "dimensionType") if group_set(simple).is_some() => {
+            let (_, dimension_type) = group_set(simple).ok_or(NotPorted("group set"))?;
+            Some(Source::Fixed(Node::Scalar(Value::String(
+                dimension_type.into(),
+            ))))
+        }
+        // BaseDimensionalObject values that only analytics requests set
+        (
+            "Category"
+            | "CategoryOptionGroupSet"
+            | "DataElementGroupSet"
+            | "OptionGroupSet"
+            | "OrganisationUnitGroupSet",
             "filter"
             | "valueType"
             | "optionSet"
@@ -639,26 +748,46 @@ fn class_override(
             | "dimensionName"
             | "dimensionDisplayName",
         ) => None,
-        ("Category", "dimension") => Some(Source::Uid(sel.add(
+        (
+            "Category"
+            | "CategoryOptionGroupSet"
+            | "DataElementGroupSet"
+            | "OptionGroupSet"
+            | "OrganisationUnitGroupSet",
+            "dimension",
+        ) => Some(Source::Uid(sel.add(
             format!(
                 "e.{}",
                 mapped_column(entity, "uid").ok_or(NotPorted("uid"))?
             ),
             ColumnType::Text,
         ))),
-        ("Category", "allItems") => Some(Source::Fixed(Node::Scalar(Value::Bool(false)))),
-        // Category#getItems(): the category options, in list order
+        (
+            "Category"
+            | "CategoryOptionGroupSet"
+            | "DataElementGroupSet"
+            | "OptionGroupSet"
+            | "OrganisationUnitGroupSet",
+            "allItems",
+        ) => Some(Source::Fixed(Node::Scalar(Value::Bool(false)))),
+        // getItems(): the category options or the groups, in list order
         // (written as `{"id": ...}`: Java's default expansion; other sub-fields go to Java)
-        ("Category", "items") => {
+        (
+            "Category"
+            | "CategoryOptionGroupSet"
+            | "DataElementGroupSet"
+            | "OptionGroupSet"
+            | "OrganisationUnitGroupSet",
+            "items",
+        ) => {
             if includes
                 .iter()
                 .any(|i| i.starts_with("items.") && i != "items.id")
             {
                 return Err(NotPorted("item fields"));
             }
-            let options = schema
-                .property("categoryOptions")
-                .ok_or(NotPorted("categoryOptions"))?;
+            let members = group_set(simple).map_or("categoryOptions", |(members, _)| members);
+            let options = schema.property(members).ok_or(NotPorted("items"))?;
             let (expr, _) = collection_sql(entity, options)?;
             Some(Source::Collection {
                 index: sel.add(expr, ColumnType::Text),
@@ -703,6 +832,17 @@ fn class_override(
     }))
 }
 
+/// The group sets that are dimensions: the property holding the groups, and `getDimensionType()`.
+fn group_set(simple_name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match simple_name {
+        "CategoryOptionGroupSet" => ("categoryOptionGroups", "CATEGORY_OPTION_GROUP_SET"),
+        "DataElementGroupSet" => ("dataElementGroups", "DATA_ELEMENT_GROUP_SET"),
+        "OptionGroupSet" => ("optionGroups", "OPTION_GROUP_SET"),
+        "OrganisationUnitGroupSet" => ("organisationUnitGroups", "ORGANISATION_UNIT_GROUP_SET"),
+        _ => return None,
+    })
+}
+
 /// Types whose `isDefault()` is `"default".equals(name)`.
 const DEFAULT_NAMED: &[&str] = &[
     "org.hisp.dhis.category.Category",
@@ -718,6 +858,8 @@ fn dimension_item_type(klass: &str) -> Option<&'static str> {
         "org.hisp.dhis.dataelement.DataElementGroup" => "DATA_ELEMENT_GROUP",
         "org.hisp.dhis.category.CategoryOption" => "CATEGORY_OPTION",
         "org.hisp.dhis.category.CategoryOptionGroup" => "CATEGORY_OPTION_GROUP",
+        "org.hisp.dhis.category.CategoryOptionCombo" => "DATA_ELEMENT_OPERAND",
+        "org.hisp.dhis.option.OptionGroup" => "OPTION_GROUP",
         "org.hisp.dhis.indicator.Indicator" => "INDICATOR",
         "org.hisp.dhis.organisationunit.OrganisationUnit" => "ORGANISATION_UNIT",
         "org.hisp.dhis.organisationunit.OrganisationUnitGroup" => "ORGANISATION_UNIT_GROUP",
@@ -1143,6 +1285,7 @@ fn render(
             },
             Source::RefId(i) => match text(cells, *i) {
                 None => continue,
+                Some("?") => return Err(NotPorted("one of several references")),
                 Some(uid) => ctx.reference(name, uid)?,
             },
             Source::Translated { key, base } => {
@@ -1217,6 +1360,23 @@ fn render(
                 Cell::Bool(b) => Node::Scalar(Value::Bool(*b)),
                 _ => return Err(bad),
             },
+            Source::ObjectTypes(i) => {
+                let stored: Vec<String> =
+                    serde_json::from_str(text(cells, *i).unwrap_or("[]")).map_err(|_| bad)?;
+                if stored.iter().any(|s| !OBJECT_TYPES.contains(&s.as_str())) {
+                    return Err(bad);
+                }
+                let declared = OBJECT_TYPES
+                    .iter()
+                    .copied()
+                    .filter(|t| stored.iter().any(|s| s == t));
+                let order = dhis_core_model::java::hash::hash_set_order(
+                    declared,
+                    dhis_core_model::java::hash::Construction::Default,
+                )
+                .ok_or(bad)?;
+                Node::Array(order.into_iter().map(|t| s(Some(t))).collect())
+            }
             Source::IsDefault(i) => Node::Scalar(Value::Bool(text(cells, *i) == Some("default"))),
             Source::FirstRef(i) => {
                 let items: Vec<Value> = match text(cells, *i) {
@@ -1357,6 +1517,8 @@ struct Prepared<'u> {
     sharing_col: Option<usize>,
     translations_col: Option<usize>,
     uid_index: usize,
+    /// A column that must not be null (see [`name_getter`]).
+    required: Option<usize>,
     attributes: nested::AttributeFields<'u>,
 }
 
@@ -1425,6 +1587,9 @@ fn prepare_with<'u>(
     let translations_col = mapped_column(entity, "translations")
         .map(|c| sel.add(format!("e.{c}::text"), ColumnType::Text));
     let uid_index = sel.add(format!("e.{uid_col}"), ColumnType::Text);
+    let required = mapped_column(entity, "name")
+        .filter(|_| name_getter(entity, "name"))
+        .map(|c| sel.add(format!("e.{c}"), ColumnType::Text));
     Ok(Prepared {
         schema,
         acl_user,
@@ -1438,6 +1603,7 @@ fn prepare_with<'u>(
         sharing_col,
         translations_col,
         uid_index,
+        required,
         attributes: nested::AttributeFields::default(),
     })
 }
@@ -1452,6 +1618,9 @@ impl Prepared<'_> {
         let mut cells = Vec::with_capacity(self.sel.columns.len());
         for (i, (_, ty)) in self.sel.columns.iter().enumerate() {
             cells.push(decode(row, i, *ty).ok_or(NotPorted("column type"))?);
+        }
+        if self.required.is_some_and(|i| text(&cells, i).is_none()) {
+            return Err(NotPorted("no stored name"));
         }
         Ok(cells)
     }

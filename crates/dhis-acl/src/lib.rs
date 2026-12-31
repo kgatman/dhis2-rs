@@ -250,9 +250,6 @@ fn can_data(user: &User, schema: &RegisteredSchema, sharing: &Sharing, kind: &st
 /// `aclService.getAccess(object, user)`. `None` for `CategoryOptionCombo` (its access depends
 /// on its category options; not ported).
 pub fn get_access(user: &User, schema: &RegisteredSchema, sharing: &Sharing) -> Option<Access> {
-    if schema.klass == "org.hisp.dhis.category.CategoryOptionCombo" {
-        return None;
-    }
     let data = schema.data_shareable;
     if user.superuser {
         return Some(Access {
@@ -263,6 +260,10 @@ pub fn get_access(user: &User, schema: &RegisteredSchema, sharing: &Sharing) -> 
             delete: true,
             data: data.then_some((true, true)),
         });
+    }
+    // checkOptionComboSharingPermission: decided by the category options, unknown here
+    if schema.klass == "org.hisp.dhis.category.CategoryOptionCombo" {
+        return None;
     }
     let update = can_update(user, schema, sharing);
     Some(Access {

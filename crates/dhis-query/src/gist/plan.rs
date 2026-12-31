@@ -17,11 +17,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use dhis_schema::hibernate::{self, Entity};
+use dhis_schema::hibernate::{self, Entity, MappedProperty};
 use dhis_schema::registered::{self, RegisteredSchema};
 use dhis_schema::{GistInclude, Property, resolve_translation_base_property_name};
 
 use super::{AutoType, Comparison, Filter, Order, Result, Unsupported};
+use crate::attribute_flags::{ATTRIBUTE, flag_sql, object_type};
 use crate::fields::{Field, Fields, Transform};
 use crate::property_path::PropertyPath;
 
@@ -199,6 +200,8 @@ pub enum JsonKind {
     AttributeValues,
     /// `jbObjectStyle`: `ObjectStyle`, written by Jackson.
     Style,
+    /// `jbSet`: a `HashSet<String>`.
+    StringSet,
     /// A type whose values are not reproduced (`Geometry`, `ValueTypeOptions`): only its nulls
     /// (left out) are answered.
     NullOnly,
@@ -846,6 +849,12 @@ fn validate_field(ctx: &Ctx, f: &Field, access: &Access) -> Result<()> {
     Ok(())
 }
 
+/// `GistLogic#isAttributeFlagProperty` (the precedence of its `&&` and `||` included).
+fn is_attribute_flag_property(p: &Property) -> bool {
+    p.klass.as_deref() == Some("java.lang.Boolean")
+        || p.name.ends_with("Attribute") && p.klass.as_deref() == Some("boolean")
+}
+
 /// Column (and type) of a simple persisted property.
 fn column(entity: &Entity, p: &Property) -> Result<(String, ColumnType)> {
     let field_name = p
@@ -1061,7 +1070,7 @@ fn filter_sql(
             }
             let condition = property_filter_sql(target.entity, &a, compared, f, params)?;
             return Ok(format!(
-                "exists (select 1 from {} {a} where {a}.{}=e.{} and {condition})",
+                "exists (select 1 from {} {a} where {a}.{}={} and {condition})",
                 target.table, target.id, target.fk
             ));
         }
@@ -1365,7 +1374,7 @@ pub fn plan_list(
         return Err(Unsupported("type not readable"));
     }
     let entity = hibernate::entity(&schema.klass).ok_or(Unsupported("not hbm-mapped"))?;
-    if !entity.is_plain_class() || schema.klass == "org.hisp.dhis.attribute.Attribute" {
+    if !entity.is_plain_class() {
         return Err(Unsupported("mapping shape"));
     }
     let table = entity.table.as_deref().ok_or(Unsupported("no table"))?;
@@ -1556,6 +1565,20 @@ pub fn plan_list(
             output.push(OutputProperty {
                 path: out_path,
                 ty: OutputType::Raw,
+                aggregate: false,
+            });
+            continue;
+        }
+        if schema.klass == ATTRIBUTE && is_attribute_flag_property(p) {
+            // `mandatory` and `unique` are taken for flags too, and are none: always false
+            selects.push(match object_type(&p.name) {
+                Some(t) => flag_sql(entity, "e", t).ok_or(Unsupported("object types"))?,
+                None => "false".to_string(),
+            });
+            slots.push(Slot::Sql(ColumnType::Bool));
+            output.push(OutputProperty {
+                path: out_path,
+                ty: output_type(ColumnType::Bool),
                 aggregate: false,
             });
             continue;
@@ -1782,6 +1805,7 @@ fn json_column(entity: &Entity, p: &Property) -> Option<(String, JsonKind)> {
         },
         "jsbAttributeValues" => JsonKind::AttributeValues,
         "jbObjectStyle" => JsonKind::Style,
+        "jbSet" => JsonKind::StringSet,
         "jbValueTypeOptions" => JsonKind::NullOnly,
         _ => return None,
     };
@@ -2164,14 +2188,26 @@ fn sharing_filter_on(entity: &Entity, access: &Access, alias: &str) -> Result<St
     Ok(format!("({sql})"))
 }
 
-/// `GistBuilder#createReferenceFieldHQL` for a non-required reference to an identifiable type
-/// with its own endpoint: `(select R.uid from Target R where R = e.ref)`.
+/// The foreign key of a reference on the row `alias`: a column, or for a join column kept in a
+/// secondary table (`CategoryOptionCombo#categoryCombo`) a sub-select.
+pub(crate) fn foreign_key_sql(owner: &Entity, m: &MappedProperty, alias: &str) -> Option<String> {
+    let column = m.column.as_deref()?;
+    let Some(table) = m.column_table.as_deref() else {
+        return Some(format!("{alias}.{column}"));
+    };
+    let id = &owner.id.as_ref()?.column;
+    let key = owner.secondary_tables.get(table)?.as_deref().unwrap_or(id);
+    Some(format!(
+        "(select fk.{column} from {table} fk where fk.{key} = {alias}.{id})"
+    ))
+}
+
 /// The mapping behind a persistent reference to an identifiable type with its own endpoint.
 struct RefTarget {
     schema: &'static RegisteredSchema,
     entity: &'static Entity,
-    /// Foreign-key column on the owner.
-    fk: &'static str,
+    /// The foreign key on the owner `e`.
+    fk: String,
     table: &'static str,
     id: &'static str,
 }
@@ -2191,19 +2227,13 @@ fn reference_target(owner: &'static Entity, p: &Property) -> Result<RefTarget> {
         .properties
         .get(field_name)
         .ok_or(Unsupported("reference not in the mapping"))?;
-    if mapped.kind != "many-to-one"
-        || mapped.class.as_deref() != Some(target_klass)
-        || mapped.column_table.is_some()
-    {
+    if mapped.kind != "many-to-one" || mapped.class.as_deref() != Some(target_klass) {
         return Err(Unsupported("reference mapping"));
     }
     Ok(RefTarget {
         schema,
         entity,
-        fk: mapped
-            .column
-            .as_deref()
-            .ok_or(Unsupported("no fk column"))?,
+        fk: foreign_key_sql(owner, mapped, "e").ok_or(Unsupported("no fk column"))?,
         table: entity.table.as_deref().ok_or(Unsupported("no table"))?,
         id: &entity.id.as_ref().ok_or(Unsupported("no id"))?.column,
     })
@@ -2241,7 +2271,7 @@ impl Joins {
             key.to_string(),
             alias.clone(),
             format!(" cross join {} {alias}", target.table),
-            format!("e.{}={alias}.{}", target.fk, target.id),
+            format!("{}={alias}.{}", target.fk, target.id),
         ));
         alias
     }
@@ -2273,7 +2303,7 @@ fn reference_expr(
     }
     let alias = format!("s{index}");
     Ok(format!(
-        "(select {alias}.{uid_col} from {table} {alias} where {alias}.{id} = e.{fk})",
+        "(select {alias}.{uid_col} from {table} {alias} where {alias}.{id} = {fk})",
         table = t.table,
         id = t.id,
         fk = t.fk
