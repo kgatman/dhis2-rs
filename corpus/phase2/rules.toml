@@ -527,13 +527,13 @@ reason = "A Set of entities: its HashSet order depends on what Hibernate has cac
 
 [[unordered]]
 key = "organisationUnits.users"
-paths = ["/api/me", "/api/programs"]
-reason = "OrganisationUnit#users and UserRole#members are HashSets of entities, whose order has no meaning. Known difference: Java's order was stable in nine measurements (three cache clears), Rust writes the rows in the order of the database."
+paths = ["/api/me", "/api/programs", "/api/dataSets"]
+reason = "OrganisationUnit#users and UserRole#members are HashSets of entities, whose order has no meaning. Known difference: Rust writes the rows in the order of the database. The two agree on some servers and not on others (measured: `/api/dataSets` equal locally, not in CI); who is in them is still compared."
 
 [[unordered]]
 key = "userRoles.users"
-paths = ["/api/me", "/api/programs"]
-reason = "OrganisationUnit#users and UserRole#members are HashSets of entities, whose order has no meaning. Known difference: Java's order was stable in nine measurements (three cache clears), Rust writes the rows in the order of the database."
+paths = ["/api/me", "/api/programs", "/api/dataSets"]
+reason = "OrganisationUnit#users and UserRole#members are HashSets of entities, whose order has no meaning. Known difference: Rust writes the rows in the order of the database. The two agree on some servers and not on others (measured: `/api/dataSets` equal locally, not in CI); who is in them is still compared."
 
 [[unordered]]
 key = "authorities"
