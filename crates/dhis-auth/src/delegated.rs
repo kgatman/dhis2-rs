@@ -18,7 +18,7 @@ use http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri, header};
 use http_body_util::{BodyExt, Empty};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
+use hyper_util::rt::{TokioExecutor, TokioTimer};
 
 use crate::sessions::Identity;
 use crate::{CurrentUser, Impersonation, JsonMembers};
@@ -123,6 +123,11 @@ pub enum AuthOutcome {
     Unavailable(String),
 }
 
+/// How long an unused connection to Java is kept. Java's Tomcat closes them after 20 s
+/// (`CONNECTION_TIMEOUT_MILLIS`), so the gateway must do it first: a request sent on a connection
+/// that Java is closing fails.
+pub const JAVA_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub struct JavaAuthenticator {
     java: Uri,
     client: Client<HttpConnector, Empty<Bytes>>,
@@ -154,7 +159,10 @@ impl JavaAuthenticator {
     pub fn new(java: Uri) -> Self {
         Self {
             java,
-            client: Client::builder(TokioExecutor::new()).build(HttpConnector::new()),
+            client: Client::builder(TokioExecutor::new())
+                .pool_timer(TokioTimer::new())
+                .pool_idle_timeout(JAVA_IDLE_TIMEOUT)
+                .build(HttpConnector::new()),
         }
     }
 
@@ -184,7 +192,16 @@ impl JavaAuthenticator {
             }
         }
         headers.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
-        self.client.request(req).await.map_err(|e| e.to_string())
+        // Java may still close a connection just as the request goes out (keep-alive race). It is
+        // a GET: send it once more.
+        match self.client.request(req.clone()).await {
+            Err(e) if !e.is_connect() => {
+                tracing::debug!(error = %e, "authentication request sent again");
+                self.client.request(req).await
+            }
+            r => r,
+        }
+        .map_err(|e| e.to_string())
     }
 
     /// Reads a JSON document from Java as the requesting user, to mirror values only Java knows
@@ -401,5 +418,37 @@ mod tests {
         assert!(follow_up_headers(&token, &[]).is_none());
         // no credentials, no session
         assert!(follow_up_headers(&h(&[]), &[]).is_none());
+    }
+
+    /// Java closes a kept-alive connection just as the next request goes out on it.
+    #[tokio::test]
+    async fn a_connection_closed_by_java_is_no_failure() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let java: Uri = format!("http://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    // answers one request; reads the second and closes
+                    if s.read(&mut buf).await.is_ok_and(|n| n > 0) {
+                        let answer = b"HTTP/1.1 200 \r\nContent-Length: 2\r\n\r\n[]";
+                        s.write_all(answer).await.unwrap();
+                        let _ = s.read(&mut buf).await;
+                    }
+                });
+            }
+        });
+        let auth = JavaAuthenticator::new(java);
+        for _ in 0..5 {
+            let outcome = auth.authenticate(&h(&[]), Probe::Authorities).await;
+            assert!(
+                matches!(outcome, AuthOutcome::Authenticated { .. }),
+                "{outcome:?}"
+            );
+        }
     }
 }

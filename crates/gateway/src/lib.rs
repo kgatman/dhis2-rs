@@ -39,7 +39,7 @@ use http_body_util::combinators::UnsyncBoxBody;
 use hyper::body::Incoming;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::net::TcpListener;
 use tracing::{debug, error, info, warn};
 
@@ -92,6 +92,8 @@ impl Gateway {
         let client = Client::builder(TokioExecutor::new())
             .http1_preserve_header_case(true)
             .http1_title_case_headers(true)
+            .pool_timer(TokioTimer::new())
+            .pool_idle_timeout(dhis_auth::delegated::JAVA_IDLE_TIMEOUT)
             .build(connector);
         let shadow = Arc::new(shadow::Shadow::new(config.shadow.clone()));
         let auth = config
