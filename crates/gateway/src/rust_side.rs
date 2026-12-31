@@ -120,6 +120,8 @@ impl RustSide {
                         user.identity = tracker.resolve(&head.headers, &c).await;
                     }
                     req.extensions_mut().insert(user);
+                    req.extensions_mut()
+                        .insert(dhis_auth::delegated::AuthCookies(c.clone()));
                     set_cookies = c;
                 }
                 AuthOutcome::NotAuthenticated { .. } => return RustOutcome::NotAuthenticated,

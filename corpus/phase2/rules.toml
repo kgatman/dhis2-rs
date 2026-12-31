@@ -98,7 +98,7 @@ reason = "A Set of entities (Hibernate PersistentSet): Java writes it in no defi
 
 [[unordered]]
 key = "children"
-paths = ["/api/organisationUnits"]
+paths = ["/api/organisationUnits", "/api/me"]
 reason = "A Set of entities (Hibernate PersistentSet): Java writes it in no defined order (measured: dataElementGroups/dataElements differ between consecutive requests)."
 
 [[unordered]]
@@ -160,3 +160,33 @@ reason = "A Set of entities (Hibernate PersistentSet): Java writes it in no defi
 key = "users"
 paths = ["/api/organisationUnits", "/api/userGroups", "/api/userRoles"]
 reason = "A Set of entities (Hibernate PersistentSet): Java writes it in no defined order (measured: dataElementGroups/dataElements differ between consecutive requests)."
+
+[[unordered]]
+key = "authorities"
+paths = ["/api/me"]
+reason = "User#getAllAuthorities is an unmodifiable Set (Set.of): its order depends on a random salt of the running JVM. The user's roles are HashSets, see /api/userRoles."
+
+[[unordered]]
+key = "organisationUnits"
+paths = ["/api/me"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in no defined order (measured: dataElementGroups/dataElements differ between consecutive requests)."
+
+[[unordered]]
+key = "dataViewOrganisationUnits"
+paths = ["/api/me"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in no defined order (measured: dataElementGroups/dataElements differ between consecutive requests)."
+
+[[unordered]]
+key = "teiSearchOrganisationUnits"
+paths = ["/api/me"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in no defined order (measured: dataElementGroups/dataElements differ between consecutive requests)."
+
+[[unordered]]
+key = "userRoles"
+paths = ["/api/me"]
+reason = "Collected with toSet() from a Set of entities: Java writes it in no defined order."
+
+[[unordered]]
+key = "userGroups"
+paths = ["/api/me"]
+reason = "Collected with toSet() from a Set of entities: Java writes it in no defined order."

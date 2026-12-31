@@ -50,6 +50,8 @@ makes the handler fall back to Java (`user setting value`).
 
 - `/api/me/settings` and `/api/me/settings/{key}` match Java including its staleness rules.
 - Confidential settings are never in the snapshot (`toJson(false)`); `/api/me`'s
-  `settings[...]` (which includes confidential values) will need another source or a fallback.
+  `settings[...]` (which includes confidential values) falls back to Java for those keys.
+- `/api/me` also asks Java who impersonates the user and whether they may impersonate, on the
+  session the authentication used, but only when `switch_user_feature.enabled` is on.
 - With native sessions (phase 7) Rust owns this state and must reproduce
   `SessionUserSettings`' refresh rules itself.

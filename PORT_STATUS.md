@@ -403,7 +403,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - `defaults=EXCLUDE` on lists and single objects: default category objects are removed after
   paging (total and page size are not corrected), references to them are left out, or written as
   `{}` inside arrays.
-- Evidence: `corpus/phase2/metadata-filters.jsonl` (826 cases), equal to Java locally
+- Evidence: `corpus/phase2/metadata-filters.jsonl` (826 cases), equal to the pinned Java in CI and locally
   (`dhis2/core-dev:latest`, newer than the pin); about 60 of the filter cases that Java accepts
   are still answered by Java:
   - `!eq`/`!in` on the ids of collection items: the pinned source runs them as `eq`/`in`, the
@@ -415,11 +415,35 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   - dates with a zone or without leading zeros, enum and number properties in memory;
   - orders by computed or non-simple properties, and requests Java answers with an error.
 
+## `/api/me` (session 3)
+
+- `MeController#getCurrentUser` (`GET /api/me`): `me_controller::get_current_user` and
+  `metadata_object/me.rs`. As in Java, the user, roles, groups and organisation units come from the
+  database; the settings come from the session, and so does being a superuser for `programs`.
+  Referenced objects use the object renderer, so nested fields (`organisationUnits[id,path]`)
+  support what `/api/{type}/{uid}` does.
+- `MeDto` is not an identifiable object: Java fills no `access`, `href` or sharing display names
+  beneath it (measured).
+- `impersonation`/`canImpersonate` depend on the session's authentication and the address Java
+  sees. Only with `switch_user_feature.enabled` (off by default) does Rust ask Java for them: one
+  extra `/api/me` call per request, so with the feature on `/api/me` is not cheaper than Java's.
+  Native sessions (phase 7) remove it.
+- Java remembers a user's groups for sharing filters and does not forget them when a metadata
+  import adds the user to a group (seen locally: old answers until the next change through
+  `/api/userGroups` or `/api/users`). Rust reads the groups from the database.
+- Goes to Java: field transformers (`~size`, `~rename`, ...), repeated or empty `settings[...]`
+  keys, confidential settings, sessionless credentials (access tokens), nested properties the object
+  renderer does not have (`patTokens[*]`), and errors.
+- Evidence: `corpus/phase2/me-user.jsonl` (361 cases, four users; new fixture user `corpusme`),
+  equal to Java locally; `ci/e2e/session-switch.py` now also reads `/api/me` after every step and
+  impersonates a user. Not yet run on the pinned Java: the ledger row stays `java` until CI has.
+
 ## Next tasks (session 3)
 
 1. Gist extras: done in session 3 except the last list under "Gist extras" above; more types.
    Metadata-list extras: done in session 3 except the list under "Metadata-list extras" above.
-2. `/api/me` (`MeDto`).
+2. `/api/me`: done in session 3 except the list under "`/api/me`" above. Mark its ledger row once
+   CI has compared it. Then field transformers, which every `fields=` endpoint shares.
 
 ## Earlier next-tasks (slice 7 start, done or superseded)
 

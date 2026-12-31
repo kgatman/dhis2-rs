@@ -21,7 +21,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 
 use crate::sessions::Identity;
-use crate::{CurrentUser, JsonMembers};
+use crate::{CurrentUser, Impersonation, JsonMembers};
 
 /// What the authentication call asks Java for. Both are cheap `MeController` endpoints answered
 /// from the session (`/api/me` itself builds the whole `MeDto`: measured 2.5–8 ms against
@@ -48,6 +48,11 @@ impl Probe {
         }
     }
 }
+
+/// Request extension: the `Set-Cookie` headers Java emitted while authenticating the request, for
+/// handlers that ask Java for more on the same session.
+#[derive(Debug, Clone, Default)]
+pub struct AuthCookies(pub Vec<HeaderValue>);
 
 /// Tomcat's session cookie (DHIS2 keeps the default name; measured).
 const SESSION_COOKIE: &str = "JSESSIONID";
@@ -288,6 +293,30 @@ impl JavaAuthenticator {
             username,
             uid,
             group_ids,
+        })
+    }
+
+    /// `impersonation` and `canImpersonate` of `/api/me`, read on the session that authenticating
+    /// the request (`client_headers`) used or created (`set_cookies`).
+    pub async fn fetch_impersonation(
+        &self,
+        client_headers: &HeaderMap,
+        set_cookies: &[HeaderValue],
+    ) -> Option<Impersonation> {
+        let headers = follow_up_headers(client_headers, set_cookies)?;
+        let me = self
+            .fetch_json("/api/me?fields=impersonation,canImpersonate", &headers)
+            .await?;
+        let me = me.as_object()?;
+        Some(Impersonation {
+            impersonator: match me.get("impersonation") {
+                None => None,
+                Some(v) => Some(v.as_str()?.to_string()),
+            },
+            can_impersonate: match me.get("canImpersonate") {
+                None => false,
+                Some(v) => v.as_bool()?,
+            },
         })
     }
 
