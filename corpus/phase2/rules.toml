@@ -429,3 +429,8 @@ reason = "A HashSet of enum constants: its order follows identity hash codes, wh
 key = "categoryOptionCombos"
 paths = ["/api/programs"]
 reason = "On an object nested in this type (`ref[*]`), a Set of entities, see `programIndicators`."
+
+[[unordered]]
+key = "program.programIndicators"
+paths = ["/api/programStages", "/api/programSections", "/api/programRules", "/api/programRuleVariables", "/api/programIndicators"]
+reason = "Program#programIndicators is a Set of entities, whose order depends on whether it comes from Hibernate's second-level cache (measured, see `/api/programs`). Limited to programs: ProgramStageSection#programIndicators is a list."

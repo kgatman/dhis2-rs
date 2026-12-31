@@ -27,7 +27,7 @@
 //! ```
 //!
 //! `unordered` sorts every array found under that key (after `ignore_key`), so the arrays are
-//! compared as multisets.
+//! compared as multisets. With `key = "parent.key"` only those directly in an object under `parent`.
 //!
 //! `replace` rules run on the canonical text form (after JSON normalisation), so they apply to
 //! JSON, CSV and XML alike.
@@ -190,7 +190,7 @@ impl Rules {
                 })
                 .map(|r| r.key.as_str())
                 .collect();
-            sort_arrays(&mut v, &unordered);
+            sort_arrays(&mut v, &unordered, None);
             // serde_json's default Map is a BTreeMap, so this prints keys sorted.
             return serde_json::to_string_pretty(&v).unwrap_or_default();
         }
@@ -198,13 +198,20 @@ impl Rules {
     }
 }
 
-/// Sorts (by canonical text) every array that is the value of one of `keys`, innermost first.
-fn sort_arrays(v: &mut Value, keys: &[&str]) {
+/// Sorts (by canonical text) every array that is the value of one of `keys`, innermost first. A key
+/// `parent.key` only covers arrays of objects that are (or are items of) the value of `parent`.
+fn sort_arrays(v: &mut Value, keys: &[&str], parent: Option<&str>) {
+    let covered = |k: &str| {
+        keys.iter().any(|key| match key.split_once('.') {
+            Some((p, name)) => name == k && parent == Some(p),
+            None => *key == k,
+        })
+    };
     match v {
         Value::Object(map) => {
             for (k, child) in map.iter_mut() {
-                sort_arrays(child, keys);
-                if keys.contains(&k.as_str())
+                sort_arrays(child, keys, Some(k));
+                if covered(k)
                     && let Value::Array(items) = child
                 {
                     items.sort_by_cached_key(|i| serde_json::to_string(i).unwrap_or_default());
@@ -213,7 +220,7 @@ fn sort_arrays(v: &mut Value, keys: &[&str]) {
         }
         Value::Array(items) => {
             for child in items {
-                sort_arrays(child, keys);
+                sort_arrays(child, keys, parent);
             }
         }
         _ => {}
@@ -312,6 +319,32 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, d);
         assert!(Rules::parse("[[unordered]]\nkey = \"x\"\nreason = \"\"").is_err());
+    }
+
+    #[test]
+    fn unordered_keys_can_name_the_parent() {
+        let r = Rules::parse(
+            "[[unordered]]\nkey = \"program.refs\"\nreason = \"a set there, a list elsewhere\"",
+        )
+        .unwrap();
+        let c = case("/x");
+        let same = |a: &str, b: &str| {
+            r.normalize_body(&c, &json_headers(), a.as_bytes())
+                == r.normalize_body(&c, &json_headers(), b.as_bytes())
+        };
+        assert!(same(
+            r#"{"program":{"refs":[1,2]}}"#,
+            r#"{"program":{"refs":[2,1]}}"#
+        ));
+        assert!(same(
+            r#"{"program":[{"refs":[1,2]}]}"#,
+            r#"{"program":[{"refs":[2,1]}]}"#
+        ));
+        assert!(!same(
+            r#"{"section":{"refs":[1,2]}}"#,
+            r#"{"section":{"refs":[2,1]}}"#
+        ));
+        assert!(!same(r#"{"refs":[1,2]}"#, r#"{"refs":[2,1]}"#));
     }
 
     #[test]
