@@ -1549,7 +1549,7 @@ java,GET,/api/maps/{uid}/{property}/gist,MapController,getObjectPropertyGistAsCs
 java,GET,/api/maps/{uid}/{property}/gist.csv,MapController,getObjectPropertyGistAsCsv,AbstractGistReadOnlyController,dhis-web-api/src/main/java/org/hisp/dhis/webapi/controller/AbstractGistReadOnlyController.java:146,,,,text/csv,uid;property,,,,params:GistObjectPropertyParams,,false,
 java,DELETE,/api/maps/{uid}/{property}/{itemId},MapController,deleteCollectionItem,AbstractCrudController,dhis-web-api/src/main/java/org/hisp/dhis/webapi/controller/AbstractCrudController.java:604,,,,,uid;property;itemId,,,,,,false,
 java,POST,/api/maps/{uid}/{property}/{itemId},MapController,addCollectionItem,AbstractCrudController,dhis-web-api/src/main/java/org/hisp/dhis/webapi/controller/AbstractCrudController.java:555,,,,,uid;property;itemId,,,,,,false,
-java,GET,/api/me,MeController,getCurrentUser,,dhis-web-api/src/main/java/org/hisp/dhis/webapi/controller/user/MeController.java:147,,,,,,,,,params:GetObjectParams,,false,
+rust,GET,/api/me,MeController,getCurrentUser,,dhis-web-api/src/main/java/org/hisp/dhis/webapi/controller/user/MeController.java:147,,,,,,,,,params:GetObjectParams,,false,
 java,PUT,/api/me,MeController,updateCurrentUser,,dhis-web-api/src/main/java/org/hisp/dhis/webapi/controller/user/MeController.java:234,,,application/json,,,fields?,,,,,false,
 rust,GET,/api/me/authorities,MeController,getAuthorities,,dhis-web-api/src/main/java/org/hisp/dhis/webapi/controller/user/MeController.java:301,,,,application/json,,,,,,,false,
 rust,GET,/api/me/authorities/{authority},MeController,hasAuthority,,dhis-web-api/src/main/java/org/hisp/dhis/webapi/controller/user/MeController.java:309,,,,application/json,authority,,,,,,false,

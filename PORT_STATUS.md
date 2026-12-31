@@ -24,8 +24,8 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3092 | 3002 | 0 | 90 |
-| — distinct handler methods | 770 | 754 | 0 | 16 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3092 | 3001 | 0 | 91 |
+| — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 195 | 195 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
 | Config keys read by Rust, `docs/inventory/config-keys.csv` | 189 | — | — | 189 loadable |
@@ -436,14 +436,15 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   renderer does not have (`patTokens[*]`), and errors.
 - Evidence: `corpus/phase2/me-user.jsonl` (361 cases, four users; new fixture user `corpusme`),
   equal to Java locally; `ci/e2e/session-switch.py` now also reads `/api/me` after every step and
-  impersonates a user. Not yet run on the pinned Java: the ledger row stays `java` until CI has.
+  impersonates a user. CI (PR #5): 361/361 equal on the pinned Java; in the e2e suite Rust
+  answered 1,116 of 1,139 `GET /api/me` requests.
 
 ## Next tasks (session 3)
 
 1. Gist extras: done in session 3 except the last list under "Gist extras" above; more types.
    Metadata-list extras: done in session 3 except the list under "Metadata-list extras" above.
-2. `/api/me`: done in session 3 except the list under "`/api/me`" above. Mark its ledger row once
-   CI has compared it. Then field transformers, which every `fields=` endpoint shares.
+2. `/api/me`: done in session 3 except the list under "`/api/me`" above.
+3. Field transformers (`~size`, `~rename`, ...), which every `fields=` endpoint shares.
 
 ## Earlier next-tasks (slice 7 start, done or superseded)
 
