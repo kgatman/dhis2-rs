@@ -599,3 +599,13 @@ post '{"users":[{"id":"Crp0User004","username":"corpusinvited","password":"Corpu
                  "surname":"Example","email":"ASE@Example.org","phoneNumber":"123","invitation":true,
                  "selfRegistered":true,"disabled":true,"userRoles":[{"id":"Crp0Role001"}],
                  "organisationUnits":[{"id":"Crp0OrgU002"}]}]}'
+
+# "corpusmanager" / "Corpus123!" (Crp0User005) reads users but is no superuser: its group manages
+# the group of corpusbasic, it has all authorities of that user but not those of corpusme, and
+# different organisation units to capture and view data (none to search: those for capture).
+post '{"userRoles":[{"id":"Crp0Role005","name":"corpus manager role","authorities":["F_USER_VIEW","F_DATAVALUE_ADD"]}],
+       "userGroups":[{"id":"Crp0Grp0004","name":"corpus managers","users":[{"id":"Crp0User005"}],
+                      "managedGroups":[{"id":"Crp0Grp0001"},{"id":"Crp0Grp0002"}]}],
+       "users":[{"id":"Crp0User005","username":"corpusmanager","password":"Corpus123!","firstName":"Corpus",
+                 "surname":"Manager","userRoles":[{"id":"Crp0Role005"}],
+                 "organisationUnits":[{"id":"Crp0OrgU002"}],"dataViewOrganisationUnits":[{"id":"Crp0OrgU003"}]}]}'
