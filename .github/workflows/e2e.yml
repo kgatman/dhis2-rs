@@ -83,7 +83,7 @@ jobs:
           SKIP_GATEWAY_BUILD: "1"
         run: ci/e2e/run.sh
 
-      # Short; runs even when the suite fails, on a stack of its own.
+      # Runs even when the suite fails, on a stack of its own.
       - uses: dtolnay/rust-toolchain@master
         if: matrix.mode == 'gateway' && !cancelled()
         with:
@@ -91,7 +91,9 @@ jobs:
 
       - name: Compare with Java (corpus and session switching)
         if: matrix.mode == 'gateway' && !cancelled()
-        timeout-minutes: 20
+        # Grows with the corpora: 10 minutes for the first ones, 16 to 20 for 16,000 (every case logs in on
+        # both sides, and a password check is slow by design).
+        timeout-minutes: 45
         env:
           DHIS2_CORE_DIR: ${{ github.workspace }}/dhis2-core
           SKIP_GATEWAY_BUILD: "1"
