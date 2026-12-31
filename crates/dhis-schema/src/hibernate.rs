@@ -99,6 +99,10 @@ pub struct MappedProperty {
     pub embedded: bool,
     #[serde(default)]
     pub not_null: bool,
+    /// Mapped on the getter (`@Access(PROPERTY)`), whose value can differ from the column (e.g.
+    /// `CategoryOptionCombo#getName` derives a missing name). HQL reads the column.
+    #[serde(default)]
+    pub getter: bool,
 }
 
 static ENTITIES: LazyLock<BTreeMap<String, Entity>> = LazyLock::new(|| {
