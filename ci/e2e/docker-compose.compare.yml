@@ -1,0 +1,8 @@
+# The Java server of ci/e2e/compare-java.sh.
+services:
+  web:
+    environment:
+      # Upstream's debugger agent, plus: HotSpot replaces an exception that compiled code throws
+      # often with a prebuilt one without message or stack trace, so the same request to the same
+      # server gets a 500 with a `message` first and without one later. Keep the message.
+      JAVA_TOOL_OPTIONS: "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8081 -XX:-OmitStackTraceInFastThrow"

@@ -447,9 +447,9 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   hash bucket (their order depends on how another map was filled).
 - Evidence: `corpus/phase2/field-transformers.jsonl` (738 cases), equal to the pinned Java in CI
   (PR #7). `~rename` without a name is not among them: Java answers it (500), and the JVM drops the
-  message of exceptions it throws often, so two answers of Java can differ. diffcheck ignores
-  member order, so the
-  order of renamed members was compared byte by byte, once, locally.
+  message of exceptions it throws often, so two answers of Java can differ (the server of
+  `ci/e2e/compare-java.sh` runs with `-XX:-OmitStackTraceInFastThrow` since session 4, after a
+  `gist-extras` case had differed that way). diffcheck ignores member order, so the order of renamed members was compared byte by byte, once, locally.
 
 ## Nested fields (session 3)
 
