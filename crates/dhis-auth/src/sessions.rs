@@ -21,10 +21,11 @@
 //! accepted the session for that very request. Unknown sessions go to Java.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
+use dhis_core_model::user::UserDetails;
 use http::{HeaderMap, HeaderValue, header};
 
 /// `UserDetails#getUsername()`, `#getUid()` and `#getUserGroupIds()` of a session.
@@ -34,6 +35,8 @@ pub struct Identity {
     pub uid: String,
     /// Sorted (Java sorts them when it builds the sharing filter).
     pub group_ids: Vec<String>,
+    /// `None` when not read together with the groups; what needs it goes to Java.
+    pub details: Option<Arc<UserDetails>>,
 }
 
 /// Tomcat's session cookie name (DHIS2 keeps the default; measured).
@@ -248,6 +251,7 @@ mod tests {
             username: u.to_lowercase(),
             uid: u.into(),
             group_ids: vec![],
+            details: None,
         };
         let s = SessionIdentities::new(2, Duration::from_secs(60));
         s.put("a".into(), id("A"));

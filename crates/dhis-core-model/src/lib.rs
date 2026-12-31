@@ -8,3 +8,4 @@ pub mod jsonb;
 pub mod locale;
 pub mod settings;
 pub mod uid;
+pub mod user;

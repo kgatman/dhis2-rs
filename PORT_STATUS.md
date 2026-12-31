@@ -595,10 +595,13 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - `metadata_object/users.rs`: the parameters of `GetUserObjectListParams`. `query` searches first and
   last name, email and username, not name, code and id as for other types. `inactiveMonths` counts
   from midnight.
-- Goes to Java, because it depends on roles, managed groups and organisation units as they were at
-  login (the session identity of ADR 0009 does not hold them): for users who are not superusers
-  `query`, `canManage`, `authSubset`, `manage`, `includeChildren`, `invitationStatus=EXPIRED`; for
-  everyone `userOrgUnits`, `orgUnitBoundary` and `ou`.
+- `query`, `canManage`, `authSubset`, `manage`, `userOrgUnits`, `orgUnitBoundary`, `ou`,
+  `includeChildren` and `invitationStatus=EXPIRED` compare with the current user as it was at login:
+  its roles, authorities, managed groups and three kinds of units, now part of the session identity
+  (`Identity::details`, ADR 0009). An unknown session goes to Java. For who is not a superuser all of
+  them also hide the users with one of the own roles, unless `keyCanGrantOwnUserAuthorityGroups`.
+- An empty set does not restrict (as in Java): `canManage=true` without managed groups and
+  `userOrgUnits=true` without units return everyone.
 - Java bug found by measuring: `ou=X` does not select the users of X.
   `UserService#handleUserQueryParams` replaces X with the units of the current user (none: no
   restriction at all).
@@ -609,13 +612,20 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   `displayName`, `emailVerified` and unknown properties (errors there).
 - Known difference: the order of the nested `users` of units and roles (a `HashSet` in Java, whose
   order was stable when measured; Rust writes the database's order).
-- Evidence: `corpus/phase2/users-{objects,lists,gist}.jsonl` (1427 cases, four users).
+- Evidence: `corpus/phase2/users-{objects,lists,gist}.jsonl` (1631 cases, five users) and
+  `ci/e2e/session-switch.py` (roles, managed groups and units changed during a session).
+
+## Expired sessions (session 4)
+
+- Java ends the sessions of a user whose roles change, and answers the first request after that with
+  a redirect to the logout that clears the cookies; later ones with a redirect to `/login/`. The
+  gateway's authentication call took that first answer and the client got the second. It now gets
+  the first (`AuthOutcome::SessionExpired`), on all Rust routes.
 
 ## Next tasks (session 4)
 
 1. The remaining generic metadata types.
-2. `users` relative to the current user: add roles, managed groups and organisation units to the
-   session identity.
+2. Creating, updating and deleting metadata.
 
 ## Earlier next-tasks (session 3, done)
 

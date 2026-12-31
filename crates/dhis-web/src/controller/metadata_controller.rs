@@ -690,7 +690,8 @@ async fn metadata_list(
     let mut query = params.all("query").join(",");
     let mut users = users::UserFilter::default();
     if is_user {
-        users = match users::UserFilter::bind(params, user.is_super() == Some(true)) {
+        let session = user.identity.as_ref().and_then(|i| i.details.as_deref());
+        users = match users::UserFilter::bind(params, user.is_super() == Some(true), session) {
             Ok(u) => u,
             Err(NotPorted(reason)) => return fallback(reason),
         };

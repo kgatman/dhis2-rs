@@ -310,6 +310,7 @@ impl JavaAuthenticator {
             username,
             uid,
             group_ids,
+            details: None,
         })
     }
 
