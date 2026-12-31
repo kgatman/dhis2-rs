@@ -453,8 +453,10 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   lists; such requests now go to Java.
 - Goes to Java: `~rename` without a name (an error there) and two transformed fields in the same
   hash bucket (their order depends on how another map was filled).
-- Evidence: `corpus/phase2/field-transformers.jsonl` (748 cases), equal to Java locally but one
-  that shows a property limit the newer image changed. diffcheck ignores member order, so the
+- Evidence: `corpus/phase2/field-transformers.jsonl` (738 cases), equal to the pinned Java in CI
+  (PR #7). `~rename` without a name is not among them: Java answers it (500), and the JVM drops the
+  message of exceptions it throws often, so two answers of Java can differ. diffcheck ignores
+  member order, so the
   order of renamed members was compared byte by byte, once, locally.
 
 ## Next tasks (session 3)
