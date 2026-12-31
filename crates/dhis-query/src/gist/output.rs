@@ -1,10 +1,9 @@
-//! `GistOutput`/`JsonStreamOutput` JSON as json-tree's `JsonBuilder` (1.9.5) writes it, and the
+//! `GistOutput`/`JsonStreamOutput` JSON as json-tree's `JsonBuilder` (1.15.0) writes it, and the
 //! pager links of `DefaultGistService#pager`.
 //!
 //! json-tree differs from Jackson: it escapes only control characters, `"`, `\` and U+2028/9
 //! (`\uXXXX` upper-case unless a short form exists), and leaves null members out. Doubles are
-//! written with `Double.toString`, except inside single-field lists (`unwrap`), whose values are
-//! first written to a `TextBuilder` with its own (lossy) formatting, see [`text_builder_double`].
+//! written with `Double.toString`.
 
 use dhis_core_model::java::json::double_to_string;
 
@@ -72,64 +71,6 @@ pub fn write_string(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// json-tree `TextBuilder#append(double)`: a shortcut for up to three decimals that drops the
-/// sign of values between -1 and 0 and leading zeros of the decimals (0.05 prints as `0.5`);
-/// reproduced as is.
-pub fn text_builder_double(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".into();
-    }
-    if value == f64::INFINITY {
-        return "Infinity".into();
-    }
-    if value == f64::NEG_INFINITY {
-        return "-Infinity".into();
-    }
-    if value == 0.0 {
-        return if value.is_sign_negative() {
-            "-0.0"
-        } else {
-            "0.0"
-        }
-        .into();
-    }
-    let decimal = |int: i64, dec: i64| {
-        let mut d = dec;
-        while d > 10 && d % 10 == 0 {
-            d /= 10;
-        }
-        format!("{int}.{d}")
-    };
-    let abs = value.abs();
-    if (1e-3..1e7).contains(&abs) {
-        if value % 1.0 == 0.0 {
-            return format!("{}.0", value as i64);
-        }
-        let scaled = value * 10.0;
-        if scaled % 1.0 == 0.0 {
-            if scaled / 10.0 == value {
-                let v = scaled as i64;
-                return decimal(v / 10, (v % 10).abs());
-            }
-        } else {
-            let scaled = value * 100.0;
-            if scaled % 1.0 == 0.0 {
-                if scaled / 100.0 == value {
-                    let v = scaled as i64;
-                    return decimal(v / 100, (v % 100).abs());
-                }
-            } else {
-                let scaled = value * 1000.0;
-                if scaled % 1.0 == 0.0 && scaled / 1000.0 == value {
-                    let v = scaled as i64;
-                    return decimal(v / 1000, (v % 1000).abs());
-                }
-            }
-        }
-    }
-    double_to_string(value)
-}
-
 /// Fills the computed slots (`GistBuilder#transform`).
 fn transform(plan: &ListPlan, row: &mut [Cell]) {
     for i in 0..plan.slots.len() {
@@ -167,16 +108,12 @@ fn transform(plan: &ListPlan, row: &mut [Cell]) {
 }
 
 /// Appends one value as the property adders do; `false` for a null (left out).
-fn write_value(out: &mut String, ty: OutputType, cell: &Cell, unwrapped: bool) -> Result<bool> {
+fn write_value(out: &mut String, ty: OutputType, cell: &Cell) -> Result<bool> {
     match (ty, cell) {
         (_, Cell::Null) => return Ok(false),
         (OutputType::String | OutputType::Date, Cell::Text(s)) => write_string(out, s),
         (OutputType::Double, Cell::Double(d)) => {
-            let text = if unwrapped {
-                text_builder_double(*d)
-            } else {
-                double_to_string(*d)
-            };
+            let text = double_to_string(*d);
             // JsonBuilder.requiresString: NaN and infinities become JSON strings
             if d.is_finite() {
                 out.push_str(&text);
@@ -326,7 +263,7 @@ fn write_object(out: &mut String, members: &[Layout], plan: &ListPlan, row: &[Ce
                 member.push('"');
                 member.push_str(name);
                 member.push_str("\":");
-                write_value(&mut member, plan.output[*index].ty, &row[*index], false)?
+                write_value(&mut member, plan.output[*index].ty, &row[*index])?
             }
             Layout::Object { name, members } => {
                 member.push('"');
@@ -425,7 +362,7 @@ pub fn render_object(plan: &ListPlan, mut row: Vec<Cell>, unwrap: bool) -> Resul
         if p.aggregate && p.path.contains('.') {
             return Err(Unsupported("unwrapped collection field"));
         }
-        if !write_value(&mut out, p.ty, &row[0], true)? {
+        if !write_value(&mut out, p.ty, &row[0])? {
             return Err(Unsupported("null value of unwrapped object"));
         }
     } else {
@@ -463,7 +400,7 @@ pub fn render_list(
         }
         if unwrap {
             // each element is the value itself; a missing (null) member fails in Java
-            if !write_value(&mut elements, plan.output[0].ty, &row[0], true)? {
+            if !write_value(&mut elements, plan.output[0].ty, &row[0])? {
                 return Err(Unsupported("null value in unwrapped list"));
             }
             continue;
@@ -674,12 +611,11 @@ mod tests {
             // without them being stored, and both forms agree on the text.
             let tb = tb.trim_matches('"');
             let streamed = streamed.trim_matches('"');
-            assert_eq!(text_builder_double(v), tb, "TextBuilder {v:e}");
+            assert_eq!(tb, streamed, "both forms {v:e}");
             assert_eq!(double_to_string(v), streamed, "streamed {v:e}");
             n += 1;
         }
         assert_eq!(n, 441);
-        assert_eq!(text_builder_double(0.05), "0.5");
     }
 
     #[test]

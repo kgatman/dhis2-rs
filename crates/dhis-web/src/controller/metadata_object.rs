@@ -634,6 +634,8 @@ fn class_override(
             | "OptionGroup",
             "legendSet",
         ) => None,
+        // OptionGroupSet#getDisplayShortName(): not supported, null even with a translation
+        ("OptionGroupSet", "displayShortName") => None,
         // CategoryOptionCombo#getShortName(): the name
         ("CategoryOptionCombo", "displayShortName") => {
             let tr = mapped_column(entity, "translations").ok_or(NotPorted("translations"))?;

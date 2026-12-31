@@ -66,10 +66,11 @@ jobs:
       - name: Build Java server image
         run: |
           mvn clean verify --threads 2C --batch-mode --no-transfer-progress \
-            -DskipTests -Dpackaging.type=jar -Dmdep.analyze.skip --update-snapshots \
+            -DskipTests -Dmdep.analyze.skip --update-snapshots \
             --file dhis2-core/dhis-2/pom.xml \
-            --projects dhis-web-server --also-make --activate-profiles embedded,jibDockerBuild \
-            -Djib.to.image=$DHIS2_IMAGE
+            --projects dhis-web-server --also-make --activate-profiles embedded
+          mvn --batch-mode --no-transfer-progress --file dhis2-core/docker/image/pom.xml \
+            antrun:run@prepare jib:dockerBuild -Djib.to.image=$DHIS2_IMAGE
 
       - name: Build gateway image
         if: matrix.mode == 'gateway'

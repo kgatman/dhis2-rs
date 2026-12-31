@@ -64,12 +64,12 @@
     "table": "tablehook"
   },
   "org.hisp.dhis.attribute.Attribute": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/attribute/hibernate/Attribute.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/attribute/Attribute.java",
     "id": {
       "column": "attributeid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "code": {
         "column": "code",
@@ -114,6 +114,7 @@
       },
       "objectTypes": {
         "column": "objecttypes",
+        "getter": true,
         "kind": "property",
         "notNull": true,
         "type": "jbSet"
@@ -138,6 +139,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -742,12 +744,12 @@
     "table": "categoryoptiongroupset"
   },
   "org.hisp.dhis.category.CategoryOptionGroupSetDimension": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/category/hibernate/CategoryOptionGroupSetDimension.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/category/CategoryOptionGroupSetDimension.java",
     "id": {
       "column": "categoryoptiongroupsetdimensionid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "dimension": {
         "class": "org.hisp.dhis.category.CategoryOptionGroupSet",
@@ -894,12 +896,12 @@
     "table": "configuration"
   },
   "org.hisp.dhis.constant.Constant": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/constant/hibernate/Constant.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/constant/Constant.java",
     "id": {
       "column": "constantid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "attributeValues": {
         "column": "attributevalues",
@@ -954,6 +956,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -1000,7 +1003,8 @@
       },
       "description": {
         "column": "description",
-        "kind": "property"
+        "kind": "property",
+        "type": "text"
       },
       "embedded": {
         "column": "embedded",
@@ -1722,12 +1726,12 @@
     "table": "dataelementgroup"
   },
   "org.hisp.dhis.dataelement.DataElementGroupSet": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/dataelement/hibernate/DataElementGroupSet.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/dataelement/DataElementGroupSet.java",
     "id": {
       "column": "dataelementgroupsetid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "attributeValues": {
         "column": "attributevalues",
@@ -1799,6 +1803,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -1991,14 +1996,14 @@
     "table": "aggregatedataexchange"
   },
   "org.hisp.dhis.dataset.CompleteDataSetRegistration": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/dataset/hibernate/CompleteDataSetRegistration.hbm.xml",
-    "mapping": "class",
+    "compositeId": true,
+    "file": "dhis-api/src/main/java/org/hisp/dhis/dataset/CompleteDataSetRegistration.java",
+    "mapping": "jpa",
     "properties": {
       "completed": {
         "column": "completed",
         "kind": "property",
-        "notNull": true,
-        "type": "boolean"
+        "notNull": true
       },
       "date": {
         "column": "date",
@@ -2440,12 +2445,12 @@
     "table": "section"
   },
   "org.hisp.dhis.dataset.notifications.DataSetNotificationTemplate": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/dataset/hibernate/DataSetNotificationTemplate.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/dataset/notifications/DataSetNotificationTemplate.java",
     "id": {
       "column": "datasetnotificationtemplateid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "code": {
         "column": "code",
@@ -2471,8 +2476,9 @@
       },
       "deliveryChannels": {
         "elementColumn": "deliverychannel",
+        "elementType": "DeliveryChannel",
         "keyColumn": "datasetnotificationtemplateid",
-        "kind": "set",
+        "kind": "element-collection",
         "table": "datasetnotificationtemplate_deliverychannel"
       },
       "lastUpdated": {
@@ -2530,6 +2536,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -2542,17 +2549,16 @@
     "table": "datasetnotificationtemplate"
   },
   "org.hisp.dhis.datastatistics.DataStatistics": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/datastatistics/hibernate/DataStatistics.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/datastatistics/DataStatistics.java",
     "id": {
       "column": "statisticsid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "activeUsers": {
         "column": "active_users",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "code": {
         "column": "code",
@@ -2566,28 +2572,23 @@
       },
       "dashboardViews": {
         "column": "dashboardviews",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "dataSetReportViews": {
         "column": "datasetreportviews",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "eventChartViews": {
         "column": "eventchartviews",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "eventReportViews": {
         "column": "eventreportviews",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "eventVisualizationViews": {
         "column": "eventvisualizationviews",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "lastUpdated": {
         "column": "lastupdated",
@@ -2602,58 +2603,47 @@
       },
       "mapViews": {
         "column": "mapviews",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "passiveDashboardViews": {
         "column": "passivedashboardviews",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "savedDashboards": {
         "column": "dashboards",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "savedDataValues": {
         "column": "datavalues",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "savedEventCharts": {
         "column": "eventcharts",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "savedEventReports": {
         "column": "eventreports",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "savedEventVisualizations": {
         "column": "eventvisualizations",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "savedIndicators": {
         "column": "indicators",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "savedMaps": {
         "column": "maps",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "savedVisualizations": {
         "column": "visualizations",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "totalViews": {
         "column": "totalviews",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "uid": {
         "column": "uid",
@@ -2662,24 +2652,22 @@
       },
       "users": {
         "column": "users",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       },
       "visualizationViews": {
         "column": "visualizationviews",
-        "kind": "property",
-        "type": "long"
+        "kind": "property"
       }
     },
     "table": "datastatistics"
   },
   "org.hisp.dhis.datastatistics.DataStatisticsEvent": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/datastatistics/hibernate/DataStatisticsEvent.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/datastatistics/DataStatisticsEvent.java",
     "id": {
       "column": "eventid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "eventType": {
         "column": "eventtype",
@@ -2911,12 +2899,12 @@
     "table": "deletedobject"
   },
   "org.hisp.dhis.document.Document": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/document/hibernate/Document.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/document/Document.java",
     "id": {
       "column": "documentid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "attachment": {
         "column": "attachment",
@@ -2979,6 +2967,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -3274,6 +3263,11 @@
       "programStage": {
         "class": "org.hisp.dhis.program.ProgramStage",
         "column": "programstageid",
+        "kind": "many-to-one"
+      },
+      "programStageValueDimension": {
+        "class": "org.hisp.dhis.program.ProgramStage",
+        "column": "programstagevaluedimensionid",
         "kind": "many-to-one"
       },
       "programStatus": {
@@ -3788,6 +3782,11 @@
         "column": "programstageid",
         "kind": "many-to-one"
       },
+      "programStageValueDimension": {
+        "class": "org.hisp.dhis.program.ProgramStage",
+        "column": "programstagevaluedimensionid",
+        "kind": "many-to-one"
+      },
       "programStatus": {
         "column": "programstatus",
         "kind": "property",
@@ -4213,6 +4212,11 @@
         "column": "programstageid",
         "kind": "many-to-one"
       },
+      "programStageValueDimension": {
+        "class": "org.hisp.dhis.program.ProgramStage",
+        "column": "programstagevaluedimensionid",
+        "kind": "many-to-one"
+      },
       "programStatus": {
         "column": "programstatus",
         "kind": "property",
@@ -4374,12 +4378,12 @@
     "table": "eventvisualization"
   },
   "org.hisp.dhis.expression.Expression": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/expression/hibernate/Expression.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/expression/Expression.java",
     "id": {
       "column": "expressionid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "description": {
         "column": "description",
@@ -4397,11 +4401,11 @@
       },
       "slidingWindow": {
         "column": "slidingwindow",
-        "kind": "property",
-        "type": "java.lang.Boolean"
+        "kind": "property"
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       }
@@ -4585,12 +4589,12 @@
     "table": "fileresource"
   },
   "org.hisp.dhis.i18n.locale.I18nLocale": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/i18n/locale/hibernate/I18nLocale.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/i18n/locale/I18nLocale.java",
     "id": {
       "column": "i18nlocaleid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "code": {
         "column": "code",
@@ -4948,12 +4952,12 @@
     "table": "indicatorgroupset"
   },
   "org.hisp.dhis.indicator.IndicatorType": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/indicator/hibernate/IndicatorType.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/indicator/IndicatorType.java",
     "id": {
       "column": "indicatortypeid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "code": {
         "column": "code",
@@ -4992,6 +4996,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -5111,12 +5116,12 @@
     "table": "interpretation"
   },
   "org.hisp.dhis.interpretation.InterpretationComment": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/interpretation/hibernate/InterpretationComment.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/interpretation/InterpretationComment.java",
     "id": {
       "column": "interpretationcommentid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "created": {
         "column": "created",
@@ -5294,12 +5299,12 @@
     "table": "maplegendset"
   },
   "org.hisp.dhis.mapping.ExternalMapLayer": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/mapping/hibernate/ExternalMapLayer.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/mapping/ExternalMapLayer.java",
     "id": {
       "column": "externalmaplayerid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "attribution": {
         "column": "attribution",
@@ -5389,6 +5394,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -6014,12 +6020,12 @@
     "table": "messageconversation"
   },
   "org.hisp.dhis.message.UserMessage": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/message/hibernate/UserMessage.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/message/UserMessage.java",
     "id": {
       "column": "usermessageid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "followUp": {
         "column": "isfollowup",
@@ -6118,12 +6124,12 @@
     "table": "metadataproposal"
   },
   "org.hisp.dhis.metadata.version.MetadataVersion": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/metadata/hibernate/MetadataVersion.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/metadata/version/MetadataVersion.java",
     "id": {
       "column": "versionid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "code": {
         "column": "code",
@@ -6272,12 +6278,12 @@
     "table": "externalnotificationlogentry"
   },
   "org.hisp.dhis.option.Option": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/option/hibernate/Option.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/option/Option.java",
     "id": {
       "column": "optionvalueid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "attributeValues": {
         "column": "attributevalues",
@@ -6332,6 +6338,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -6344,12 +6351,12 @@
     "table": "optionvalue"
   },
   "org.hisp.dhis.option.OptionGroup": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/option/hibernate/OptionGroup.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/option/OptionGroup.java",
     "id": {
       "column": "optiongroupid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "code": {
         "column": "code",
@@ -6411,6 +6418,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -6423,12 +6431,12 @@
     "table": "optiongroup"
   },
   "org.hisp.dhis.option.OptionGroupSet": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/option/hibernate/OptionGroupSet.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/option/OptionGroupSet.java",
     "id": {
       "column": "optiongroupsetid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "code": {
         "column": "code",
@@ -6491,6 +6499,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -6555,7 +6564,7 @@
         "elementClass": "org.hisp.dhis.option.Option",
         "keyColumn": "optionsetid",
         "kind": "list",
-        "orderBy": "sortOrder ASC"
+        "orderBy": "sortOrder ASC, id ASC"
       },
       "sharing": {
         "column": "sharing",
@@ -6974,12 +6983,12 @@
     "table": "orgunitgroupsetdimension"
   },
   "org.hisp.dhis.organisationunit.OrganisationUnitLevel": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/organisationunit/hibernate/OrganisationUnitLevel.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/organisationunit/OrganisationUnitLevel.java",
     "id": {
       "column": "orgunitlevelid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "code": {
         "column": "code",
@@ -7018,6 +7027,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -7137,13 +7147,7 @@
       "name": "id"
     },
     "mapping": "class",
-    "properties": {
-      "label": {
-        "column": "label",
-        "kind": "property",
-        "type": "string"
-      }
-    },
+    "properties": {},
     "table": "periodtype"
   },
   "org.hisp.dhis.period.QuarterlyNovemberPeriodType": {
@@ -7362,12 +7366,6 @@
     "properties": {}
   },
   "org.hisp.dhis.period.SixMonthlyPeriodType": {
-    "extends": "org.hisp.dhis.period.PeriodType",
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/period/hibernate/PeriodType.hbm.xml",
-    "mapping": "subclass",
-    "properties": {}
-  },
-  "org.hisp.dhis.period.TwoYearlyPeriodType": {
     "extends": "org.hisp.dhis.period.PeriodType",
     "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/period/hibernate/PeriodType.hbm.xml",
     "mapping": "subclass",
@@ -7990,12 +7988,12 @@
     "table": "program"
   },
   "org.hisp.dhis.program.ProgramExpression": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/program/hibernate/ProgramExpression.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/program/ProgramExpression.java",
     "id": {
       "column": "programexpressionid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "description": {
         "column": "description",
@@ -9194,12 +9192,12 @@
     "table": "programrulevariable"
   },
   "org.hisp.dhis.programstagefilter.EventFilter": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/programstagefilter/hibernate/EventFilter.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/programstagefilter/EventFilter.java",
     "id": {
       "column": "eventfilterid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "created": {
         "column": "created",
@@ -9253,6 +9251,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -9475,12 +9474,12 @@
     "table": "relationshiptype"
   },
   "org.hisp.dhis.report.Report": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/report/hibernate/Report.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/report/Report.java",
     "id": {
       "column": "reportid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "cacheStrategy": {
         "column": "cachestrategy",
@@ -9529,7 +9528,9 @@
         "type": "jbList"
       },
       "reportParams": {
-        "kind": "component"
+        "column": "reportparams",
+        "kind": "property",
+        "type": "org.hisp.dhis.report.ReportParamsUserType"
       },
       "sharing": {
         "column": "sharing",
@@ -9538,6 +9539,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -9584,12 +9586,12 @@
     "table": "reservedvalue"
   },
   "org.hisp.dhis.reservedvalue.SequentialNumberCounter": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/reservedvalue/hibernate/SequentialNumberCounter.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/reservedvalue/SequentialNumberCounter.java",
     "id": {
       "column": "id",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "counter": {
         "column": "counter",
@@ -9597,22 +9599,24 @@
       },
       "key": {
         "column": "key",
-        "kind": "property"
+        "kind": "property",
+        "notNull": true
       },
       "ownerUid": {
         "column": "owneruid",
-        "kind": "property"
+        "kind": "property",
+        "notNull": true
       }
     },
     "table": "sequentialnumbercounter"
   },
   "org.hisp.dhis.route.Route": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/route/hibernate/Route.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/route/Route.java",
     "id": {
       "column": "routeid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "attributeValues": {
         "column": "attributevalues",
@@ -9652,8 +9656,7 @@
       },
       "disabled": {
         "column": "disabled",
-        "kind": "property",
-        "type": "boolean"
+        "kind": "property"
       },
       "headers": {
         "column": "headers",
@@ -9679,8 +9682,7 @@
       },
       "responseTimeoutSeconds": {
         "column": "responsetimeoutseconds",
-        "kind": "property",
-        "type": "integer"
+        "kind": "property"
       },
       "sharing": {
         "column": "sharing",
@@ -9689,6 +9691,7 @@
       },
       "translations": {
         "column": "translations",
+        "embedded": true,
         "kind": "property",
         "type": "jblTranslations"
       },
@@ -9823,12 +9826,12 @@
     "table": "jobconfiguration"
   },
   "org.hisp.dhis.security.apikey.ApiToken": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/security.hibernate/ApiToken.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/security/apikey/ApiToken.java",
     "id": {
       "column": "apitokenid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "attributes": {
         "column": "attributes",
@@ -9853,8 +9856,7 @@
       "expire": {
         "column": "expire",
         "kind": "property",
-        "notNull": true,
-        "type": "long"
+        "notNull": true
       },
       "key": {
         "column": "key",
@@ -9891,19 +9893,18 @@
       "version": {
         "column": "version",
         "kind": "property",
-        "notNull": true,
-        "type": "integer"
+        "notNull": true
       }
     },
     "table": "api_token"
   },
   "org.hisp.dhis.security.oauth2.authorization.Dhis2OAuth2Authorization": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/security.hibernate/oauth2/Dhis2OAuth2Authorization.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/security/oauth2/authorization/Dhis2OAuth2Authorization.java",
     "id": {
       "column": "id",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "accessTokenExpiresAt": {
         "column": "access_token_expires_at",
@@ -10100,12 +10101,12 @@
     "table": "oauth2_authorization"
   },
   "org.hisp.dhis.security.oauth2.client.Dhis2OAuth2Client": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/security.hibernate/oauth2/Dhis2OAuth2Client.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/security/oauth2/client/Dhis2OAuth2Client.java",
     "id": {
       "column": "id",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "authorizationGrantTypes": {
         "column": "authorization_grant_types",
@@ -10167,6 +10168,7 @@
       },
       "name": {
         "column": "name",
+        "getter": true,
         "kind": "property",
         "notNull": true
       },
@@ -10196,12 +10198,12 @@
     "table": "oauth2_client"
   },
   "org.hisp.dhis.security.oauth2.consent.Dhis2OAuth2AuthorizationConsent": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/security.hibernate/oauth2/Dhis2OAuth2AuthorizationConsent.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/security/oauth2/consent/Dhis2OAuth2AuthorizationConsent.java",
     "id": {
       "column": "id",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "authorities": {
         "column": "authorities",
@@ -10257,12 +10259,12 @@
     "table": "oauth2_authorization_consent"
   },
   "org.hisp.dhis.setting.SystemSetting": {
-    "file": "dhis-services/dhis-service-setting/src/main/resources/org/hisp/dhis/setting/SystemSetting.hbm.xml",
+    "file": "dhis-services/dhis-service-setting/src/main/java/org/hisp/dhis/setting/SystemSetting.java",
     "id": {
       "column": "systemsettingid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "name": {
         "column": "name",
@@ -10278,12 +10280,12 @@
     "table": "systemsetting"
   },
   "org.hisp.dhis.sms.command.SMSCommand": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/sms/hibernate/SMSCommand.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/sms/command/SMSCommand.java",
     "id": {
       "column": "smscommandid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "codeValueSeparator": {
         "column": "codeseparator",
@@ -10305,12 +10307,12 @@
       "created": {
         "column": "created",
         "kind": "property",
+        "notNull": true,
         "type": "timestamp"
       },
       "currentPeriodUsedForReporting": {
         "column": "currentperiodusedforreporting",
-        "kind": "property",
-        "type": "boolean"
+        "kind": "property"
       },
       "dataset": {
         "class": "org.hisp.dhis.dataset.DataSet",
@@ -10325,10 +10327,12 @@
       "lastUpdated": {
         "column": "lastupdated",
         "kind": "property",
+        "notNull": true,
         "type": "timestamp"
       },
       "moreThanOneOrgUnitMessage": {
         "column": "morethanoneorgunitmessage",
+        "getter": true,
         "kind": "property",
         "type": "text"
       },
@@ -10339,6 +10343,7 @@
       },
       "noUserMessage": {
         "column": "nousermessage",
+        "getter": true,
         "kind": "property",
         "type": "text"
       },
@@ -10359,6 +10364,7 @@
       },
       "receivedMessage": {
         "column": "receivedmessage",
+        "getter": true,
         "kind": "property",
         "type": "text"
       },
@@ -10376,12 +10382,14 @@
       },
       "successMessage": {
         "column": "successmessage",
+        "getter": true,
         "kind": "property",
         "type": "text"
       },
       "uid": {
         "column": "uid",
-        "kind": "property"
+        "kind": "property",
+        "notNull": true
       },
       "userGroup": {
         "class": "org.hisp.dhis.user.UserGroup",
@@ -10390,6 +10398,7 @@
       },
       "wrongFormatMessage": {
         "column": "wrongformatmessage",
+        "getter": true,
         "kind": "property",
         "type": "text"
       }
@@ -10397,12 +10406,12 @@
     "table": "smscommands"
   },
   "org.hisp.dhis.sms.command.SMSSpecialCharacter": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/sms/hibernate/SMSSpecialCharacter.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/sms/command/SMSSpecialCharacter.java",
     "id": {
       "column": "specialcharacterid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "name": {
         "column": "name",
@@ -10457,12 +10466,12 @@
     "table": "smscodes"
   },
   "org.hisp.dhis.sms.incoming.IncomingSms": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/sms/hibernate/IncomingSms.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/sms/incoming/IncomingSms.java",
     "id": {
       "column": "id",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "createdBy": {
         "class": "org.hisp.dhis.user.User",
@@ -10492,12 +10501,14 @@
       "receivedDate": {
         "column": "receiveddate",
         "kind": "property",
-        "notNull": true
+        "notNull": true,
+        "type": "timestamp"
       },
       "sentDate": {
         "column": "sentdate",
         "kind": "property",
-        "notNull": true
+        "notNull": true,
+        "type": "timestamp"
       },
       "status": {
         "column": "status",
@@ -10522,25 +10533,29 @@
     "table": "incomingsms"
   },
   "org.hisp.dhis.sms.outbound.OutboundSms": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/sms/hibernate/OutboundSms.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/sms/outbound/OutboundSms.java",
     "id": {
       "column": "id",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "date": {
         "column": "date",
         "kind": "property",
-        "notNull": true
+        "notNull": true,
+        "type": "timestamp"
       },
       "message": {
         "column": "message",
-        "kind": "property"
+        "kind": "property",
+        "type": "text"
       },
       "recipients": {
+        "elementColumn": "elt",
+        "elementType": "String",
         "keyColumn": "outbound_sms_id",
-        "kind": "set",
+        "kind": "element-collection",
         "table": "outbound_sms_recipients"
       },
       "sender": {
@@ -10562,12 +10577,12 @@
     "table": "outbound_sms"
   },
   "org.hisp.dhis.sqlview.SqlView": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/sqlview/hibernate/SqlView.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/sqlview/SqlView.java",
     "id": {
       "column": "sqlviewid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "attributeValues": {
         "column": "attributevalues",
@@ -11953,6 +11968,12 @@
         "kind": "set",
         "mappedBy": "trackedEntity"
       },
+      "readPermission": {
+        "column": "readpermission",
+        "kind": "property",
+        "notNull": true,
+        "type": "stringArray"
+      },
       "relationshipItems": {
         "elementClass": "org.hisp.dhis.tracker.model.RelationshipItem",
         "inverse": true,
@@ -13207,12 +13228,12 @@
     "table": "validationnotificationtemplate"
   },
   "org.hisp.dhis.version.Version": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/version/hibernate/Version.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/version/Version.java",
     "id": {
       "column": "versionid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "key": {
         "column": "versionkey",
@@ -13227,12 +13248,12 @@
     "table": "version"
   },
   "org.hisp.dhis.visualization.Axis": {
-    "file": "dhis-services/dhis-service-core/src/main/resources/org/hisp/dhis/visualization/hibernate/Axis.hbm.xml",
+    "file": "dhis-api/src/main/java/org/hisp/dhis/visualization/Axis.java",
     "id": {
       "column": "axisid",
       "name": "id"
     },
-    "mapping": "class",
+    "mapping": "jpa",
     "properties": {
       "axis": {
         "column": "axis",

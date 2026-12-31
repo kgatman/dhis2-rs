@@ -3,7 +3,7 @@
 _Read this first at the start of every session; update it at the end._
 
 - **Last updated:** 2026-12-31 (session 4)
-- **Java reference:** dhis2-core `2a7855b69e` (2.44-SNAPSHOT), pinned in `ci/dhis2-core.ref`
+- **Java reference:** dhis2-core `f99d51165f` (2.44-SNAPSHOT, 2026-12-30), pinned in `ci/dhis2-core.ref`
 - **Current phase:** 2 (read-only metadata). Slices 1–3 (`/api/system/{uid,id,uuid}`,
   `/api/system/info` + the `fields=` engine, the `/api/me` authorities and settings sub-resources)
   and slice 4 (`/api/schemas`, `/{type}`, `/{type}/{property}`) are `rust`. Slice 5 (the Gist
@@ -15,21 +15,17 @@ _Read this first at the start of every session; update it at the end._
   `main`. After the e2e suite, `ci/e2e/compare-java.sh` replays the phase-2 corpus and the
   session-switching steps against Java, and fails when a route in `config/routes.toml` got no
   answer from Rust: a green e2e suite alone does not show that Rust was used.
-- **Next Java re-pin:** upstream has changed since the pin what Gist writes for `translations`
-  (`TranslationProperty` is now `@JsonValue`), when `locale` overrides the user settings
-  (`UserContextInterceptor`), and basic-auth usernames (a normalizing converter; check ADR 0009's
-  username comparison). Seen with the `dhis2/core-dev` image of 2026-12-30.
 
 ## Ledger
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3092 | 2946 | 0 | 146 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2957 | 0 | 146 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
-| — controllers | 195 | 195 | 0 | 0 |
+| — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
-| Config keys read by Rust, `docs/inventory/config-keys.csv` | 189 | — | — | 189 loadable |
-| Tables present after migrations, `docs/inventory/tables.csv` | 309 | — | — | 0 read/written |
+| Config keys read by Rust, `docs/inventory/config-keys.csv` | 194 | — | — | 194 loadable |
+| Tables present after migrations, `docs/inventory/tables.csv` | 310 | — | — | 0 read/written |
 
 Regenerate the inventory with `tools/gen-inventory.sh`. CI fails if it is stale.
 
@@ -406,10 +402,6 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Evidence: `corpus/phase2/metadata-filters.jsonl` (826 cases), equal to the pinned Java in CI and locally
   (`dhis2/core-dev:latest`, newer than the pin); about 60 of the filter cases that Java accepts
   are still answered by Java:
-  - `!eq`/`!in` on the ids of collection items: the pinned source runs them as `eq`/`in`, the
-    newer image as real negations (check at the next re-pin);
-  - `translations:empty`/`:!empty`: a 400 at the pin (Hibernate cannot cast the type), answered by
-    the newer image (found by CI; check at the next re-pin);
   - names of users and of category option combos, `legends.*`, `userRoles` `users.*`,
     `displayFormName`, `access.*`, `sharing.*`;
   - dates with a zone or without leading zeros, enum and number properties in memory;
@@ -503,13 +495,33 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   pinned Java, with all other corpora (7299 cases, `ci/e2e/compare-java.sh`). The 55 rows are
   marked `rust` in `endpoints.csv`.
 
+## Java re-pin to `f99d511` (session 4)
+
+- Changed answers, now reproduced: Gist writes `translations` as an array, and doubles in
+  single-field lists correctly (0.05 was `0.5`; json-tree 1.15); `locale` replaces the user's
+  `keyDbLocale` on every endpoint unless `translate=false`
+  (`with_request_locale`); metadata lists run `eq`, `in` and `like` on `collection.property` in the
+  database, other operators and deeper paths in memory; `translations:empty` works;
+  `Test_skipSharingCheck` is gone; option groups and their sets have no form name.
+- Security: basic-auth usernames with whitespace at an end go to Java, which looks up the user
+  without it. The CSP header names only valid allowlist entries, as origins. With a wildcard, IPv6
+  or international entry in the CORS allowlist and `csp.enabled`, **every** request goes to Java
+  (the public suffix list is not reproduced).
+- Java's new `CrossOriginRequestFilter` rejects origins that are not allowed; requests with an
+  `Origin` go to Java (ADR 0004). Its `Sec-Fetch-Site` rule and `CrossOriginGetGuard` concern
+  methods and handlers that Rust does not serve: check both when porting writes, `routes/run`,
+  `maintenance` or two-factor endpoints.
+- The Java server is now an executable WAR, and its image is built from `docker/image` (e2e.yml,
+  `tools/java-app.sh` for the generators).
+- Evidence: `corpus/phase2/repin-f99d511.jsonl` (497 cases) and all other corpora are equal to Java
+  at the new pin.
+
 ## Next tasks (session 4)
 
-1. Re-pin Java (see "Next Java re-pin" at the top), before more types are added.
-2. More types: `dataSets`, `sections`, `programs`, `programStages`, `trackedEntityTypes`,
+1. More types: `dataSets`, `sections`, `programs`, `programStages`, `trackedEntityTypes`,
    `trackedEntityAttributes`, program rules (`programs` and `trackedEntityAttributes` have code of
    their own in the controller).
-3. `users`, a slice of its own (query logic, sensitive fields).
+2. `users`, a slice of its own (query logic, sensitive fields).
 
 ## Earlier next-tasks (session 3, done)
 

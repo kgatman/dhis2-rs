@@ -192,6 +192,14 @@ pub fn basic_username(headers: &HeaderMap) -> Option<String> {
     Some(user.to_string())
 }
 
+/// Whether Java resolves the typed username first (`UsernameNormalizingBasicAuthenticationConverter`):
+/// one with whitespace at an end can stand for the user without it.
+pub fn has_edge_whitespace(username: &str) -> bool {
+    // Character.isWhitespace || Character.isSpaceChar
+    let space = |c: char| (c.is_whitespace() && c != '\u{85}') || matches!(c, '\u{1c}'..='\u{1f}');
+    username.starts_with(space) || username.ends_with(space)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

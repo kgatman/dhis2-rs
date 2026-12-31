@@ -72,6 +72,10 @@ python3 "$repo/ci/e2e/session-switch.py" "$java" "$gateway" || status=1
 docker stop "$gw" > /dev/null
 summary=$(docker logs "$gw" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | sed -n 's/.*route summary route=//p')
 echo "$summary"
+# A query that fails is answered by Java, so the answers are equal: a wrong column would not show.
+if docker logs "$gw" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'WARN|ERROR' | grep 'query failed' | sort -u -k5 | head -20 | grep .; then
+  echo "Rust queries failed" >&2; status=1
+fi
 while read -r route; do
   grep -F "GET $route rust=" <<< "$summary" | grep -qvF ' rust=0 ' \
     || { echo "Rust answered nothing on $route" >&2; status=1; }

@@ -24,7 +24,8 @@ an approximation would break the drop-in guarantee.
 2. **Authentication failures go to Java.** If the delegated check (a cheap `/api/me/...` request, ADR 0006) does not return 200,
    the gateway replays the original request to Java, which produces its exact 302/401/403.
 3. **A handler may return `JavaFallback { reason }`** for any branch it does not implement:
-   content negotiation outside the modelled cases, unported parameters or representations. The gateway replays the *original* request (same path,
+   content negotiation outside the modelled cases, unported parameters or representations. The
+   gateway replays the *original* request (same path,
    headers and body; the body is buffered for this) to Java.
 4. **Decision order follows Spring.** Handler selection (negotiation) happens before parameter
    binding, so a fallback is decided before any 400 is produced (`text/csv` + `limit=abc` is

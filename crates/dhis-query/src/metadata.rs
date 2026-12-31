@@ -630,25 +630,25 @@ fn is_db_filter(f: &Parsed, any: bool) -> Result<bool> {
     if aliases.is_empty() {
         return Ok(true);
     }
-    if is_collection_id(path) && !any {
-        match f.op {
-            Op::Eq | Op::In => return Ok(true),
-            // the pinned version tests these like `eq` and `in` (the operators are subclasses),
-            // later ones in memory
-            Op::Ne | Op::NotIn => return Err(Unsupported("negated filter on collection ids")),
-            _ => {}
-        }
+    if !any && is_root_collection_filter(f.op, path) {
+        return Ok(true);
     }
     Ok(!aliases.iter().any(|p| p.collection || p.embedded_object) && last.simple)
 }
 
-/// `isCollectionIdPath`: the id of an object reached through at least one collection.
-fn is_collection_id(path: &[&'static Property]) -> bool {
-    let aliases = &path[..path.len() - 1];
-    path[path.len() - 1].name == "id"
-        && !aliases.iter().any(|p| p.embedded_object)
-        && aliases.iter().any(|p| p.collection)
-        && !aliases.iter().any(|p| p.simple && !p.collection)
+/// `RootCollectionFilters#itemType` and `Filter#supportsDbPredicate`: `eq`, `in` and the `like`
+/// operators (not the negated ones) on `collection.property`, a single simple value of the items
+/// of a collection of the object itself. Deeper paths are tested in memory.
+fn is_root_collection_filter(op: Op, path: &[&'static Property]) -> bool {
+    let [collection, terminal] = path[..] else {
+        return false;
+    };
+    let text = terminal.klass.as_deref() == Some("java.lang.String");
+    (matches!(op, Op::Eq | Op::In) || (matches!(op, Op::Like { not: false, .. }) && text))
+        && terminal.simple
+        && !terminal.collection
+        && collection.collection
+        && !collection.embedded_object
 }
 
 /// `DefaultQueryPlanner#split`: the conditions run in the database (`None`: no filter at all) and
@@ -668,6 +668,8 @@ fn split_plan(
         .map(|f| is_db_filter(f, q.any))
         .collect::<Result<Vec<_>>>()?;
     let alias = |f: &Parsed| match &f.target {
+        // an EXISTS of its own, not a join
+        Target::Path(p) if !q.any && is_root_collection_filter(f.op, p) => None,
         Target::Path(p) if p.len() > 1 => p[0].field_name.clone(),
         _ => None,
     };
@@ -806,8 +808,8 @@ fn db_filter(q: &ListQuery<'_>, f: &Parsed, b: &mut Builder) -> Result<Option<St
     if path.len() == 1 {
         return root_filter(q, f, path[0], b);
     }
-    if is_collection_id(path) && !q.any {
-        return collection_id_sql(q, f, path, b).map(Some);
+    if !q.any && is_root_collection_filter(f.op, path) {
+        return collection_sql(q, f, path, b);
     }
     let (mut entity, mut alias, mut key) = (q.entity, "e".to_string(), String::new());
     for p in &path[..path.len() - 1] {
@@ -854,12 +856,6 @@ fn root_filter(
             .as_deref()
             .filter(|_| json && !m.formula && m.column_table.is_none())
             .ok_or(Unsupported("filter on a JSON value"))?;
-        if m.hibernate_type.as_deref() == Some("jblTranslations")
-            && matches!(f.op, Op::Empty | Op::NotEmpty)
-        {
-            // Hibernate cannot cast this type to a string: a 400 at the pinned ref (fixed since)
-            return Err(Unsupported("emptiness of translations"));
-        }
         return emptiness_sql(&format!("e.{col}"), f.op).map(Some);
     }
     if p.collection {
@@ -904,40 +900,17 @@ fn emptiness_sql(col: &str, op: Op) -> Result<String> {
     })
 }
 
-/// `getCollectionIdExistsPredicate`.
-fn collection_id_sql(
+/// `getCollectionExistsPredicate`: whether an item of the collection matches.
+fn collection_sql(
     q: &ListQuery<'_>,
     f: &Parsed,
     path: &[&'static Property],
     b: &mut Builder,
-) -> Result<String> {
-    let args = parse_args(f.op, ValueType::Text, None, f.arg.as_deref())?;
-    let (mut entity, mut alias) = (q.entity, "e".to_string());
-    let (mut tables, mut conditions) = (Vec::new(), Vec::new());
-    for p in &path[..path.len() - 1] {
-        if p.collection {
-            let (from, on, a, item) = collection_rows(entity, &alias, p, b)?;
-            tables.push(from);
-            conditions.push(on);
-            (alias, entity) = (a, item);
-        } else {
-            let (fk, target) = reference(entity, &alias, p)?;
-            let (table, id) = table_and_id(target)?;
-            let a = b.alias();
-            tables.push(format!("{table} {a}"));
-            conditions.push(format!("{a}.{id} = {fk}"));
-            (alias, entity) = (a, target);
-        }
-    }
-    let c = column(entity, &alias, path[path.len() - 1])?;
-    let values: Vec<String> = args.iter().map(|a| b.bind_arg(a, c.ty)).collect();
-    Ok(format!(
-        "exists (select 1 from {} where {} and {} in ({}))",
-        tables.join(" cross join "),
-        conditions.join(" and "),
-        c.sql,
-        values.join(", ")
-    ))
+) -> Result<Option<String>> {
+    let (from, on, alias, item) = collection_rows(q.entity, "e", path[0], b)?;
+    let c = column(item, &alias, path[1])?;
+    let matches = predicate(q, &c, f.op, f.arg.as_deref(), b)?;
+    Ok(matches.map(|m| format!("exists (select 1 from {from} where {on} and {m})")))
 }
 
 /// `Operator#getPredicate` on a plain column; `None` when Java leaves the predicate out.
@@ -1643,8 +1616,9 @@ mod tests {
             ("attributeValues:empty", true),
             ("attributeValues:!empty", true),
             ("translations:null", true),
-            ("translations:empty", false),
-            ("translations:!empty", false),
+            ("translations:empty", true),
+            ("translations:!empty", true),
+            ("translations:like:x", false),
         ] {
             let planned = planned("dataElement", &[filter], false);
             assert_eq!(planned.is_ok(), ok, "{filter}");
@@ -1670,7 +1644,14 @@ mod tests {
                 .memory
                 .is_some()
         );
-        assert!(planned("dataElement", &["legendSets.id:!in:[a]"], false).is_err());
+        // text of the items too, but nothing negated and no deeper path
+        for f in ["legendSets.name:ilike:x", "legendSets.code:eq:x"] {
+            let p = planned("dataElement", &[f], false).unwrap();
+            assert!(p.where_sql.contains("exists (select 1 from "), "{f}");
+            assert!(p.memory.is_none(), "{f}");
+        }
+        let p = planned("dataElement", &["legendSets.id:!in:[a]"], false).unwrap();
+        assert!(!p.where_sql.contains("exists") && p.memory.is_some());
     }
 
     #[test]

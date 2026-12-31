@@ -94,6 +94,56 @@ pub fn java_hash_set_order(values: Vec<String>) -> Vec<String> {
     unique
 }
 
+/// `CorsAllowlistEntry#parse(..).getOrigin()`: the origin of a stored entry, `None` for an entry
+/// Java leaves out. `Err` for entries whose check is not reproduced: wildcards (public suffix
+/// list), IPv6 addresses and international names.
+fn allowlist_origin(entry: &str) -> Result<Option<String>, ()> {
+    let value = entry.trim();
+    let value = value.strip_suffix('/').unwrap_or(value);
+    if !value.is_ascii() {
+        return Err(());
+    }
+    let Some((scheme, authority)) = value.split_once("://") else {
+        return Ok(None);
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    if !["http", "https"].contains(&scheme.as_str()) || authority.contains(['/', '?', '#', '@']) {
+        return Ok(None);
+    }
+    if authority.starts_with('[') {
+        return Err(());
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        None => (authority, None),
+        Some((host, port)) => {
+            let digits = (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit());
+            match port.parse::<u32>() {
+                Ok(n) if digits && (1..=65535).contains(&n) => (host, Some(n)),
+                _ => return Ok(None),
+            }
+        }
+    };
+    let host = host.to_ascii_lowercase();
+    if host.starts_with("*.") || host.split('.').any(|l| l.starts_with("xn--")) {
+        return Err(());
+    }
+    let label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    if host.len() > 253 || !host.split('.').all(label) {
+        return Ok(None);
+    }
+    let default = if scheme == "http" { 80 } else { 443 };
+    Ok(Some(match port.filter(|p| *p != default) {
+        Some(p) => format!("{scheme}://{host}:{p}"),
+        None => format!("{scheme}://{host}"),
+    }))
+}
+
 pub async fn layer(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
     let path = req
         .extensions()
@@ -104,7 +154,16 @@ pub async fn layer(State(state): State<Arc<AppState>>, req: Request, next: Next)
         .config
         .is_enabled(dhis_config::ConfigurationKey::CSP_ENABLED);
     let whitelist = if csp_enabled {
-        state.cors_whitelist.get().await
+        // getCorsAllowlistOrigins
+        let entries = state.cors_whitelist.get().await;
+        match entries
+            .iter()
+            .filter_map(|e| allowlist_origin(e).transpose())
+            .collect::<Result<Vec<_>, ()>>()
+        {
+            Ok(origins) => origins,
+            Err(()) => return super::fallback("CORS allowlist entry"),
+        }
     } else {
         Vec::new()
     };
@@ -140,6 +199,44 @@ pub async fn layer(State(state): State<Arc<AppState>>, req: Request, next: Next)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cases of Java's CorsAllowlistEntryTest that are reproduced.
+    #[test]
+    fn allowlist_entries() {
+        let ok = |s: &str| Ok(Some(s.to_string()));
+        assert_eq!(
+            allowlist_origin(" HTTPS://App.Example.org:443/ "),
+            ok("https://app.example.org")
+        );
+        assert_eq!(
+            allowlist_origin("http://localhost:03000"),
+            ok("http://localhost:3000")
+        );
+        assert_eq!(allowlist_origin("http://a.org:443"), ok("http://a.org:443"));
+        for bad in [
+            "",
+            "null",
+            "a.org",
+            "ftp://a.org",
+            "https://",
+            "https://a.org/x",
+            "https://u@a.org",
+            "https://a.org:0",
+            "https://a.org:x",
+            "https://a..org",
+            "https://-a.org",
+            "https://a.*.org",
+        ] {
+            assert_eq!(allowlist_origin(bad), Ok(None), "{bad}");
+        }
+        for unknown in [
+            "https://*.example.org",
+            "http://[::1]",
+            "https://bücher.example",
+        ] {
+            assert_eq!(allowlist_origin(unknown), Err(()), "{unknown}");
+        }
+    }
 
     #[test]
     fn string_hash_matches_java() {

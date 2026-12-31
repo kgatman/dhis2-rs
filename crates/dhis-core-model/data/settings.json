@@ -12,6 +12,7 @@
     "analyticsCacheTtlMode" : "keyAnalyticsCacheTtlMode",
     "analyticsDownloadCombinationLimit" : "keyAnalyticsDownloadCombinationLimit",
     "analyticsFinancialYearStart" : "analyticsFinancialYearStart",
+    "analyticsMaxIndicatorPermutations" : "keyAnalyticsMaxIndicatorPermutations",
     "analyticsMaxLimit" : "keyAnalyticsMaxLimit",
     "analyticsPeriodYearsOffset" : "keyAnalyticsPeriodYearsOffset",
     "analyticsWeeklyStart" : "analyticsWeeklyStart",
@@ -110,6 +111,7 @@
     "lastSuccessfulScheduledDataSetNotifications" : "keyLastSuccessfulScheduledDataSetNotifications",
     "lastSuccessfulScheduledProgramNotifications" : "keyLastSuccessfulScheduledProgramNotifications",
     "lastSuccessfulSystemMonitoringPush" : "keyLastSuccessfulSystemMonitoringPush",
+    "lastSuccessfulTrackedEntityAttributeValueReplicaSync" : "keyLastSuccessfulTrackedEntityAttributeValueReplicaSync",
     "lockMultipleFailedLogins" : "keyLockMultipleFailedLogins",
     "loginPageLayout" : "loginPageLayout",
     "loginPageTemplate" : "loginPageTemplate",
@@ -188,8 +190,8 @@
       "type" : "Enum",
       "default" : "FINANCIAL_YEAR_OCTOBER",
       "enumClass" : "org.hisp.dhis.analytics.AnalyticsFinancialYearStartKey",
-      "enumValues" : [ "FINANCIAL_YEAR_FEBRUARY", "FINANCIAL_YEAR_APRIL", "FINANCIAL_YEAR_JULY", "FINANCIAL_YEAR_AUGUST", "FINANCIAL_YEAR_SEPTEMBER", "FINANCIAL_YEAR_OCTOBER" ],
-      "enumToString" : [ "FINANCIAL_YEAR_FEBRUARY", "FINANCIAL_YEAR_APRIL", "FINANCIAL_YEAR_JULY", "FINANCIAL_YEAR_AUGUST", "FINANCIAL_YEAR_SEPTEMBER", "FINANCIAL_YEAR_OCTOBER" ],
+      "enumValues" : [ "FINANCIAL_YEAR_FEBRUARY", "FINANCIAL_YEAR_APRIL", "FINANCIAL_YEAR_JULY", "FINANCIAL_YEAR_AUGUST", "FINANCIAL_YEAR_SEPTEMBER", "FINANCIAL_YEAR_OCTOBER", "FINANCIAL_YEAR_NOVEMBER" ],
+      "enumToString" : [ "FINANCIAL_YEAR_FEBRUARY", "FINANCIAL_YEAR_APRIL", "FINANCIAL_YEAR_JULY", "FINANCIAL_YEAR_AUGUST", "FINANCIAL_YEAR_SEPTEMBER", "FINANCIAL_YEAR_OCTOBER", "FINANCIAL_YEAR_NOVEMBER" ],
       "confidential" : false,
       "translatable" : false
     },
@@ -362,8 +364,8 @@
       "type" : "Enum",
       "default" : "LAST_12_MONTHS",
       "enumClass" : "org.hisp.dhis.period.RelativePeriodEnum",
-      "enumValues" : [ "TODAY", "YESTERDAY", "LAST_3_DAYS", "LAST_7_DAYS", "LAST_14_DAYS", "LAST_30_DAYS", "LAST_60_DAYS", "LAST_90_DAYS", "LAST_180_DAYS", "THIS_MONTH", "LAST_MONTH", "THIS_BIMONTH", "LAST_BIMONTH", "THIS_QUARTER", "LAST_QUARTER", "THIS_SIX_MONTH", "LAST_SIX_MONTH", "WEEKS_THIS_YEAR", "MONTHS_THIS_YEAR", "BIMONTHS_THIS_YEAR", "QUARTERS_THIS_YEAR", "THIS_YEAR", "MONTHS_LAST_YEAR", "QUARTERS_LAST_YEAR", "LAST_YEAR", "LAST_5_YEARS", "LAST_10_YEARS", "LAST_12_MONTHS", "LAST_6_MONTHS", "LAST_3_MONTHS", "LAST_6_BIMONTHS", "LAST_4_QUARTERS", "LAST_2_SIXMONTHS", "THIS_FINANCIAL_YEAR", "LAST_FINANCIAL_YEAR", "LAST_5_FINANCIAL_YEARS", "LAST_10_FINANCIAL_YEARS", "THIS_WEEK", "LAST_WEEK", "THIS_BIWEEK", "LAST_BIWEEK", "LAST_4_WEEKS", "LAST_4_BIWEEKS", "LAST_12_WEEKS", "LAST_52_WEEKS" ],
-      "enumToString" : [ "TODAY", "YESTERDAY", "LAST_3_DAYS", "LAST_7_DAYS", "LAST_14_DAYS", "LAST_30_DAYS", "LAST_60_DAYS", "LAST_90_DAYS", "LAST_180_DAYS", "THIS_MONTH", "LAST_MONTH", "THIS_BIMONTH", "LAST_BIMONTH", "THIS_QUARTER", "LAST_QUARTER", "THIS_SIX_MONTH", "LAST_SIX_MONTH", "WEEKS_THIS_YEAR", "MONTHS_THIS_YEAR", "BIMONTHS_THIS_YEAR", "QUARTERS_THIS_YEAR", "THIS_YEAR", "MONTHS_LAST_YEAR", "QUARTERS_LAST_YEAR", "LAST_YEAR", "LAST_5_YEARS", "LAST_10_YEARS", "LAST_12_MONTHS", "LAST_6_MONTHS", "LAST_3_MONTHS", "LAST_6_BIMONTHS", "LAST_4_QUARTERS", "LAST_2_SIXMONTHS", "THIS_FINANCIAL_YEAR", "LAST_FINANCIAL_YEAR", "LAST_5_FINANCIAL_YEARS", "LAST_10_FINANCIAL_YEARS", "THIS_WEEK", "LAST_WEEK", "THIS_BIWEEK", "LAST_BIWEEK", "LAST_4_WEEKS", "LAST_4_BIWEEKS", "LAST_12_WEEKS", "LAST_52_WEEKS" ],
+      "enumValues" : [ "TODAY", "YESTERDAY", "LAST_3_DAYS", "LAST_7_DAYS", "LAST_14_DAYS", "LAST_30_DAYS", "LAST_60_DAYS", "LAST_90_DAYS", "LAST_180_DAYS", "THIS_WEEK", "LAST_WEEK", "LAST_4_WEEKS", "LAST_12_WEEKS", "LAST_52_WEEKS", "WEEKS_THIS_YEAR", "THIS_BIWEEK", "LAST_BIWEEK", "LAST_4_BIWEEKS", "THIS_MONTH", "LAST_MONTH", "LAST_3_MONTHS", "LAST_6_MONTHS", "LAST_12_MONTHS", "MONTHS_THIS_YEAR", "MONTHS_LAST_YEAR", "THIS_BIMONTH", "LAST_BIMONTH", "LAST_6_BIMONTHS", "BIMONTHS_THIS_YEAR", "THIS_QUARTER", "LAST_QUARTER", "LAST_4_QUARTERS", "QUARTERS_THIS_YEAR", "QUARTERS_LAST_YEAR", "THIS_SIX_MONTH", "LAST_SIX_MONTH", "LAST_2_SIXMONTHS", "THIS_FINANCIAL_YEAR", "LAST_FINANCIAL_YEAR", "LAST_5_FINANCIAL_YEARS", "LAST_10_FINANCIAL_YEARS", "THIS_YEAR", "LAST_YEAR", "LAST_5_YEARS", "LAST_10_YEARS" ],
+      "enumToString" : [ "TODAY", "YESTERDAY", "LAST_3_DAYS", "LAST_7_DAYS", "LAST_14_DAYS", "LAST_30_DAYS", "LAST_60_DAYS", "LAST_90_DAYS", "LAST_180_DAYS", "THIS_WEEK", "LAST_WEEK", "LAST_4_WEEKS", "LAST_12_WEEKS", "LAST_52_WEEKS", "WEEKS_THIS_YEAR", "THIS_BIWEEK", "LAST_BIWEEK", "LAST_4_BIWEEKS", "THIS_MONTH", "LAST_MONTH", "LAST_3_MONTHS", "LAST_6_MONTHS", "LAST_12_MONTHS", "MONTHS_THIS_YEAR", "MONTHS_LAST_YEAR", "THIS_BIMONTH", "LAST_BIMONTH", "LAST_6_BIMONTHS", "BIMONTHS_THIS_YEAR", "THIS_QUARTER", "LAST_QUARTER", "LAST_4_QUARTERS", "QUARTERS_THIS_YEAR", "QUARTERS_LAST_YEAR", "THIS_SIX_MONTH", "LAST_SIX_MONTH", "LAST_2_SIXMONTHS", "THIS_FINANCIAL_YEAR", "LAST_FINANCIAL_YEAR", "LAST_5_FINANCIAL_YEARS", "LAST_10_FINANCIAL_YEARS", "THIS_YEAR", "LAST_YEAR", "LAST_5_YEARS", "LAST_10_YEARS" ],
       "confidential" : false,
       "translatable" : false
     },
@@ -385,6 +387,12 @@
     "keyAnalyticsDownloadCombinationLimit" : {
       "type" : "Integer",
       "default" : 20000,
+      "confidential" : false,
+      "translatable" : false
+    },
+    "keyAnalyticsMaxIndicatorPermutations" : {
+      "type" : "Integer",
+      "default" : 1000000,
       "confidential" : false,
       "translatable" : false
     },
@@ -848,6 +856,12 @@
       "translatable" : false
     },
     "keyLastSuccessfulSystemMonitoringPush" : {
+      "type" : "Date",
+      "default" : 0,
+      "confidential" : false,
+      "translatable" : false
+    },
+    "keyLastSuccessfulTrackedEntityAttributeValueReplicaSync" : {
       "type" : "Date",
       "default" : 0,
       "confidential" : false,

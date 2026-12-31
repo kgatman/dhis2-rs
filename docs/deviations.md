@@ -35,9 +35,7 @@ Entries marked **transition** go away at cutover (phase 9).
 |---|---|---|---|
 | Q1 | A `fields=` parse error at a supplementary character (e.g. `𝔸`) prints the lone high surrogate (`charAt`) in the message | Prints U+FFFD | A Rust `String` cannot hold a lone surrogate. Position numbers are UTF-16 based, as in Java. |
 
-**Gist bugs kept on purpose** (ADR 0008): in single-field lists (`unwrap`) json-tree prints
-doubles with up to three decimals through a shortcut that drops leading zeros of the decimals and
-the sign between -1 and 0 (`0.05` → `0.5`, `-0.5` → `0.5`); `name:gt:5` on a text property
+**Gist bugs kept on purpose** (ADR 0008): `name:gt:5` on a text property
 compares the **length** (`isStringLengthFilter`); `order=name` sorts by the translated name; a nested `ref.displayName` is translated from
 the root object's own translations and name (`GistBuilder#createTranslatedFieldHQL` always
 uses `e.`); nested fields inner-join their reference, dropping rows without it from the page.
