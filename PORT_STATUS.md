@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2842 | 0 | 261 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2837 | 0 | 266 |
 
 | Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2882 | 0 | 221 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
@@ -576,7 +576,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 
 ## Users (session 4)
 
-- `users` is in `GIST_TYPES` (now 41): 5 new routes. `/api/users/{uid}/{property}`, two-factor,
+- `users` is in `GIST_TYPES` (now 50): 5 new routes. `/api/users/{uid}/{property}`, two-factor,
   invites, replicas and all writes stay in Java.
 - `metadata_object/users.rs`: the parameters of `GetUserObjectListParams`. `query` searches first and
   last name, email and username, not name, code and id as for other types. `inactiveMonths` counts
@@ -597,7 +597,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Also goes to Java: requests of users without `F_USER_VIEW` past Gist (403 there), Gist
   `displayName`, `emailVerified` and unknown properties (errors there).
 - Known difference: the order of the nested `users` of units and roles (a `HashSet` in Java, whose
-  order was stable when measured; Rust writes the database's order).
+  order may or may not be that of the database, which Rust writes).
 - Evidence: `corpus/phase2/users-{objects,lists,gist}.jsonl` (1631 cases, five users) and
   `ci/e2e/session-switch.py` (roles, managed groups and units changed during a session).
 
