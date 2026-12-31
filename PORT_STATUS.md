@@ -449,7 +449,8 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   (PR #7). `~rename` without a name is not among them: Java answers it (500), and the JVM drops the
   message of exceptions it throws often, so two answers of Java can differ (the server of
   `ci/e2e/compare-java.sh` runs with `-XX:-OmitStackTraceInFastThrow` since session 4, after a
-  `gist-extras` case had differed that way). diffcheck ignores member order, so the order of renamed members was compared byte by byte, once, locally.
+  `gist-extras` case had differed that way). diffcheck ignores member order, so the order of
+  renamed members was compared byte by byte, once, locally.
 
 ## Nested fields (session 3)
 
