@@ -921,7 +921,7 @@ fn column(entity: &Entity, p: &Property) -> Result<(String, ColumnType)> {
         Some("double") => ty == ColumnType::Double,
         Some("integer") => ty == ColumnType::Int,
         Some("long") => ty == ColumnType::Long,
-        Some("boolean") => ty == ColumnType::Bool,
+        Some("boolean" | "java.lang.Boolean") => ty == ColumnType::Bool,
         _ => false,
     };
     if !type_ok {

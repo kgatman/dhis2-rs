@@ -235,11 +235,11 @@ pub(crate) async fn object_list(
 
     let mut out = String::from("{");
     if let Some(total) = total {
-        let endpoint = format!(
-            "{api}{}{}",
-            schema.relative_api_endpoint.as_deref().unwrap_or(""),
-            content_type_suffix(&req.original_path)
-        );
+        // no links for a type without an endpoint
+        let endpoint = schema.relative_api_endpoint.as_deref().map(|e| {
+            let suffix = content_type_suffix(&req.original_path);
+            format!("{api}{e}{suffix}")
+        });
         let parameters =
             parameters_string(req.query.as_deref()).ok_or(NotPorted("request parameters"))?;
         out.push_str("\"pager\":");
@@ -247,7 +247,7 @@ pub(crate) async fn object_list(
             list.page,
             total,
             list.page_size,
-            &endpoint,
+            endpoint.as_deref(),
             &parameters,
         ));
         out.push(',');
@@ -279,7 +279,13 @@ fn content_type_suffix(request_uri: &str) -> &str {
 
 /// `new Pager(page, total, pageSize)` with `generatePagerLinks`, as the static JSON mapper writes
 /// it (`page`, `total`, `pageSize`, `nextPage`, `prevPage`, `pageCount`; nulls left out).
-fn pager_json(page: i32, total: i64, page_size: i32, endpoint: &str, parameters: &str) -> String {
+fn pager_json(
+    page: i32,
+    total: i64,
+    page_size: i32,
+    endpoint: Option<&str>,
+    parameters: &str,
+) -> String {
     let total = total.max(0);
     let page_size = page_size.max(1);
     let page_count = (total as f64 / f64::from(page_size)).ceil() as i32;
@@ -296,9 +302,10 @@ fn pager_json(page: i32, total: i64, page_size: i32, endpoint: &str, parameters:
             format!("&{p}")
         }
     };
-    let next = (page < page_count)
-        .then(|| format!("{endpoint}?page={}{size}{}", page + 1, amp(parameters)));
-    let prev = (page > 1).then(|| {
+    let next = endpoint
+        .filter(|_| page < page_count)
+        .map(|endpoint| format!("{endpoint}?page={}{size}{}", page + 1, amp(parameters)));
+    let prev = endpoint.filter(|_| page > 1).map(|endpoint| {
         if page - 1 == 1 {
             if page_size == DEFAULT_PAGE_SIZE {
                 if parameters.is_empty() {
@@ -416,20 +423,20 @@ mod tests {
         let p = parameters_string(Some("fields=id,name&pageSize=2&page=2&query=Corpus")).unwrap();
         assert_eq!(p, "query=Corpus&fields=id%2Cname");
         assert_eq!(
-            pager_json(2, 60, 2, e, &p),
+            pager_json(2, 60, 2, Some(e), &p),
             "{\"page\":2,\"total\":60,\"pageSize\":2,\
              \"nextPage\":\"http://localhost:8081/api/constants?page=3&pageSize=2&query=Corpus&fields=id%2Cname\",\
              \"prevPage\":\"http://localhost:8081/api/constants?pageSize=2&query=Corpus&fields=id%2Cname\",\
              \"pageCount\":30}"
         );
         assert_eq!(
-            pager_json(99, 60, 2, e, &p),
+            pager_json(99, 60, 2, Some(e), &p),
             "{\"page\":30,\"total\":60,\"pageSize\":2,\
              \"prevPage\":\"http://localhost:8081/api/constants?page=29&pageSize=2&query=Corpus&fields=id%2Cname\",\
              \"pageCount\":30}"
         );
         assert_eq!(
-            pager_json(1, 0, 2, e, ""),
+            pager_json(1, 0, 2, Some(e), ""),
             "{\"page\":1,\"total\":0,\"pageSize\":2,\"pageCount\":0}"
         );
     }

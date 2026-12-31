@@ -52,10 +52,7 @@ pub fn routes() -> Router<Arc<AppState>> {
     let mut r = Router::new();
     for singular in GIST_TYPES {
         let schema = registered::by_singular(singular).expect("registered schema");
-        let endpoint = schema
-            .relative_api_endpoint
-            .as_deref()
-            .expect("type with an endpoint");
+        let endpoint = schema.controller_path();
         r = r.route(
             &format!("/api{endpoint}/{{uid}}"),
             get(
@@ -74,11 +71,11 @@ pub fn routes() -> Router<Arc<AppState>> {
 pub fn is_object_path(normalized_path: &str) -> bool {
     GIST_TYPES.iter().any(|s| {
         registered::by_singular(s)
-            .and_then(|schema| schema.relative_api_endpoint.as_deref())
+            .map(|schema| schema.controller_path())
             .is_some_and(|e| {
                 normalized_path
                     .strip_prefix("/api")
-                    .and_then(|p| p.strip_prefix(e))
+                    .and_then(|p| p.strip_prefix(e.as_str()))
                     .and_then(|p| p.strip_prefix('/'))
                     .is_some_and(is_uid_segment)
             })
@@ -261,7 +258,7 @@ fn column_type(p: &Property, entity: &Entity) -> Result<(String, ColumnType), No
         Some("double") => ty == ColumnType::Double,
         Some("integer") => ty == ColumnType::Int,
         Some("long") => ty == ColumnType::Long,
-        Some("boolean") => ty == ColumnType::Bool,
+        Some("boolean" | "java.lang.Boolean") => ty == ColumnType::Bool,
         _ => false,
     };
     if !ok {
@@ -400,6 +397,8 @@ fn plan_sources(
                 ),
                 ColumnType::Text,
             )),
+            // the field of the base class, which nothing sets
+            "dimensionItemType" if schema.simple_name() == "ValidationRule" => continue,
             "dimensionItemType" => Source::Fixed(Node::Scalar(Value::String(
                 dimension_item_type(&schema.klass)
                     .ok_or(NotPorted("dimension item type"))?
@@ -763,6 +762,7 @@ fn translated_label(simple_name: &str, name: &str) -> Option<(&'static str, &'st
             "DataSetNotificationTemplate" | "ProgramNotificationTemplate",
             "displaySubjectTemplate",
         ) => ("SUBJECT_TEMPLATE", "subjectTemplate"),
+        ("ValidationRule", "displayInstruction") => ("INSTRUCTION", "instruction"),
         ("ExternalMapLayer", "displayAttribution") => ("ATTRIBUTION", "attribution"),
         ("TrackedEntityType", "displayTrackedEntityTypesLabel") => {
             ("TRACKED_ENTITY_TYPES_LABEL", "trackedEntityTypesLabel")
@@ -903,6 +903,26 @@ fn class_override(
                 kind: CollectionKind::Refs,
             })
         }
+        // fields of the base classes, which these types neither map nor set
+        (
+            "ValidationRule" | "ExpressionDimensionItem",
+            "legendSet"
+            | "aggregationType"
+            | "aggregateExportCategoryOptionCombo"
+            | "aggregateExportAttributeOptionCombo",
+        ) => None,
+        ("ValidationRule" | "ExpressionDimensionItem", "legendSets") => {
+            Some(Source::Fixed(Node::Array(vec![])))
+        }
+        // SqlView has no translations: getDisplayName() is the name
+        ("SqlView", "displayName") => {
+            let col = mapped_column(entity, "name").ok_or(NotPorted("name"))?;
+            Some(Source::Column(
+                sel.add(format!("e.{col}"), ColumnType::Text),
+            ))
+        }
+        // transient: set only while a view is created
+        ("SqlView", "updateJobId") => None,
         // transient: set only while the approval service resolves levels
         ("DataApprovalLevel", "orgUnitLevelName") => None,
         // CategoryOption: no aggregation type unless query modifiers (never set here)
@@ -1196,6 +1216,9 @@ fn dimension_item_type(klass: &str) -> Option<&'static str> {
         "org.hisp.dhis.organisationunit.OrganisationUnitGroup" => "ORGANISATION_UNIT_GROUP",
         "org.hisp.dhis.dataset.DataSet" => "REPORTING_RATE",
         "org.hisp.dhis.program.ProgramIndicator" => "PROGRAM_INDICATOR",
+        "org.hisp.dhis.expressiondimensionitem.ExpressionDimensionItem" => {
+            "EXPRESSION_DIMENSION_ITEM"
+        }
         "org.hisp.dhis.trackedentity.TrackedEntityAttribute" => "PROGRAM_ATTRIBUTE",
         _ => return None,
     })
@@ -1916,7 +1939,16 @@ fn render(
                         Node::Array(out)
                     }
                     CollectionKind::Values { string_set } => {
-                        if *string_set {
+                        if *string_set && items.iter().any(Value::is_number) {
+                            let ints: Option<Vec<i64>> = items.iter().map(Value::as_i64).collect();
+                            let sorted = ints.and_then(int_set_order).ok_or(bad)?;
+                            Node::Array(
+                                sorted
+                                    .into_iter()
+                                    .map(|v| Node::Scalar(Value::from(v)))
+                                    .collect(),
+                            )
+                        } else if *string_set {
                             let strs: Vec<&str> = items.iter().filter_map(|v| v.as_str()).collect();
                             if strs.len() != items.len() {
                                 return Err(bad);
@@ -1945,6 +1977,21 @@ fn render(
         klass: ctx.schema.klass.as_str(),
         props,
     })
+}
+
+/// The order of a persistent `Set<Integer>`. Hibernate makes the `HashSet` with 16 buckets when it
+/// loads the rows, but sized `n + (int) (n * .75)` when the set comes from its second-level cache.
+/// An integer's bucket is its value modulo the size, so values below the smaller of both sizes come
+/// out ascending either way; `None` for any other set.
+fn int_set_order(mut values: Vec<i64>) -> Option<Vec<i64>> {
+    let n = values.len();
+    let cached = (n + n * 3 / 4).next_power_of_two();
+    let buckets = i64::try_from(cached.min(16)).ok()?;
+    if n > 1 && values.iter().any(|v| !(0..buckets).contains(v)) {
+        return None;
+    }
+    values.sort_unstable();
+    Some(values)
 }
 
 /// `getObject`.
@@ -2344,4 +2391,18 @@ async fn group_display_name(
     let (name, tr) = row.ok_or(NotPorted("missing group"))?;
     jsonb::translate(tr.as_deref(), locale, "NAME", name.as_deref())
         .ok_or(NotPorted("group translations"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integer_sets_have_one_order_or_none() {
+        assert_eq!(int_set_order(vec![2, 1]), Some(vec![1, 2]));
+        assert_eq!(int_set_order(vec![9]), Some(vec![9]));
+        // 1 and 5 share a bucket of the 4 a cached set has, but not of the 16 a loaded one has
+        assert_eq!(int_set_order(vec![5, 1]), None);
+        assert_eq!(int_set_order(vec![4, 3, 2, 1]), Some(vec![1, 2, 3, 4]));
+    }
 }

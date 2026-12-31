@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2842 | 0 | 261 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2822 | 0 | 281 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -571,6 +571,21 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   and a single predictor in Gist with its default fields.
 - Evidence: `corpus/phase2/planning-types-{objects,lists,gist}.jsonl` (2030 cases, four users) and
   all other corpora, `ci/e2e/compare-java.sh`.
+
+## Validation rules, SQL views, documents, expression dimension items (session 4)
+
+- 20 new routes: `validationRules`, `sqlViews`, `documents`, `expressionDimensionItems`.
+- `validationRules?dataSet=` goes to Java: it needs the expression parser.
+- Java's schema of `ExpressionDimensionItem` has no endpoint, so Java writes no `href`, no
+  `apiEndpoints` and no page links for it (`RegisteredSchema::controller_path` mounts the routes).
+- A `Set<Integer>` (`organisationUnitLevels`) is answered only when its order is the same loaded
+  and from Hibernate's second-level cache (`int_set_order`); otherwise the request goes to Java.
+- `SqlView` has no stored translations: `displayName` is the name, and Java answers 400 to Gist
+  requests for it.
+- `validationNotificationTemplates` stays on Java: its schema is registered as
+  `identifiableObject`, which the generic routes cannot look up by name.
+- Evidence: `corpus/phase2/rules-types-{objects,lists,gist}.jsonl` (858 cases, four users) and all
+  other corpora, `ci/e2e/compare-java.sh`.
 
 ## Next tasks (session 4)
 

@@ -1606,3 +1606,123 @@ methods = ["GET", "HEAD"]
 path = "/api/validationRuleGroups/{uid}/{property}/gist"
 backend = "rust"
 note = "ValidationRuleGroupController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRules"
+backend = "rust"
+note = "ValidationRuleController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRules/gist"
+backend = "rust"
+note = "ValidationRuleController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRules/{uid}"
+backend = "rust"
+note = "ValidationRuleController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRules/{uid}/gist"
+backend = "rust"
+note = "ValidationRuleController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRules/{uid}/{property}/gist"
+backend = "rust"
+note = "ValidationRuleController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sqlViews"
+backend = "rust"
+note = "SqlViewController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sqlViews/gist"
+backend = "rust"
+note = "SqlViewController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sqlViews/{uid}"
+backend = "rust"
+note = "SqlViewController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sqlViews/{uid}/gist"
+backend = "rust"
+note = "SqlViewController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sqlViews/{uid}/{property}/gist"
+backend = "rust"
+note = "SqlViewController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/documents"
+backend = "rust"
+note = "DocumentController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/documents/gist"
+backend = "rust"
+note = "DocumentController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/documents/{uid}"
+backend = "rust"
+note = "DocumentController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/documents/{uid}/gist"
+backend = "rust"
+note = "DocumentController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/documents/{uid}/{property}/gist"
+backend = "rust"
+note = "DocumentController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/expressionDimensionItems"
+backend = "rust"
+note = "ExpressionDimensionItemController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/expressionDimensionItems/gist"
+backend = "rust"
+note = "ExpressionDimensionItemController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/expressionDimensionItems/{uid}"
+backend = "rust"
+note = "ExpressionDimensionItemController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/expressionDimensionItems/{uid}/gist"
+backend = "rust"
+note = "ExpressionDimensionItemController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/expressionDimensionItems/{uid}/{property}/gist"
+backend = "rust"
+note = "ExpressionDimensionItemController#getObjectPropertyGist"

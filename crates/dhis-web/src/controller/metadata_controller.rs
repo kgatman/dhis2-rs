@@ -89,16 +89,17 @@ pub const GIST_TYPES: &[&str] = &[
     "programNotificationTemplate",
     "externalMapLayer",
     "validationRuleGroup",
+    "validationRule",
+    "sqlView",
+    "document",
+    "expressionDimensionItem",
 ];
 
 pub fn routes() -> Router<Arc<AppState>> {
     let mut r = Router::new();
     for singular in GIST_TYPES {
         let schema = registered::by_singular(singular).expect("registered schema");
-        let endpoint = schema
-            .relative_api_endpoint
-            .as_deref()
-            .expect("type with an endpoint");
+        let endpoint = schema.controller_path();
         r = r
             .route(
                 &format!("/api{endpoint}"),
@@ -147,11 +148,11 @@ pub fn routes() -> Router<Arc<AppState>> {
 pub fn needs_settings(normalized_path: &str) -> bool {
     GIST_TYPES.iter().any(|s| {
         registered::by_singular(s)
-            .and_then(|schema| schema.relative_api_endpoint.as_deref())
+            .map(|schema| schema.controller_path())
             .is_some_and(|e| {
                 normalized_path
                     .strip_prefix("/api")
-                    .and_then(|p| p.strip_prefix(e))
+                    .and_then(|p| p.strip_prefix(e.as_str()))
                     .is_some_and(|rest| {
                         rest.is_empty()
                             || rest.starts_with('/')

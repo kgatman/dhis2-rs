@@ -548,3 +548,47 @@ print(json.dumps(m))
 PY
 )
 post "$planning"
+
+# Validation rules, validation notification templates, SQL views, documents and expression dimension
+# items (corpus/phase2/rules-types*.jsonl).
+rules=$(python3 - <<'PY'
+import json
+def sh(public, user=None):
+    return {"public": public, "users": {"Crp0User001": {"id": "Crp0User001", "access": user}} if user else {}, "userGroups": {}}
+def tr(**kv): return [{"property": k, "locale": "fr", "value": v} for k, v in kv.items()]
+ref = lambda i: {"id": i}
+expr = lambda e, d, **kv: dict({"expression": e, "description": d, "missingValueStrategy": "NEVER_SKIP", "slidingWindow": False}, **kv)
+m = {
+  "validationRules": [
+    {"id": "Crp0VRul003", "name": "Corpus validation rule 3", "shortName": "CVR 3", "code": "CORPUS_VRUL", "description": "Checks \"more\"",
+     "instruction": "Look <again>", "operator": "compulsory_pair", "importance": "LOW", "periodType": "Weekly", "skipFormValidation": True,
+     "organisationUnitLevels": [2, 1], "leftSide": expr("#{Crp0DEl0000}", "Left", translations=tr(DESCRIPTION="Gauche"), slidingWindow=True),
+     "rightSide": expr("#{Crp0DEl0001}", "Right", missingValueStrategy="SKIP_IF_ANY_VALUE_MISSING"),
+     "aggregateExportCategoryOptionCombo": "abc", "aggregateExportAttributeOptionCombo": "def", "sharing": sh("r-------"),
+     "translations": tr(NAME="Règle", SHORT_NAME="Rgl", DESCRIPTION="décrite", INSTRUCTION="Regarder")},
+    {"id": "Crp0VRul004", "name": "Corpus validation rule 4", "shortName": "CVR 4", "operator": "not_equal_to", "importance": "MEDIUM",
+     "periodType": "Yearly", "leftSide": expr("1", "Left"), "rightSide": expr("2", "Right"), "sharing": sh("--------", user="r-------")}],
+  "validationNotificationTemplates": [
+    {"id": "Crp0VNTm001", "name": "Corpus validation template 1", "code": "CORPUS_VNT", "messageTemplate": "Rule V{rule_name} \"broken\"",
+     "subjectTemplate": "Subject", "notifyUsersInHierarchyOnly": True, "notifyParentOrganisationUnitOnly": False, "sendStrategy": "COLLECTIVE_SUMMARY",
+     "validationRules": [ref("Crp0VRul003"), ref("Crp0VRul004")], "recipientUserGroups": [ref("Crp0Grp0001")],
+     "translations": tr(NAME="Modèle", MESSAGE_TEMPLATE="Cassée", SUBJECT_TEMPLATE="Sujet")},
+    {"id": "Crp0VNTm002", "name": "Corpus validation template 2", "messageTemplate": "Broken", "sendStrategy": "SINGLE_NOTIFICATION",
+     "validationRules": [], "recipientUserGroups": []}],
+  "sqlViews": [
+    {"id": "Crp0SqlV001", "name": "Corpus SQL view 1", "code": "CORPUS_SQL", "description": "View \"one\"", "sqlQuery": "select uid, name from dataelement where name <> 'x'",
+     "type": "QUERY", "cacheStrategy": "CACHE_1_HOUR", "sharing": sh("r-------")},
+    {"id": "Crp0SqlV002", "name": "Corpus SQL view 2", "sqlQuery": "select 1 as one", "type": "VIEW", "cacheStrategy": "NO_CACHE", "sharing": sh("--------")}],
+  "documents": [
+    {"id": "Crp0Docm001", "name": "Corpus document 1", "code": "CORPUS_DOC", "url": "https://example.org/a?b=1&c=2", "external": True, "contentType": "text/html",
+     "attachment": True, "attributeValues": [{"attribute": ref("Crp0Attr005"), "value": "2024-01-01"}], "sharing": sh("r-------"), "translations": tr(NAME="Document corpus")},
+    {"id": "Crp0Docm002", "name": "Corpus document 2", "url": "https://example.org/b", "external": True, "attributeValues": [{"attribute": ref("Crp0Attr005"), "value": "2024-01-02"}], "sharing": sh("--------")}],
+  "expressionDimensionItems": [
+    {"id": "Crp0EDIt001", "name": "Corpus expression item 1", "shortName": "CEI 1", "code": "CORPUS_EDI", "description": "Item \"one\"", "expression": "#{Crp0DEl0000} + 1",
+     "slidingWindow": True, "missingValueStrategy": "SKIP_IF_ALL_VALUES_MISSING", "sharing": sh("r-------"),
+     "translations": tr(NAME="Élément", SHORT_NAME="Élt", DESCRIPTION="décrit")},
+    {"id": "Crp0EDIt002", "name": "Corpus expression item 2", "shortName": "CEI 2", "expression": "1", "missingValueStrategy": "NEVER_SKIP", "sharing": sh("--------")}]}
+print(json.dumps(m))
+PY
+)
+post "$rules"
