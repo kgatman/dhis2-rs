@@ -23,6 +23,7 @@ pub enum LeafKind {
     Date,
     /// The size of a collection.
     Size,
+    Bool,
     /// A referenced object: only whether it is there.
     Object,
     /// `getTranslation(key, base)`: `{"t": translations, "b": base}`.
@@ -57,6 +58,7 @@ enum Val {
     Str(String),
     Date(String),
     Size(i64),
+    Bool(bool),
     Object,
 }
 
@@ -112,6 +114,7 @@ fn value(kind: LeafKind, v: &Value, locale: &Locale) -> Option<Val> {
         LeafKind::Text => Val::Str(v.as_str()?.to_string()),
         LeafKind::Date => Val::Date(v.as_str()?.to_string()),
         LeafKind::Size => Val::Size(v.as_i64()?),
+        LeafKind::Bool => Val::Bool(v.as_bool()?),
         LeafKind::Object => Val::Object,
         LeafKind::Translated(key) => {
             let part = |k: &str| v.get(k).and_then(Value::as_str);
@@ -133,6 +136,7 @@ fn test(op: Op, args: &[Arg], v: &Val) -> bool {
     let equal = |a: &Arg| match (v, a) {
         (Val::Str(s), Arg::Text(a)) => s == a,
         (Val::Size(n), Arg::Int(a)) => *n == i64::from(*a),
+        (Val::Bool(b), Arg::Bool(a)) => b == a,
         // Timestamp#equals(Date) is false for any java.util.Date
         _ => false,
     };

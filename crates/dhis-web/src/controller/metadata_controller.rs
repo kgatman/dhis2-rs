@@ -55,6 +55,17 @@ pub const GIST_TYPES: &[&str] = &[
     "organisationUnitGroup",
     "userGroup",
     "userRole",
+    "categoryOptionCombo",
+    "categoryOptionGroup",
+    "categoryOptionGroupSet",
+    "dataElementGroupSet",
+    "indicatorGroup",
+    "indicatorGroupSet",
+    "optionGroup",
+    "optionGroupSet",
+    "organisationUnitGroupSet",
+    "organisationUnitLevel",
+    "attribute",
 ];
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -937,6 +948,22 @@ fn json_value(text: &str, kind: JsonKind) -> Option<String> {
         JsonKind::Sharing => jsonb::sharing_json(text),
         JsonKind::Translations { wrapped } => jsonb::translations_json(text, wrapped),
         JsonKind::Style => jsonb::style_json(text),
+        JsonKind::StringSet => {
+            use dhis_core_model::java::hash::{Construction, hash_set_order};
+            let items: Vec<String> = serde_json::from_str(text).ok()?;
+            let mut out = String::from("[");
+            for (i, v) in hash_set_order(items.iter().map(String::as_str), Construction::Default)?
+                .into_iter()
+                .enumerate()
+            {
+                if i > 0 {
+                    out.push(',');
+                }
+                output::write_string(&mut out, v);
+            }
+            out.push(']');
+            Some(out)
+        }
         JsonKind::NullOnly => None,
         JsonKind::AttributeValues => {
             // LazyAttributeValues#addTo: an object of strings (json-tree escaping)

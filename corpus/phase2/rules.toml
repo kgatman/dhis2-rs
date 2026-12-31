@@ -225,3 +225,38 @@ reason = "A nested Set of entities: its HashSet order follows hash codes taken w
 key = "organisationUnits"
 paths = ["/api/organisationUnits/Crp0OrgU002"]
 reason = "A nested Set of entities: its HashSet order follows hash codes taken while Hibernate loads the objects, so it depends on what is cached (measured: the same request on unchanged data changes order after POST /api/maintenance?cacheClear=true). Limited to paths where the key is not a list."
+
+[[unordered]]
+key = "categoryOptions"
+paths = ["/api/categoryOptionGroups", "/api/categoryOptionGroupSets", "/api/categoryOptionCombos"]
+reason = "A Set of entities (Hibernate PersistentSet), written in no defined order. Same kind of set as dataElementGroups/dataElements, whose order differs between requests; in the fixture its own order did not change across cache clears, but it is not the order of the rows."
+
+[[unordered]]
+key = "indicators"
+paths = ["/api/indicatorGroups", "/api/indicatorGroupSets"]
+reason = "A Set of entities (Hibernate PersistentSet), written in no defined order. Same kind of set as dataElementGroups/dataElements, whose order differs between requests; in the fixture its own order did not change across cache clears, but it is not the order of the rows."
+
+[[unordered]]
+key = "options"
+paths = ["/api/optionGroups", "/api/optionGroupSets"]
+reason = "A Set of entities (Hibernate PersistentSet), written in no defined order. Same kind of set as dataElementGroups/dataElements, whose order differs between requests; in the fixture its own order did not change across cache clears, but it is not the order of the rows."
+
+[[unordered]]
+key = "organisationUnitGroups"
+paths = ["/api/organisationUnitGroupSets"]
+reason = "A Set of entities (Hibernate PersistentSet), written in no defined order. Measured: the order of organisationUnitGroups and items here changes after POST /api/maintenance?cacheClear=true on unchanged data."
+
+[[unordered]]
+key = "items"
+paths = ["/api/organisationUnitGroupSets"]
+reason = "OrganisationUnitGroupSet#getItems copies the set of groups. Measured: the order of organisationUnitGroups and items here changes after POST /api/maintenance?cacheClear=true on unchanged data."
+
+[[unordered]]
+key = "dataElements"
+paths = ["/api/dataElementGroupSets"]
+reason = "A Set of entities (Hibernate PersistentSet), written in no defined order. The nested form of the /api/dataElementGroups rule above."
+
+[[unordered]]
+key = "categoryOptionCombos"
+paths = ["/api/categoryOptionCombos/Crp0COCm000", "/api/categoryOptionCombos/Crp0COCm001"]
+reason = "A Set of entities (Hibernate PersistentSet), written in no defined order. Measured: categoryCombo[categoryOptionCombos] changes order after a cache clear on unchanged data. Limited to paths where the key is not a list."

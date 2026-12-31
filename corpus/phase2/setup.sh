@@ -208,3 +208,79 @@ avatar=$(curl -sf "${self[@]}" -F "file=@$png;type=image/png" "$java/api/fileRes
 rm -f "$png"
 curl -sf "${auth[@]}" -H 'Content-Type: application/json-patch+json' -X PATCH "$java/api/users/Crp0User003" \
   -d "[{\"op\":\"add\",\"path\":\"/avatar\",\"value\":{\"id\":\"$avatar\"}}]" -o /dev/null -w "%{http_code}\n"
+
+# Groups, group sets, option combos, levels and attributes (corpus/phase2/more-types*.jsonl):
+# three groups of each kind (the third in no group set, sharing as above), two group sets (the
+# second empty), a category combo with fixed option combo uids, organisation unit levels, and
+# attributes with object types, an option set and translations.
+more=$(python3 - <<'PY'
+import json
+def sh(i):
+    s = {"public": "r-------" if i % 4 == 0 else "--------", "users": {}, "userGroups": {}}
+    if i % 4 == 2: s["users"] = {"Crp0User001": {"id": "Crp0User001", "access": "r-------"}}
+    if i % 4 == 3: s["userGroups"] = {"Crp0Grp0001": {"id": "Crp0Grp0001", "access": "rw------"}}
+    return s
+def tr(n, short=True):
+    t = [{"property": "NAME", "locale": "fr", "value": n + " (fr)"}]
+    return t + ([{"property": "SHORT_NAME", "locale": "fr", "value": "fr court"},
+                 {"property": "DESCRIPTION", "locale": "fr", "value": "décrit"}] if short else [])
+ids = lambda *a: [{"id": i} for i in a]
+def groups(prefix, name, short, member, members, extra=lambda k: {}):
+    return [{"id": "%s%03d" % (prefix, k), "name": "Corpus %s %d" % (name, k), "shortName": "%s %d" % (short, k),
+             "sharing": sh(k + 1), "translations": tr("Corpus %s %d" % (name, k)) if k % 2 else [],
+             **({"code": "%s_%d" % (short, k), "description": "About \"%s\" & <%d>" % (name, k)} if k == 1 else {}),
+             member: members[k - 1], **extra(k)} for k in (1, 2, 3)]
+def sets(prefix, name, short, member, group, extra=lambda k: {}):
+    return [{"id": "%s%03d" % (prefix, k), "name": "Corpus %s %d" % (name, k), "shortName": "%s %d" % (short, k),
+             "sharing": sh(k + 1), "translations": tr("Corpus %s %d" % (name, k)) if k % 2 else [],
+             **({"code": "%s_%d" % (short, k), "description": "All of %s" % name} if k == 1 else {}),
+             member: ids(group + "002", group + "001") if k == 1 else [], **extra(k)} for k in (1, 2)]
+m = {
+  "attributes": [
+    {"id": "Crp0Attr004", "name": "Corpus shared attribute", "shortName": "CSA", "code": "CORPUS_ATTR", "description": "On many types",
+     "valueType": "TEXT", "mandatory": False, "unique": False, "sortOrder": 3, "optionSet": {"id": "Crp0OSet001"},
+     "categoryOptionGroupAttribute": True, "indicatorGroupAttribute": True, "categoryOptionGroupSetAttribute": True,
+     "categoryOptionComboAttribute": True, "dataElementGroupSetAttribute": True, "organisationUnitGroupSetAttribute": True,
+     "trackedEntityAttributeAttribute": True, "trackedEntityTypeAttribute": True, "mapAttribute": True, "sharing": sh(2),
+     "translations": tr("Corpus shared attribute")},
+    {"id": "Crp0Attr005", "name": "Corpus hidden attribute", "valueType": "DATE", "mandatory": True, "unique": True, "documentAttribute": True, "sharing": sh(1)}],
+  "categoryOptionGroups": groups("Crp0COGr", "category option group", "CCOG", "categoryOptions",
+      [ids("Crp0COpt000", "Crp0COpt001"), ids("Crp0COpt002"), []],
+      lambda k: {"dataDimensionType": "ATTRIBUTE" if k == 2 else "DISAGGREGATION",
+                 "attributeValues": [{"attribute": {"id": "Crp0Attr004"}, "value": "OPT1"}] if k == 1 else []}),
+  "categoryOptionGroupSets": sets("Crp0COGS", "category option group set", "CCOGS", "categoryOptionGroups", "Crp0COGr",
+      lambda k: {"dataDimensionType": "DISAGGREGATION", "dataDimension": k == 1}),
+  "dataElementGroupSets": sets("Crp0DEGS", "data element group set", "CDEGS", "dataElementGroups", "Crp0DEGr",
+      lambda k: {"compulsory": k == 1, "dataDimension": k == 2}),
+  "indicatorGroups": groups("Crp0InGr", "indicator group", "CIG", "indicators",
+      [ids("Crp0Ind0000", "Crp0Ind0001"), ids("Crp0Ind0002"), []],
+      lambda k: {"attributeValues": [{"attribute": {"id": "Crp0Attr004"}, "value": "OPT2"}] if k == 1 else []}),
+  "indicatorGroupSets": sets("Crp0InGS", "indicator group set", "CIGS", "indicatorGroups", "Crp0InGr",
+      lambda k: {"compulsory": k == 1}),
+  "optionGroups": groups("Crp0OpGr", "option group", "COpG", "options",
+      [ids("Crp0Opt0000", "Crp0Opt0001"), ids("Crp0Opt0002"), []], lambda k: {"optionSet": {"id": "Crp0OSet001"}}),
+  "optionGroupSets": sets("Crp0OpGS", "option group set", "COpGS", "optionGroups", "Crp0OpGr",
+      lambda k: {"optionSet": {"id": "Crp0OSet001"}, "dataDimension": k == 1}),
+  "organisationUnitGroups": [{"id": "Crp0OUGr002", "name": "Corpus second org unit group", "shortName": "COUG 2",
+                              "organisationUnits": ids("Crp0OrgU004")}],
+  "organisationUnitGroupSets": sets("Crp0OUGS", "org unit group set", "COUGS", "organisationUnitGroups", "Crp0OUGr",
+      lambda k: {"compulsory": k == 1, "includeSubhierarchyInAnalytics": k == 2}),
+  "organisationUnitLevels": [
+    {"id": "Crp0OULv001", "name": "Corpus country", "level": 1, "translations": tr("Corpus country", False)},
+    {"id": "Crp0OULv002", "name": "Corpus district level", "level": 2, "offlineLevels": 1, "code": "CORPUS_L2"}],
+  "categoryOptions": [{"id": "Crp0COpt01%d" % i, "name": "Corpus combo option %d" % i, "shortName": "CCoO %d" % i,
+                       "sharing": sh(i)} for i in (0, 1)],
+  "categories": [{"id": "Crp0Cat0003", "name": "Corpus category 3", "shortName": "CCat 3", "dataDimensionType": "DISAGGREGATION",
+                  "sharing": sh(0), "categoryOptions": ids("Crp0COpt010", "Crp0COpt011")}],
+  "categoryCombos": [{"id": "Crp0CCmb002", "name": "Corpus small combo", "dataDimensionType": "DISAGGREGATION",
+                      "sharing": sh(0), "categories": ids("Crp0Cat0003")}],
+  "categoryOptionCombos": [{"id": "Crp0COCm00%d" % i, "name": "Corpus combo option %d" % i, "categoryCombo": {"id": "Crp0CCmb002"},
+                            "categoryOptions": ids("Crp0COpt01%d" % i), "ignoreApproval": i == 1,
+                            **({"code": "CORPUS_COC", "translations": tr("Corpus coc"),
+                                "attributeValues": [{"attribute": {"id": "Crp0Attr004"}, "value": "OPT1"}]} if i == 1 else {})}
+                           for i in (0, 1)],
+}
+print(json.dumps(m))
+PY
+)
+post "$more"

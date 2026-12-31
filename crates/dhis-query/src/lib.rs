@@ -3,6 +3,7 @@
 //! Java counterparts: `org.hisp.dhis.common.PropertyPath`, `org.hisp.dhis.common.input.Fields`
 //! (dhis-api), `org.hisp.dhis.fieldfiltering` (dhis-service-field-filtering).
 
+pub mod attribute_flags;
 pub mod field_filter;
 pub mod fields;
 pub mod gist;
