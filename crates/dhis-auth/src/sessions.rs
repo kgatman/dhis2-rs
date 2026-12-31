@@ -13,6 +13,10 @@
 //! - impersonation, exiting it and logout change or end the authentication of a session
 //!   without a new id: the record is dropped (and taken again after impersonation).
 //!
+//! - basic auth on an existing session: Spring keeps the session's user when the names are equal,
+//!   else authenticates the new user into the same session, without a new id. The record keeps
+//!   the username to tell the two apart.
+//!
 //! Every request is still authenticated by Java (ADR 0004): a record is only used once Java has
 //! accepted the session for that very request. Unknown sessions go to Java.
 
@@ -23,9 +27,10 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use http::{HeaderMap, HeaderValue, header};
 
-/// `UserDetails#getUid()` and `#getUserGroupIds()` of a session.
+/// `UserDetails#getUsername()`, `#getUid()` and `#getUserGroupIds()` of a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
+    pub username: String,
     pub uid: String,
     /// Sorted (Java sorts them when it builds the sharing filter).
     pub group_ids: Vec<String>,
@@ -66,6 +71,18 @@ impl SessionIdentities {
         }
         e.last_used = now;
         Some(e.identity.clone())
+    }
+
+    /// Drops the record of a session unless it is for this user. For requests with basic
+    /// credentials: Java may have authenticated their user into the session.
+    pub fn remove_unless_user(&self, session_id: &str, username: &str) {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        if map
+            .get(session_id)
+            .is_some_and(|e| e.identity.username != username)
+        {
+            map.remove(session_id);
+        }
     }
 
     pub fn contains(&self, session_id: &str) -> bool {
@@ -121,21 +138,21 @@ impl SessionIdentities {
 /// a valid session; with several cookies of that name the choice depends on Java's state, so
 /// more than one gives `None`.
 pub fn request_session_id(headers: &HeaderMap) -> Option<String> {
-    let mut found: Option<String> = None;
-    for v in headers.get_all(header::COOKIE) {
-        let Ok(v) = v.to_str() else { continue };
-        for part in v.split(';') {
-            if let Some((n, val)) = part.split_once('=')
-                && n.trim() == SESSION_COOKIE
-            {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(val.trim().to_string());
-            }
-        }
-    }
-    found
+    let mut ids = request_session_ids(headers);
+    if ids.len() == 1 { ids.pop() } else { None }
+}
+
+/// The values of all session cookies the client sent.
+pub fn request_session_ids(headers: &HeaderMap) -> Vec<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|part| part.split_once('='))
+        .filter(|(n, _)| n.trim() == SESSION_COOKIE)
+        .map(|(_, v)| v.trim().to_string())
+        .collect()
 }
 
 /// The session id in Java's `Set-Cookie` headers, if it set one.
@@ -220,6 +237,7 @@ mod tests {
     #[test]
     fn store_expiry_and_capacity() {
         let id = |u: &str| Identity {
+            username: u.to_lowercase(),
             uid: u.into(),
             group_ids: vec![],
         };

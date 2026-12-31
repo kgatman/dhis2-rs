@@ -84,6 +84,14 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 async fn gateway(java: SocketAddr, routes: RouteTable, inject_xff: bool) -> SocketAddr {
+    gateway_with_handle(java, routes, inject_xff).await.0
+}
+
+async fn gateway_with_handle(
+    java: SocketAddr,
+    routes: RouteTable,
+    inject_xff: bool,
+) -> (SocketAddr, Arc<Gateway>) {
     let rust = axum::Router::new()
         .route("/api/ping", get(|| async { "pong" }))
         .route(
@@ -103,8 +111,8 @@ async fn gateway(java: SocketAddr, routes: RouteTable, inject_xff: bool) -> Sock
     ));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(gw.serve(listener));
-    addr
+    tokio::spawn(gw.clone().serve(listener));
+    (addr, gw)
 }
 
 /// Sends a request with `Connection: close` and returns everything until EOF (interim 1xx
@@ -307,4 +315,32 @@ async fn fallback_replays_the_original_request_to_java() {
         "{r}"
     );
     assert!(r.contains("X-Custom: a\r\n"), "{r}");
+}
+
+#[tokio::test]
+async fn route_counts_tell_rust_answers_from_fallbacks() {
+    let java = upstream("HTTP/1.1 200 \r\nContent-Length: 4\r\n\r\njava").await;
+    let routes = RouteTable::parse(
+        "[[route]]\nmethods = [\"GET\"]\npath = \"/api/{name}\"\nbackend = \"rust\"\n",
+    )
+    .unwrap();
+    let (gw, handle) = gateway_with_handle(java.addr, routes, false).await;
+    for (method, path) in [
+        ("GET", "/api/ping"),
+        ("GET", "/api/ping"),
+        ("GET", "/api/partial"),
+        ("POST", "/api/ping"),
+    ] {
+        raw_request(
+            gw,
+            &format!("{method} {path} HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n"),
+        )
+        .await;
+    }
+    let counts = handle.route_counts();
+    assert_eq!(counts.len(), 1, "only rust routes: {counts:?}");
+    assert_eq!(
+        counts["GET /api/{name}"],
+        gateway::RouteCounts { rust: 2, java: 1 }
+    );
 }

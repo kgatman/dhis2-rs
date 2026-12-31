@@ -40,8 +40,9 @@ phase 7. The owner chose to record the identities instead.
    - basic auth without a session cookie: the database, as above (and recorded for the session
      Java created);
    - a session cookie without credentials: the record, if any;
-   - anything else (both, tokens, several session cookies, unknown sessions): none, and the
-     handler falls back to Java.
+   - both (amended 2026-12-31, below);
+   - anything else (tokens, several session cookies, unknown sessions): none, and the handler
+     falls back to Java.
 4. Authentication itself is still not cached (`dhis_auth::delegated`): this records only what
    Java itself fixes per session.
 
@@ -56,3 +57,33 @@ phase 7. The owner chose to record the identities instead.
 - All traffic must pass through the gateway for the records to stay right (the same assumption
   as the rest of the transition; a direct request to Java that impersonates would not be seen).
 - Removed at phase 7, when Rust owns sessions.
+
+## Amendment (2026-12-31): basic auth together with a session cookie
+
+Clients that keep cookies send both on every request after the first; dhis2-core's own e2e client
+does. These requests used to fall back always (97 of the 108 fallbacks in the e2e run of
+`e24ae23`), so a green run said little about the Rust handlers.
+
+Java's `BasicAuthenticationFilter` uses the credentials only when the session has no user or one
+with another name, and then saves the new user into the same session without a new id
+(`HttpSessionSecurityContextRepository`, `DhisWebApiWebSecurityConfig`). Therefore, once Java has
+accepted the request:
+
+| Java set a new session | Record of the session sent | Identity |
+|---|---|---|
+| yes | any | the basic-auth user from the database, recorded for the new session |
+| no | same username | the record (Java keeps the session's snapshot) |
+| no | another username | the basic-auth user from the database, replacing the record |
+| no | none | unknown: falls back (the snapshot's age is not known) |
+
+- Records keep the username.
+- A relayed request with basic credentials for another user than the record's **drops** the
+  record. Before, the old user's record stayed after Java had switched the session's user, and
+  later cookie-only requests would have used it.
+- Relayed requests never *record* the basic-auth user on an existing session: some paths are
+  outside the security filters (`/api/ping`), so a 200 does not prove the password was checked.
+  Only `resolve` does, after the delegated authentication accepted the same headers.
+- The settings call (ADR 0006) repeats the client's headers in this case.
+
+This follows from the Java sources and Spring's documented behaviour; it is covered by unit
+tests, and still has to be confirmed against a running Java server.
