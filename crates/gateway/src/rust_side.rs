@@ -56,6 +56,8 @@ pub enum RustOutcome {
     Fallback(&'static str),
     /// Java did not authenticate the request; Java should answer it (302/401/...).
     NotAuthenticated,
+    /// Java ended the session and told the authentication so; it says that only once.
+    SessionExpired(Response<axum::body::Body>),
     /// Authentication could not be checked (Java unreachable).
     Unavailable,
 }
@@ -151,6 +153,12 @@ impl RustSide {
                     set_cookies = c;
                 }
                 AuthOutcome::NotAuthenticated { .. } => return RustOutcome::NotAuthenticated,
+                AuthOutcome::SessionExpired { headers } => {
+                    let mut resp = Response::new(axum::body::Body::empty());
+                    *resp.status_mut() = http::StatusCode::FOUND;
+                    *resp.headers_mut() = headers;
+                    return RustOutcome::SessionExpired(resp);
+                }
                 AuthOutcome::Unavailable(e) => {
                     error!("delegated authentication failed: {e}");
                     return RustOutcome::Unavailable;
