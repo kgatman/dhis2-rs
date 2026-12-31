@@ -866,6 +866,23 @@ fn is_attribute_flag_property(p: &Property) -> bool {
         || p.name.ends_with("Attribute") && p.klass.as_deref() == Some("boolean")
 }
 
+/// The name of an enum constant kept as a Java-serialized object (`ExternalMapLayer`: `@Type` names
+/// the enum class itself): the stream ends with the length and the characters of the name.
+pub fn serialized_enum(entity: &Entity, p: &Property, alias: &str) -> Option<String> {
+    let m = entity.properties.get(p.field_name.as_deref()?)?;
+    if p.property_type.name() != "CONSTANT"
+        || m.kind != "property"
+        || m.hibernate_type.is_none()
+        || m.hibernate_type != p.klass
+    {
+        return None;
+    }
+    let col = m.column.as_deref()?;
+    Some(format!(
+        "substring(encode({alias}.{col}, 'escape') from '[^A-Z_]([A-Z_]+)$')"
+    ))
+}
+
 /// Column (and type) of a simple persisted property.
 fn column(entity: &Entity, p: &Property) -> Result<(String, ColumnType)> {
     let field_name = p
@@ -1712,11 +1729,15 @@ pub fn plan_list(
                 .and_then(|f| entity.properties.get(f))
                 .filter(|m| m.hibernate_type.as_deref() == Some("jbPlainString"))
                 .and_then(|m| m.column.as_deref());
-            let (col, ty) = match plain {
-                Some(col) => (format!("{col}::text"), ColumnType::Text),
-                None => column(entity, p)?,
+            let (expr, ty) = match (plain, serialized_enum(entity, p, "e")) {
+                (Some(col), _) => (format!("e.{col}::text"), ColumnType::Text),
+                (None, Some(name)) => (name, ColumnType::Text),
+                (None, None) => {
+                    let (col, ty) = column(entity, p)?;
+                    (format!("e.{col}"), ty)
+                }
             };
-            selects.push(select_expr(&format!("e.{col}"), ty));
+            selects.push(select_expr(&expr, ty));
             slots.push(Slot::Sql(ty));
             output.push(OutputProperty {
                 path: out_path,
