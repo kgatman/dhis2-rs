@@ -365,11 +365,35 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
    Token (PAT/OAuth2 bearer) requests always fall back on identity routes; supporting them needs
    the token's user (Java resolves it per request: a database lookup like basic auth).
 
+## Gist extras (session 3)
+
+- New in `dhis_query::gist`: fields inside collections (`legendSets[id,name]`, `::pluck`,
+  transposed into arrays of objects), `::member`, `::not-member`, `::isNotEmpty`, attribute uids
+  as fields and filters, `access`, `style`, presets `:identifiable`/`:nameable`; filters on
+  referenced objects and collections, by collection size, enum, date and in groups; orders by a
+  property of a referenced object; collections kept in a `@SecondaryTable`.
+- New routes for the 15 types: `/api/{type}/{uid}/gist` and `/api/{type}/{uid}/{property}/gist`
+  (30 routes, `config/routes.toml`; ledger rows stay `java` until CI has compared them with the
+  pinned Java).
+- Java behaviour found by measuring, and reproduced: the total is counted with the filters as
+  given, not as planned (a bare collection or an attribute uid as filter is an error with
+  `totalPages=true`; `reference.property` inner-joins in the count only); absolute URLs of a
+  single object start with `null/api`; listing an owner's collection counts an empty one as 1.
+- The mapping generator reads columns mapped on getters (`@Access(PROPERTY)`, e.g.
+  `CategoryOptionCombo#name`), marked `getter`.
+- Evidence: `corpus/phase2/gist-extras.jsonl` and `gist-objects.jsonl`, replayed locally against
+  `dhis2/core-dev:latest` (newer than the pin): equal except for how `translations` is written,
+  the known upstream change.
+- Still answered by Java: access filters, paths of three segments (`categoryCombo.categories.id`),
+  `attributeValues.attribute...` filters, collections of referenced objects, date arguments `now`
+  or with a zone, `from` transformations, org unit tree/offline lists, CSV, and owner collections
+  the user cannot see; plus requests Java answers with an error.
+
 ## Next tasks (session 3)
 
-1. Gist extras: nested filters/orders, collection item fields, enum filters, `access`,
-   single-object `/api/{type}/{uid}/gist`, more types. Metadata-list extras: date values
-   (`DateUtils.parseDate`), nested and collection filters, `defaults=EXCLUDE`.
+1. Gist extras: done in session 3 except the last list under "Gist extras" above; more types.
+   Metadata-list extras: date values (`DateUtils.parseDate`), nested and collection filters,
+   `defaults=EXCLUDE`.
 2. `/api/me` (`MeDto`).
 
 ## Earlier next-tasks (slice 7 start, done or superseded)

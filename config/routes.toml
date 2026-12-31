@@ -395,3 +395,186 @@ methods = ["GET", "HEAD"]
 path = "/api/userRoles/{uid}"
 backend = "rust"
 note = "UserRoleController#getObject"
+
+# AbstractGistReadOnlyController#getObjectGist and #getObjectPropertyGist for the same types.
+# diffcheck corpus/phase2/gist-objects.jsonl.
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/constants/{uid}/gist"
+backend = "rust"
+note = "ConstantController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/constants/{uid}/{property}/gist"
+backend = "rust"
+note = "ConstantController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataElements/{uid}/gist"
+backend = "rust"
+note = "DataElementController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataElements/{uid}/{property}/gist"
+backend = "rust"
+note = "DataElementController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataElementGroups/{uid}/gist"
+backend = "rust"
+note = "DataElementGroupController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataElementGroups/{uid}/{property}/gist"
+backend = "rust"
+note = "DataElementGroupController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/options/{uid}/gist"
+backend = "rust"
+note = "OptionController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/options/{uid}/{property}/gist"
+backend = "rust"
+note = "OptionController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/optionSets/{uid}/gist"
+backend = "rust"
+note = "OptionSetController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/optionSets/{uid}/{property}/gist"
+backend = "rust"
+note = "OptionSetController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/legendSets/{uid}/gist"
+backend = "rust"
+note = "LegendSetController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/legendSets/{uid}/{property}/gist"
+backend = "rust"
+note = "LegendSetController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categoryOptions/{uid}/gist"
+backend = "rust"
+note = "CategoryOptionController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categoryOptions/{uid}/{property}/gist"
+backend = "rust"
+note = "CategoryOptionController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categories/{uid}/gist"
+backend = "rust"
+note = "CategoryController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categories/{uid}/{property}/gist"
+backend = "rust"
+note = "CategoryController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categoryCombos/{uid}/gist"
+backend = "rust"
+note = "CategoryComboController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categoryCombos/{uid}/{property}/gist"
+backend = "rust"
+note = "CategoryComboController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/indicators/{uid}/gist"
+backend = "rust"
+note = "IndicatorController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/indicators/{uid}/{property}/gist"
+backend = "rust"
+note = "IndicatorController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/indicatorTypes/{uid}/gist"
+backend = "rust"
+note = "IndicatorTypeController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/indicatorTypes/{uid}/{property}/gist"
+backend = "rust"
+note = "IndicatorTypeController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/organisationUnits/{uid}/gist"
+backend = "rust"
+note = "OrganisationUnitController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/organisationUnits/{uid}/{property}/gist"
+backend = "rust"
+note = "OrganisationUnitController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/organisationUnitGroups/{uid}/gist"
+backend = "rust"
+note = "OrganisationUnitGroupController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/organisationUnitGroups/{uid}/{property}/gist"
+backend = "rust"
+note = "OrganisationUnitGroupController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/userGroups/{uid}/gist"
+backend = "rust"
+note = "UserGroupController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/userGroups/{uid}/{property}/gist"
+backend = "rust"
+note = "UserGroupController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/userRoles/{uid}/gist"
+backend = "rust"
+note = "UserRoleController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/userRoles/{uid}/{property}/gist"
+backend = "rust"
+note = "UserRoleController#getObjectPropertyGist"

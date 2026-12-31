@@ -38,7 +38,8 @@ pub struct Access {
 }
 
 impl Access {
-    /// Jackson's rendering: `{"manage","write","read","update","delete"[,"data":{"write","read"}]}`.
+    /// The rendering of a plain `ObjectMapper` (the Gist API):
+    /// `{"manage","write","read","update","delete"[,"data":{"read","write"}]}`.
     pub fn to_json(&self) -> String {
         let b = |v: bool| if v { "true" } else { "false" };
         let mut s = format!(
@@ -51,9 +52,9 @@ impl Access {
         );
         if let Some((read, write)) = self.data {
             s.push_str(&format!(
-                ",\"data\":{{\"write\":{},\"read\":{}}}",
-                b(write),
-                b(read)
+                ",\"data\":{{\"read\":{},\"write\":{}}}",
+                b(read),
+                b(write)
             ));
         }
         s.push('}');
