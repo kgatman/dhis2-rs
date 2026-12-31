@@ -1726,3 +1726,33 @@ methods = ["GET", "HEAD"]
 path = "/api/expressionDimensionItems/{uid}/{property}/gist"
 backend = "rust"
 note = "ExpressionDimensionItemController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/users"
+backend = "rust"
+note = "UserController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/users/gist"
+backend = "rust"
+note = "UserController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/users/{uid}"
+backend = "rust"
+note = "UserController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/users/{uid}/gist"
+backend = "rust"
+note = "UserController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/users/{uid}/{property}/gist"
+backend = "rust"
+note = "UserController#getObjectPropertyGist"

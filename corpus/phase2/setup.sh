@@ -592,3 +592,10 @@ print(json.dumps(m))
 PY
 )
 post "$rules"
+
+# GET /api/users: "corpusinvited" (Crp0User004), an invited, self registered and disabled user with a
+# name that needs case folding, who has never logged in.
+post '{"users":[{"id":"Crp0User004","username":"corpusinvited","password":"Corpus123!","firstName":"Åse",
+                 "surname":"Example","email":"ASE@Example.org","phoneNumber":"123","invitation":true,
+                 "selfRegistered":true,"disabled":true,"userRoles":[{"id":"Crp0Role001"}],
+                 "organisationUnits":[{"id":"Crp0OrgU002"}]}]}'
