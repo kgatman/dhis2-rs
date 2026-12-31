@@ -24,7 +24,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3092 | 3001 | 0 | 91 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3092 | 2946 | 0 | 146 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 195 | 195 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -499,11 +499,9 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   attribute booleans (also an error), `indicatorGroupSet` of a group in several sets, paths through
   `indicatorGroupSet`, and the options of an option group as a Gist list (ambiguous order).
 - Evidence: `corpus/phase2/more-types-{objects,lists,gist}.jsonl` (2198 cases, four users),
-  of which 2144 are equal to a local Java
-  newer than the pin. The other 54 are differences of that version: `translations` in Gist, and
-  `formName`/`displayFormName`/`displayShortName` of option groups and option group sets, which its
-  schemas no longer have. The comparison with the pinned Java and the e2e suite run in CI; mark the
-  55 rows `rust` in `endpoints.csv` when it is green.
+  equal to the
+  pinned Java, with all other corpora (7299 cases, `ci/e2e/compare-java.sh`). The 55 rows are
+  marked `rust` in `endpoints.csv`.
 
 ## Next tasks (session 4)
 
