@@ -22,7 +22,12 @@ READS = [
     "/api/constants?fields=*&order=id&pageSize=100",  # metadata query: the database's groups
     "/api/constants/Crp0Cnst002",  # shared with corpusbasic
     "/api/constants/Crp0Cnst003",  # shared with corpus group
+    # the profile: the user, groups and roles as stored now, the settings and user switching of
+    # the session
+    "/api/me?fields=id,name,access,userGroups,userRoles,programs,dataSets,settings,impersonation,canImpersonate",
 ]
+# Java answers this itself, whatever the gateway serves.
+JAVA_ANSWERS = "/api/me/dataApprovalWorkflows"
 
 
 def call(base, method, path, user=None, cookie=None, body=None):
@@ -67,11 +72,11 @@ def main():
     sides = {"java": java, "gateway": gateway}
     cookies = dict.fromkeys(sides)
 
-    def one(step, path, user, with_cookie):
+    def one(step, path, user, with_cookie, method="GET"):
         got, new = {}, {}
         for side, base in sides.items():
             sent = cookies[side] if with_cookie else None
-            status, data, cookie = call(base, "GET", path, user, sent)
+            status, data, cookie = call(base, method, path, user, sent)
             got[side], new[side] = (status, data), cookie is not None
             if cookie:
                 cookies[side] = cookie
@@ -89,7 +94,7 @@ def main():
         return [one(step, p, user, cookie) for p in READS]
 
     # A session as the e2e client gets it: from a request Java answers.
-    one("log in as basic", "/api/me?fields=id", BASIC, False)
+    one("log in as basic", JAVA_ANSWERS, BASIC, False)
     basic = reads("basic + own session", BASIC)
     reads("session only")
     other = reads("other user's credentials on the session", OTHER)
@@ -100,11 +105,23 @@ def main():
     reads("session only, after unchecked credentials")
     one("wrong password", READS[0], (BASIC[0], "wrong"), True)
     reads("session only, after a wrong password")
-    one("switch on a path Java answers", "/api/me?fields=id", BASIC, True)
+    one("switch on a path Java answers", JAVA_ANSWERS, BASIC, True)
     back = reads("session only, after that switch")
     assert back == basic, "Java switched back"
     reads("superuser on the session", SUPER)
     reads("session only, superuser")
+
+    # User switching keeps the session and changes its user.
+    one("new admin session", "/api/me?fields=id", ADMIN, False)
+    before = reads("admin")
+    status, _ = one("impersonate", f"/api/auth/impersonate?username={BASIC[0]}", None, True, "POST")
+    if status == 200:
+        during = reads("impersonating")
+        assert during[-1][1].get("impersonation") == ADMIN[0], "the session is switched"
+        one("stop impersonating", "/api/auth/impersonateExit", None, True, "POST")
+        assert reads("admin again") == before, "the session is switched back"
+    else:
+        failures.append("impersonation is not enabled on this server")
 
     # Same user, but the groups changed since the session began: Java keeps the session's.
     one("new session", "/api/me?fields=id", BASIC, False)

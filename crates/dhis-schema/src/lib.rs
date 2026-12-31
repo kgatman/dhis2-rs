@@ -257,6 +257,7 @@ const DYNAMIC: &[(&str, &str)] = &[
     dynamic!("org.hisp.dhis.security.acl.AccessData"),
     dynamic!("org.hisp.dhis.translation.Translation"),
     dynamic!("org.hisp.dhis.schema.transformer.UserPropertyTransformer$UserDto"),
+    dynamic!("org.hisp.dhis.webapi.controller.user.MeDto"),
 ];
 
 static SCHEMAS: LazyLock<BTreeMap<&'static str, Schema>> = LazyLock::new(|| {

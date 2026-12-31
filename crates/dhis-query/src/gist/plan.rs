@@ -2097,6 +2097,39 @@ pub fn sharing_condition(
 }
 
 /// The sharing filter on the rows of `entity` aliased `alias`.
+/// `InternalHibernateGenericStoreImpl#getDataSharingPredicates` with `LIKE_READ_DATA`: the rows of
+/// `alias` whose data the user can read (the owner has no special access to data).
+pub fn data_read_condition(
+    alias: &str,
+    entity: &Entity,
+    uid: &str,
+    group_ids: &[String],
+) -> Option<String> {
+    let column = entity
+        .properties
+        .get("sharing")
+        .filter(|m| m.kind == "property")
+        .and_then(|m| m.column.as_deref())?;
+    let s = format!("{alias}.{column}");
+    let uid = sql_literal_safe(uid).ok()?;
+    for g in group_ids {
+        sql_literal_safe(g).ok()?;
+    }
+    let like = "__r_____";
+    let public = format!("jsonb_extract_path_text({s}, 'public')");
+    let mut sql = format!(
+        "{public} like '{like}' or {public} = 'null' or {public} is null \
+         or (jsonb_has_user_id({s}, '{uid}') = true and jsonb_check_user_access({s}, '{uid}', '{like}') = true)"
+    );
+    if !group_ids.is_empty() {
+        let ids = format!("{{{}}}", group_ids.join(","));
+        sql.push_str(&format!(
+            " or (jsonb_has_user_group_ids({s}, '{ids}') = true and jsonb_check_user_groups_access({s}, '{like}', '{ids}') = true)"
+        ));
+    }
+    Some(format!("({sql})"))
+}
+
 fn sharing_filter_on(entity: &Entity, access: &Access, alias: &str) -> Result<String> {
     if access.skip_sharing_check {
         return Ok("1=1".into());

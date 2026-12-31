@@ -6,7 +6,8 @@
 //! | `hasAuthority` | `GET /api/me/{authorization,authorities}/{authority}` | ported |
 //! | `getSettings` | `GET /api/me/settings` | ported |
 //! | `getSetting` | `GET /api/me/settings/{key}` | ported |
-//! | `getCurrentUser` and the rest | | Java |
+//! | `getCurrentUser` | `GET /api/me` | ported (field transformers go to Java) |
+//! | the rest | | Java |
 //!
 //! Both the authorities and the user settings are per-session state in Java. They come from the
 //! delegated authentication call (`/api/me?fields=...,authorities,settings`), which Java answers
@@ -14,20 +15,25 @@
 //!
 //! Behaviour measured against Java at the pinned ref (corpus/phase2/me.jsonl).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, Request};
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use axum::routing::get;
-use dhis_auth::JsonMembers;
+use dhis_auth::delegated::AuthCookies;
+use dhis_auth::{Impersonation, JsonMembers};
+use dhis_config::ConfigurationKey;
 use dhis_core_model::java::hash::{Construction, hash_set_order};
 use dhis_core_model::java::json;
 use dhis_core_model::locale::Locale;
 use dhis_core_model::settings::{is_confidential, user_definitions};
 use http::{HeaderValue, header};
 
+use super::metadata_object::NotPorted;
+use super::metadata_object::me::{MeRequest, current_user};
 use crate::http::negotiation::{Representation, choose};
 use crate::http::{RequestContext, fallback};
 use crate::params::Params;
@@ -35,6 +41,7 @@ use crate::{AppState, Authenticated};
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/api/me", get(get_current_user))
         .route("/api/me/authorities", get(get_authorities))
         .route("/api/me/authorization", get(get_authorities))
         .route("/api/me/authorities/{authority}", get(has_authority))
@@ -165,6 +172,136 @@ fn verbatim_key(key: &str) -> bool {
     !key.chars().any(|c| c == '"' || c == '\\' || c < ' ')
 }
 
+/// `UserSettings#toJson(confidential, keys)`: the members in Java's order, values as JSON text.
+fn settings_members<S: AsRef<str>>(
+    settings: &CurrentSettings<'_>,
+    keys: Option<&[S]>,
+    confidential: bool,
+) -> Result<Vec<(String, String)>, &'static str> {
+    let order: Vec<&str> = match keys {
+        // All keys, in the order Java produced them for this session (the override replaces a
+        // key that is always present, so the order is unchanged).
+        None => settings.snapshot.keys().collect(),
+        // `new HashSet<>(filter)`, minus confidential keys unless they are wanted.
+        Some(keys) => hash_set_order(keys.iter().map(AsRef::as_ref), Construction::Presized)
+            .ok_or("treeified hash bin")?,
+    };
+    let mut members = Vec::with_capacity(order.len());
+    for key in order {
+        if keys.is_some() && is_confidential(key) {
+            if confidential {
+                return Err("confidential user setting");
+            }
+            continue;
+        }
+        if !verbatim_key(key) {
+            return Err("setting key needs escaping");
+        }
+        let value = settings.value(key).ok_or("user setting value")?;
+        members.push((key.to_string(), value));
+    }
+    Ok(members)
+}
+
+/// The keys of `settings[...]` in `fields` as `getCurrentUser` finds them: the text up to the next
+/// `]`, split at commas. `Ok(None)` without one; an error where Java fails or may fail.
+fn settings_keys(fields: &str) -> Result<Option<Vec<&str>>, &'static str> {
+    const START: &str = "settings[";
+    let Some(start) = fields.find(START) else {
+        return Ok(None);
+    };
+    let rest = &fields[start + START.len()..];
+    let end = rest.find(']').ok_or("unclosed settings keys")?;
+    let mut keys: Vec<&str> = rest[..end].split(',').collect();
+    // String#split drops trailing empty strings
+    while keys.last().is_some_and(|k| k.is_empty()) {
+        keys.pop();
+    }
+    let distinct: HashSet<&str> = keys.iter().copied().collect();
+    if keys.is_empty() || keys.contains(&"") || distinct.len() != keys.len() {
+        // StringIndexOutOfBoundsException, or `Set.of` with duplicates
+        return Err("settings keys");
+    }
+    Ok(Some(keys))
+}
+
+/// `getCurrentUser`.
+async fn get_current_user(
+    State(state): State<Arc<AppState>>,
+    Authenticated(user): Authenticated,
+    params: Params,
+    req: Request,
+) -> Response {
+    if !json_only(&req) {
+        return fallback("content negotiation");
+    }
+    // bound to GetObjectParams, but not used
+    if !matches!(
+        params.all("defaults").as_slice(),
+        [] | ["INCLUDE"] | ["EXCLUDE"]
+    ) {
+        return fallback("defaults parameter");
+    }
+    let Some(db) = &state.db else {
+        return fallback("no database");
+    };
+    let mut fields = params.all("fields").join(",");
+    if fields.is_empty() {
+        fields.push('*');
+    }
+    let Some(snapshot) = &user.settings else {
+        return fallback("no user settings snapshot");
+    };
+    let current = CurrentSettings::of(snapshot, &params);
+    let settings = match settings_keys(&fields)
+        .and_then(|keys| settings_members(&current, keys.as_deref(), keys.is_some()))
+    {
+        Ok(m) => m,
+        Err(reason) => return fallback(reason),
+    };
+    let Some(locale) = current
+        .value("keyDbLocale")
+        .and_then(|v| serde_json::from_str::<String>(&v).ok())
+        .and_then(|l| Locale::parse(&l).ok())
+    else {
+        return fallback("locale");
+    };
+    // Without the feature nobody can switch users. With it, who did is in the session, and who
+    // may depends on the address Java sees: only Java knows.
+    let impersonation = if state
+        .config
+        .is_enabled(ConfigurationKey::SWITCH_USER_FEATURE_ENABLED)
+    {
+        let headers = req.headers().clone();
+        let cookies = req
+            .extensions()
+            .get::<AuthCookies>()
+            .cloned()
+            .unwrap_or_default();
+        let Some(java) = &state.java else {
+            return fallback("impersonation unknown");
+        };
+        drop(req);
+        match java.fetch_impersonation(&headers, &cookies.0).await {
+            Some(i) => i,
+            None => return fallback("impersonation unknown"),
+        }
+    } else {
+        drop(req);
+        Impersonation::default()
+    };
+    let request = MeRequest {
+        fields: &fields,
+        locale,
+        settings,
+        impersonation,
+    };
+    match current_user(db, &user, request).await {
+        Ok(body) => json_response(body, None),
+        Err(NotPorted(reason)) => fallback(reason),
+    }
+}
+
 /// `getSettings`: `toJson(false)`, or `toJson(false, key)` for a non-empty `key` set.
 async fn get_settings(
     Authenticated(user): Authenticated,
@@ -178,38 +315,13 @@ async fn get_settings(
         return fallback("no user settings snapshot");
     };
     let settings = CurrentSettings::of(snapshot, &params);
-    let mut members: Vec<(String, String)> = Vec::new();
-    match params.string_set("key").filter(|keys| !keys.is_empty()) {
-        // All keys, in the order Java produced them for this session (the override replaces a
-        // key that is always present, so the order is unchanged).
-        None => {
-            for key in snapshot.keys() {
-                let Some(value) = settings.value(key) else {
-                    return fallback("user setting value");
-                };
-                members.push((key.to_string(), value));
-            }
-        }
-        // `new HashSet<>(filter)`, minus confidential keys.
-        Some(keys) => {
-            let Some(order) =
-                hash_set_order(keys.iter().map(String::as_str), Construction::Presized)
-            else {
-                return fallback("treeified hash bin");
-            };
-            for key in order.into_iter().filter(|k| !is_confidential(k)) {
-                let Some(value) = settings.value(key) else {
-                    return fallback("user setting value");
-                };
-                members.push((key.to_string(), value));
-            }
-        }
-    }
+    let keys = params.string_set("key").filter(|keys| !keys.is_empty());
+    let members = match settings_members(&settings, keys.as_deref(), false) {
+        Ok(m) => m,
+        Err(reason) => return fallback(reason),
+    };
     let mut body = String::from("{");
     for (i, (key, value)) in members.iter().enumerate() {
-        if !verbatim_key(key) {
-            return fallback("setting key needs escaping");
-        }
         if i > 0 {
             body.push(',');
         }
@@ -251,4 +363,22 @@ async fn get_setting(
         }
     };
     json_response(body, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_of_settings_fields() {
+        assert_eq!(settings_keys("id,settings"), Ok(None));
+        assert_eq!(
+            settings_keys("id,settings[a,b],name"),
+            Ok(Some(vec!["a", "b"]))
+        );
+        assert_eq!(settings_keys("settings[a,]"), Ok(Some(vec!["a"])));
+        for f in ["settings[]", "settings[a", "settings[a,a]", "settings[,a]"] {
+            assert!(settings_keys(f).is_err(), "{f}");
+        }
+    }
 }

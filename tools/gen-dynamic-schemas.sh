@@ -24,6 +24,7 @@ classes=(
   org.hisp.dhis.security.acl.AccessData
   org.hisp.dhis.translation.Translation
   'org.hisp.dhis.schema.transformer.UserPropertyTransformer$UserDto'
+  org.hisp.dhis.webapi.controller.user.MeDto
 )
 cp=$(ls "$app"/libs/*.jar | tr '\n' ':')$app/classes
 out=$(mktemp)

@@ -39,6 +39,7 @@ use crate::params::Params;
 use crate::{AppState, Authenticated};
 
 pub(crate) mod list;
+pub(crate) mod me;
 
 pub fn routes() -> Router<Arc<AppState>> {
     let mut r = Router::new();
@@ -1369,6 +1370,16 @@ fn prepare<'u>(
     let paths = dhis_query::fields::parse(fields).map_err(|_| NotPorted("fields"))?;
     let includes = include_paths(&paths, &schema.klass).map_err(|_| NotPorted("transformers"))?;
 
+    prepare_with(acl_user, locale, schema, includes)
+}
+
+/// [`prepare`] for known include paths (relative to `schema`).
+fn prepare_with<'u>(
+    acl_user: dhis_acl::User<'u>,
+    locale: Locale,
+    schema: &'static RegisteredSchema,
+    includes: std::collections::BTreeSet<String>,
+) -> Result<Prepared<'u>, NotPorted> {
     let entity = hibernate::entity(&schema.klass).ok_or(NotPorted("not mapped"))?;
     if !entity.is_plain_class() {
         return Err(NotPorted("mapping shape"));

@@ -57,6 +57,12 @@ note = "SystemController#getSystemInfo"
 # prefix-resolved setting keys and keys needing JSON escaping fall back to Java.
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/me"
+backend = "rust"
+note = "MeController#getCurrentUser"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/me/authorities"
 backend = "rust"
 note = "MeController#getAuthorities"

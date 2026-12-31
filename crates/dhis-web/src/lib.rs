@@ -72,6 +72,7 @@ pub fn auth_probe(normalized_path: &str) -> dhis_auth::delegated::Probe {
         Probe::Settings
     } else if controller::metadata_controller::needs_settings(normalized_path)
         || controller::metadata_object::is_object_path(normalized_path)
+        || normalized_path == "/api/me"
     {
         Probe::AuthoritiesAndSettings
     } else {
@@ -84,6 +85,7 @@ pub fn auth_probe(normalized_path: &str) -> dhis_auth::delegated::Probe {
 pub fn needs_identity(normalized_path: &str) -> bool {
     controller::metadata_controller::needs_settings(normalized_path)
         || controller::metadata_object::is_object_path(normalized_path)
+        || normalized_path == "/api/me"
 }
 
 /// Extracts the authenticated user; without one (the gateway did not authenticate), the request

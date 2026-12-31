@@ -145,3 +145,66 @@ print(json.dumps(m))
 PY
 )
 post "$core"
+
+# GET /api/me: "corpusme" / "Corpus123!" (Crp0User003), not a superuser, with everything a
+# profile can hold: contact details, an attribute value, organisation units of each kind, a readable
+# and an unreadable role and group, French display names, data sets and programs with each kind of
+# data sharing, two access tokens and an avatar. "Me" objects have "meta only" sharing where the
+# user must not see the data.
+me=$(python3 - <<'PY'
+import json
+U, G = "Crp0User003", "Crp0Grp0002"
+none = {"public": "--------", "users": {}, "userGroups": {}}
+def data(i):  # who reads the data: everyone, nobody (metadata only), the user, the group, nobody
+    s = {"public": ["r-r-----", "rw------", "--------", "--------", "--------"][i], "users": {}, "userGroups": {}}
+    if i == 2: s["users"] = {U: {"id": U, "access": "r-rw----"}}
+    if i == 3: s["userGroups"] = {G: {"id": G, "access": "r-r-----"}}
+    return s
+fr = lambda v: [{"property": "NAME", "locale": "fr", "value": v}]
+print(json.dumps({
+  "attributes": [{"id": "Crp0Attr003", "name": "Corpus user attribute", "valueType": "TEXT", "userAttribute": True}],
+  "userRoles": [
+    {"id": "Crp0Role003", "name": "corpus me role", "description": "Readable", "translations": fr("rôle corpus"),
+     "authorities": ["F_USER_VIEW", "F_DATAVALUE_ADD", "F_RUN_VALIDATION", "F_EXPORT_DATA"],
+     "sharing": {"public": "--------", "users": {U: {"id": U, "access": "r-------"}}, "userGroups": {}}},
+    {"id": "Crp0Role004", "name": "corpus me hidden role", "authorities": ["F_SEND_EMAIL"], "sharing": none}],
+  "userGroups": [
+    {"id": G, "name": "corpus me group", "code": "CORPUS_ME", "translations": fr("groupe corpus"), "users": [{"id": U}],
+     "sharing": {"public": "--------", "users": {}, "userGroups": {G: {"id": G, "access": "rw------"}}}},
+    {"id": "Crp0Grp0003", "name": "corpus me hidden group", "users": [{"id": U}], "sharing": none}],
+  "users": [{"id": U, "username": "corpusme", "password": "Corpus123!", "firstName": "Zoë \"Z\"", "surname": "O'Me",
+             "email": "corpusme@example.org", "phoneNumber": "+4712345678", "jobTitle": "Tester", "employer": "Corpus & Co",
+             "introduction": "Line one\nline <two>", "gender": "gender_other", "birthday": "1990-02-28", "nationality": "NO",
+             "education": "Some", "interests": "Maps", "languages": "no, fr", "whatsApp": "+4712345679",
+             "facebookMessenger": "me", "skype": "me.skype", "telegram": "me_t", "twitter": "@me",
+             "attributeValues": [{"attribute": {"id": "Crp0Attr003"}, "value": "user \"é\""}],
+             "userRoles": [{"id": "Crp0Role003"}, {"id": "Crp0Role004"}],
+             "organisationUnits": [{"id": "Crp0OrgU001"}, {"id": "Crp0OrgU002"}],
+             "dataViewOrganisationUnits": [{"id": "Crp0OrgU003"}],
+             "teiSearchOrganisationUnits": [{"id": "Crp0OrgU001"}, {"id": "Crp0OrgU004"}]}],
+  "dataSets": [{"id": "Crp0DSet%03d" % i, "name": "Corpus data set %d" % i, "shortName": "CDS %d" % i,
+                "periodType": "Monthly", "sharing": data(i)} for i in range(5)],
+  "programs": [{"id": "Crp0Prog%03d" % i, "name": "Corpus program %d" % i, "shortName": "CP %d" % i,
+                "programType": "WITHOUT_REGISTRATION", "sharing": data(i)} for i in range(5)],
+}))
+PY
+)
+post "$me"
+curl -sf "${auth[@]}" -X POST "$java/api/userSettings/keyDbLocale?user=corpusme&value=fr" \
+  -o /dev/null -w "%{http_code}\n"
+self=(-u "corpusme:Corpus123!")
+if curl -sf "${self[@]}" "$java/api/me?fields=patTokens" | grep -q '"patTokens":\[\]'; then
+  for code in one two; do
+    curl -sf "${self[@]}" -H 'Content-Type: application/json' -X POST "$java/api/apiToken" \
+      -d "{\"code\":\"corpus-me-$code\"}" -o /dev/null -w "%{http_code}\n"
+  done
+fi
+png=$(mktemp --suffix=.png)
+base64 -d > "$png" <<'B64'
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==
+B64
+avatar=$(curl -sf "${self[@]}" -F "file=@$png;type=image/png" "$java/api/fileResources?domain=USER_AVATAR" |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["response"]["fileResource"]["id"])')
+rm -f "$png"
+curl -sf "${auth[@]}" -H 'Content-Type: application/json-patch+json' -X PATCH "$java/api/users/Crp0User003" \
+  -d "[{\"op\":\"add\",\"path\":\"/avatar\",\"value\":{\"id\":\"$avatar\"}}]" -o /dev/null -w "%{http_code}\n"

@@ -31,6 +31,16 @@ pub struct CurrentUser {
     pub identity: Option<sessions::Identity>,
 }
 
+/// User switching as Java sees it for a request (`MeController#determineUserImpersonation`): it
+/// depends on the session's authentication and on the remote address.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Impersonation {
+    /// The user who switched to the current one.
+    pub impersonator: Option<String>,
+    /// `true` or not written.
+    pub can_impersonate: bool,
+}
+
 /// The members of a JSON object in document order, each value as the exact JSON text Java wrote.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JsonMembers(pub Vec<(String, String)>);
