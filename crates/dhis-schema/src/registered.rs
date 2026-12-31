@@ -76,6 +76,14 @@ impl RegisteredSchema {
         self.by_key.get(key).map(|&i| &self.properties[i])
     }
 
+    /// Where the type's controller is mapped, below `/api`. A schema can lack the endpoint its
+    /// controller has (`ExpressionDimensionItem`): Java then writes no link to its objects.
+    pub fn controller_path(&self) -> String {
+        self.relative_api_endpoint
+            .clone()
+            .unwrap_or_else(|| format!("/{}", self.plural))
+    }
+
     /// `Schema#hasApiEndpoint()`.
     pub fn has_api_endpoint(&self) -> bool {
         self.relative_api_endpoint.is_some() || self.api_endpoint.is_some()
