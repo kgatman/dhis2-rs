@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2822 | 0 | 281 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2817 | 0 | 286 |
 
 | Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2842 | 0 | 261 |
 
@@ -596,7 +596,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 
 ## Users (session 4)
 
-- `users` is in `GIST_TYPES` (now 50): 5 new routes. `/api/users/{uid}/{property}`, two-factor,
+- `users` is in `GIST_TYPES` (now 54): 5 new routes. `/api/users/{uid}/{property}`, two-factor,
   invites, replicas and all writes stay in Java.
 - `metadata_object/users.rs`: the parameters of `GetUserObjectListParams`. `query` searches first and
   last name, email and username, not name, code and id as for other types. `inactiveMonths` counts
