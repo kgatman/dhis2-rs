@@ -5,6 +5,8 @@
 //! |---|---|---|
 //! | `getObjectList` | `GET /api/{type}` | requests the `GistBridge` hands to Gist; others Java |
 //! | `getObjectListGist` | `GET /api/{type}/gist` (JSON) | partly (see `dhis_query::gist::plan`) |
+//! | `getObjectGist` | `GET /api/{type}/{uid}/gist` (JSON) | partly (as above) |
+//! | `getObjectPropertyGist` | `GET /api/{type}/{uid}/{property}/gist` (JSON) | partly (as above) |
 //! | `getObjectListCsv`, `getObject`, `getObjectProperty`, the other Gist handlers | | Java |
 //!
 //! Requests the Gist engine port cannot answer, including every request Java answers with an
@@ -14,7 +16,7 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use dhis_auth::CurrentUser;
@@ -29,7 +31,7 @@ use http::{HeaderValue, header};
 use sqlx::Row;
 
 use super::metadata_object::list::{self, ListRequest};
-use super::metadata_object::{NotPorted, RequestParts};
+use super::metadata_object::{NotPorted, RequestParts, acl_sharing};
 use crate::http::negotiation::{Representation, choose};
 use crate::http::paths::{context_path, versionless_request_uri};
 use crate::http::{JavaFallback, RequestContext, fallback};
@@ -79,6 +81,28 @@ pub fn routes() -> Router<Arc<AppState>> {
                         get_object_list_gist(state, user, req, schema)
                     },
                 ),
+            )
+            .route(
+                &format!("/api{endpoint}/{{uid}}/gist"),
+                get(
+                    move |state: State<Arc<AppState>>,
+                          user: Authenticated,
+                          uid: Path<String>,
+                          req: Request| {
+                        get_object_gist(state, user, uid, req, schema)
+                    },
+                ),
+            )
+            .route(
+                &format!("/api{endpoint}/{{uid}}/{{property}}/gist"),
+                get(
+                    move |state: State<Arc<AppState>>,
+                          user: Authenticated,
+                          path: Path<(String, String)>,
+                          req: Request| {
+                        get_object_property_gist(state, user, path, req, schema)
+                    },
+                ),
             );
     }
     r
@@ -94,7 +118,12 @@ pub fn needs_settings(normalized_path: &str) -> bool {
                 normalized_path
                     .strip_prefix("/api")
                     .and_then(|p| p.strip_prefix(e))
-                    .is_some_and(|rest| rest.is_empty() || rest == "/gist")
+                    .is_some_and(|rest| {
+                        rest.is_empty()
+                            || rest.starts_with('/')
+                                && rest.ends_with("/gist")
+                                && rest.matches('/').count() <= 3
+                    })
             })
     })
 }
@@ -188,6 +217,7 @@ fn bind_gist_params(
     binder: &Binder<'_>,
     user: &CurrentUser,
     context_root: String,
+    default_auto: AutoType,
 ) -> Result<GistListRequest, JavaFallback> {
     if binder.boolean("orgUnitsTree")? == Some(true)
         || binder.boolean("orgUnitsOffline")? == Some(true)
@@ -201,7 +231,7 @@ fn bind_gist_params(
         (None, None) => false,
     };
     let auto = match binder.single("auto")? {
-        None => AutoType::S,
+        None => default_auto,
         Some(a) => AutoType::parse(a).ok_or_else(|| fb("auto parameter"))?,
     };
     let locale = binder.string("locale").unwrap_or_default();
@@ -221,6 +251,7 @@ fn bind_gist_params(
             auto,
             translation_locale,
             context_root,
+            owner: None,
         },
         headless: binder.boolean("headless")?.unwrap_or(false),
         unwrap: binder.boolean("unwrap")?.unwrap_or(true),
@@ -276,14 +307,191 @@ async fn get_object_list_gist(
     };
     let params = Params::parse(req.uri().query());
     let binder = Binder { params: &params };
-    let request = match bind_gist_params(&binder, &user, context_path(req.headers())) {
+    let request = match bind_gist_params(&binder, &user, context_path(req.headers()), AutoType::S) {
         Ok(r) => r,
         Err(r) => return r.into_response(),
     };
     let Some(url) = request_url(&req) else {
         return fallback("request URL");
     };
-    export_list(&state, url, schema, access, request).await
+    export_list(&state, &user, url, schema, access, request).await
+}
+
+/// `getObjectGist`: `GET /api/{type}/{uid}/gist`.
+async fn get_object_gist(
+    State(state): State<Arc<AppState>>,
+    Authenticated(user): Authenticated,
+    Path(uid): Path<String>,
+    req: Request,
+    schema: &'static RegisteredSchema,
+) -> Response {
+    if !json_requested(&req) {
+        return fallback("content negotiation");
+    }
+    let params = Params::parse(req.uri().query());
+    let request = bind_gist_params(
+        &Binder { params: &params },
+        &user,
+        context_path(req.headers()),
+        AutoType::L,
+    );
+    match request {
+        Ok(request) => export_object(&state, &user, schema, &uid, request).await,
+        Err(r) => r.into_response(),
+    }
+}
+
+/// `GistPipeline#exportAsJson(GistObject.Input)`: the first row with the id. A missing object is
+/// a 404, written by Java.
+async fn export_object(
+    state: &AppState,
+    user: &CurrentUser,
+    schema: &'static RegisteredSchema,
+    uid: &str,
+    mut request: GistListRequest,
+) -> Response {
+    let Some(db) = state.db.as_ref() else {
+        return fallback("no database");
+    };
+    if !is_uid(uid) {
+        return fallback("not an object id");
+    }
+    let access = match access(user, schema) {
+        Ok(a) => a,
+        Err(r) => return r.into_response(),
+    };
+    // createObjectQuery: only the fields and link parameters are read
+    let p = &mut request.params;
+    p.filter = format!("id:eq:{uid}");
+    p.order = String::new();
+    (p.page, p.page_size) = (1, 1);
+    (p.total, p.any_filter) = (false, false);
+    // it does not set the context root, so absolute URLs start with "null" (measured)
+    p.context_root = "null".into();
+    let plan = match plan::plan_list(schema, &request.params, access) {
+        Ok(p) => p,
+        Err(e) => return fallback(e.0),
+    };
+    let rows = fetch(db, &plan).await;
+    let row = match rows.and_then(|mut r| fill_access(&plan, user, &mut r).map(|()| r)) {
+        Ok(rows) => rows.into_iter().next(),
+        Err(reason) => return fallback(reason),
+    };
+    let Some(row) = row else {
+        return fallback("object not found");
+    };
+    match output::render_object(&plan, row, request.unwrap) {
+        Ok(body) => json_response(body),
+        Err(e) => fallback(e.0),
+    }
+}
+
+/// `getObjectPropertyGist`: `GET /api/{type}/{uid}/{property}/gist`: a list of the items of a
+/// collection of objects, otherwise the object with that field.
+async fn get_object_property_gist(
+    State(state): State<Arc<AppState>>,
+    Authenticated(user): Authenticated,
+    Path((uid, property)): Path<(String, String)>,
+    req: Request,
+    schema: &'static RegisteredSchema,
+) -> Response {
+    if !json_requested(&req) {
+        return fallback("content negotiation");
+    }
+    if !is_uid(&uid) {
+        return fallback("not an object id");
+    }
+    let Some(p) = schema.property(&property) else {
+        return fallback("no such property");
+    };
+    let params = Params::parse(req.uri().query());
+    let binder = Binder { params: &params };
+    let item_schema = p.item_klass.as_deref().and_then(registered::by_klass);
+    let list_items = p.collection && item_schema.is_some();
+    let default_auto = if list_items { AutoType::M } else { AutoType::L };
+    let mut request =
+        match bind_gist_params(&binder, &user, context_path(req.headers()), default_auto) {
+            Ok(r) => r,
+            Err(r) => return r.into_response(),
+        };
+    let Some(item_schema) = item_schema.filter(|_| list_items) else {
+        request.params.fields = property;
+        return export_object(&state, &user, schema, &uid, request).await;
+    };
+    if !item_schema.identifiable_object {
+        return fallback("items without identity");
+    }
+    let inverse = match binder.boolean("inverse") {
+        Ok(i) => i.unwrap_or(false),
+        Err(r) => return r.into_response(),
+    };
+    match owner_readable(&state, &user, schema, &uid).await {
+        Ok(true) => {}
+        // Java decides between an error and an empty list
+        Ok(false) => return fallback("owner not readable"),
+        Err(r) => return r.into_response(),
+    }
+    let access = match access(&user, item_schema) {
+        Ok(a) => a,
+        Err(r) => return r.into_response(),
+    };
+    // createPropertyListQuery reads neither order nor rootJunction
+    request.params.order = String::new();
+    request.params.any_filter = false;
+    request.params.owner = Some(plan::OwnerCollection {
+        schema,
+        uid,
+        property: p,
+        inverse,
+    });
+    let Some(url) = request_url(&req) else {
+        return fallback("request URL");
+    };
+    export_list(&state, &user, url, item_schema, access, request).await
+}
+
+/// `UID.of`: a letter and ten letters or digits.
+fn is_uid(uid: &str) -> bool {
+    uid.len() == 11
+        && uid.bytes().all(|b| b.is_ascii_alphanumeric())
+        && uid.as_bytes()[0].is_ascii_alphabetic()
+}
+
+/// `DefaultGistAccessControl#canReadObject`: whether the user can read the owner of a collection.
+/// Superusers can (the owner need not exist); for others the owner has to be in the Gist list of
+/// its type, otherwise the answer is left to Java.
+async fn owner_readable(
+    state: &AppState,
+    user: &CurrentUser,
+    schema: &'static RegisteredSchema,
+    uid: &str,
+) -> Result<bool, JavaFallback> {
+    let access = access(user, schema)?;
+    if access.superuser {
+        return Ok(true);
+    }
+    if access.skip_sharing_check || !access.can_read_type {
+        return Ok(false);
+    }
+    let db = state.db.as_ref().ok_or_else(|| fb("no database"))?;
+    let params = ListParams {
+        fields: "id".into(),
+        filter: format!("id:eq:{uid}"),
+        order: String::new(),
+        page: 1,
+        page_size: 1,
+        total: false,
+        absolute_urls: false,
+        references: false,
+        any_filter: false,
+        auto: AutoType::M,
+        translation_locale: "en".into(),
+        context_root: String::new(),
+        owner: None,
+    };
+    let plan = plan::plan_list(schema, &params, access).map_err(|e| fb(e.0))?;
+    let rows = fetch(db, &plan).await.map_err(fb)?;
+    Ok(!rows.is_empty())
 }
 
 /// `getObjectList`: `GET /api/{type}`, for requests the `GistBridge` hands to Gist.
@@ -371,6 +579,7 @@ async fn get_object_list(
             auto: AutoType::S,
             translation_locale,
             context_root: context_path(req.headers()),
+            owner: None,
         },
         headless: false,
         unwrap: false,
@@ -379,7 +588,7 @@ async fn get_object_list(
     let Some(url) = request_url(&req) else {
         return fallback("request URL");
     };
-    export_list(&state, url, schema, access, request).await
+    export_list(&state, &user, url, schema, access, request).await
 }
 
 /// The parameters of `GetObjectListParams` (and its subclasses' defaults) this port binds; any
@@ -453,9 +662,55 @@ fn params_names(params: &Params) -> Vec<&str> {
     seen
 }
 
+/// `DefaultGistAccessControl#asAccess`: fills the `access` slots from the sharing of each row,
+/// with the groups of the session.
+fn fill_access(
+    plan: &ListPlan,
+    user: &CurrentUser,
+    rows: &mut [Vec<Cell>],
+) -> Result<(), &'static str> {
+    let slots: Vec<(usize, usize)> = plan
+        .slots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| match s {
+            Slot::Access { sharing_slot } => Some((i, *sharing_slot)),
+            _ => None,
+        })
+        .collect();
+    if slots.is_empty() {
+        return Ok(());
+    }
+    let superuser = user.is_super() == Some(true);
+    let (uid, group_ids) = match &user.identity {
+        Some(i) => (i.uid.as_str(), &i.group_ids[..]),
+        None if superuser => ("", &[][..]),
+        None => return Err("session identity unknown"),
+    };
+    let acl_user = dhis_acl::User {
+        superuser,
+        uid,
+        group_ids,
+        authorities: user.authorities.as_deref().ok_or("no authorities")?,
+    };
+    for row in rows {
+        for &(slot, sharing_slot) in &slots {
+            let Cell::Raw(sharing) = &row[sharing_slot] else {
+                return Err("access without sharing");
+            };
+            let sharing = acl_sharing(Some(sharing)).ok_or("sharing value")?;
+            let access = dhis_acl::get_access(&acl_user, plan.schema, &sharing)
+                .ok_or("access of this type")?;
+            row[slot] = Cell::Raw(access.to_json());
+        }
+    }
+    Ok(())
+}
+
 /// `GistPipeline#exportAsJson(GistObjectList.Input)`.
 async fn export_list(
     state: &AppState,
+    user: &CurrentUser,
     url: OwnedRequestUrl,
     schema: &'static RegisteredSchema,
     access: Access,
@@ -473,10 +728,10 @@ async fn export_list(
     let (rows, total) = tokio::join!(fetch(db, &plan), async {
         match &plan.count_sql {
             None => Ok(None),
-            Some(sql) => count(db, sql, &plan.params).await.map(Some),
+            Some(sql) => count(db, sql, &plan.count_params).await.map(Some),
         }
     });
-    let rows = match rows {
+    let rows = match rows.and_then(|mut r| fill_access(&plan, user, &mut r).map(|()| r)) {
         Ok(r) => r,
         Err(reason) => return fallback(reason),
     };
@@ -526,6 +781,10 @@ async fn export_list(
         Ok(b) => b,
         Err(e) => return fallback(e.0),
     };
+    json_response(body)
+}
+
+fn json_response(body: String) -> Response {
     let mut r = Response::new(body.into());
     // lazyOutputStream: written to the servlet stream (no message converter), no-store
     r.headers_mut().insert(
@@ -654,7 +913,9 @@ pub(crate) fn decode(row: &sqlx::postgres::PgRow, i: usize, ty: ColumnType) -> O
         ColumnType::Int => get::<i32>(row, i)?.map_or(Cell::Null, |v| Cell::Int(v.into())),
         ColumnType::Long => get::<i64>(row, i)?.map_or(Cell::Null, Cell::Int),
         ColumnType::Bool => get::<bool>(row, i)?.map_or(Cell::Null, Cell::Bool),
-        ColumnType::TextArray => get::<Vec<String>>(row, i)?.map_or(Cell::Null, Cell::Array),
+        ColumnType::TextArray => {
+            get::<Vec<Option<String>>>(row, i)?.map_or(Cell::Null, Cell::Array)
+        }
         ColumnType::Json(kind) => match get::<String>(row, i)? {
             None => Cell::Null,
             // a value Java cannot read (e.g. an invalid locale) fails the request there
@@ -673,6 +934,8 @@ fn json_value(text: &str, kind: JsonKind) -> Option<String> {
     match kind {
         JsonKind::Sharing => jsonb::sharing_json(text),
         JsonKind::Translations { wrapped } => jsonb::translations_json(text, wrapped),
+        JsonKind::Style => jsonb::style_json(text),
+        JsonKind::NullOnly => None,
         JsonKind::AttributeValues => {
             // LazyAttributeValues#addTo: an object of strings (json-tree escaping)
             let mut out = String::from("{");
@@ -734,6 +997,8 @@ mod tests {
         assert!(needs_settings("/api/constants"));
         assert!(needs_settings("/api/constants/gist"));
         assert!(!needs_settings("/api/constants/abc"));
+        assert!(needs_settings("/api/constants/abc/gist"));
+        assert!(needs_settings("/api/constants/abc/user/gist"));
         assert!(!needs_settings("/api/constantsx"));
     }
 }

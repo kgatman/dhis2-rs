@@ -46,6 +46,93 @@ pub struct ListParams {
     pub translation_locale: String,
     /// `getRootPath(request)`: used for absolute URLs.
     pub context_root: String,
+    /// Lists the items of a collection of this object (`/{type}/{uid}/{property}/gist`).
+    pub owner: Option<OwnerCollection>,
+}
+
+/// `GistQuery.Owner`: the object whose collection is listed.
+#[derive(Debug, Clone)]
+pub struct OwnerCollection {
+    pub schema: &'static RegisteredSchema,
+    pub uid: String,
+    pub property: &'static Property,
+    /// List the objects that are not in the collection.
+    pub inverse: bool,
+}
+
+/// The `from` clause and owner condition of a list; the owner's uid is the last parameter.
+struct Source {
+    fetch_from: String,
+    /// The count query joins the collection with a left join: an empty one counts as one row.
+    count_from: String,
+    condition: Option<String>,
+}
+
+fn source(entity: &'static Entity, table: &str, owner: Option<&OwnerCollection>) -> Result<Source> {
+    let Some(owner) = owner else {
+        return Ok(Source {
+            fetch_from: format!("{table} e"),
+            count_from: format!("{table} e"),
+            condition: None,
+        });
+    };
+    let owner_entity = hibernate::entity(&owner.schema.klass)
+        .filter(|e| e.is_plain_class())
+        .ok_or(Unsupported("owner mapping"))?;
+    if !owner.property.persisted || !owner.property.collection {
+        // an error in Java (validateOwnerCollection)
+        return Err(Unsupported("not a persisted collection"));
+    }
+    let owner_table = owner_entity
+        .table
+        .as_deref()
+        .ok_or(Unsupported("no table"))?;
+    let owner_id = &owner_entity.id.as_ref().ok_or(Unsupported("no id"))?.column;
+    let uid = owner
+        .schema
+        .property("id")
+        .filter(|p| p.persisted)
+        .ok_or(Unsupported("owner without id"))?;
+    let (uid, _) = column(owner_entity, uid)?;
+    let id = &entity.id.as_ref().ok_or(Unsupported("no id"))?.column;
+    let join = collection_join(owner_entity, owner.property)?;
+    let condition = format!("o.{uid} = ");
+    if owner.inverse {
+        let members = match join {
+            Join::Table {
+                table, key, elem, ..
+            } => format!("select oj.{elem} from {table} oj where o.{owner_id}=oj.{key}"),
+            Join::Child { table, fk } => {
+                format!("select oj.{id} from {table} oj where o.{owner_id}=oj.{fk}")
+            }
+            Join::Elements { .. } => return Err(Unsupported("owner collection of values")),
+        };
+        let from = format!("{owner_table} o cross join {table} e");
+        return Ok(Source {
+            fetch_from: from.clone(),
+            count_from: from,
+            condition: Some(format!("(e.{id} not in ({members})) and {condition}")),
+        });
+    }
+    let from = |kind: &str| match &join {
+        Join::Table {
+            table: t,
+            key,
+            elem,
+            ..
+        } => Ok(format!(
+            "{owner_table} o {kind} join {t} oj on o.{owner_id}=oj.{key} {kind} join {table} e on oj.{elem}=e.{id}"
+        )),
+        Join::Child { fk, .. } => Ok(format!(
+            "{owner_table} o {kind} join {table} e on o.{owner_id}=e.{fk}"
+        )),
+        Join::Elements { .. } => Err(Unsupported("owner collection of values")),
+    };
+    Ok(Source {
+        fetch_from: from("inner")?,
+        count_from: from("left outer")?,
+        condition: Some(condition),
+    })
 }
 
 /// The current user as far as the query depends on it (`DefaultGistAccessControl`).
@@ -110,6 +197,11 @@ pub enum JsonKind {
     Translations { wrapped: bool },
     /// `jsbAttributeValues`: `AttributeValues`, written by itself (json-tree).
     AttributeValues,
+    /// `jbObjectStyle`: `ObjectStyle`, written by Jackson.
+    Style,
+    /// A type whose values are not reproduced (`Geometry`, `ValueTypeOptions`): only its nulls
+    /// (left out) are answered.
+    NullOnly,
 }
 
 /// One value per field of the fetch query (Java's `Object[]` row).
@@ -124,6 +216,8 @@ pub enum Slot {
         prefix: Option<String>,
         suffix: String,
     },
+    /// `access`: computed by the caller (`asAccess`) from the object's sharing in this slot.
+    Access { sharing_slot: usize },
     /// `apiEndpoints`: one URL per reference field, keyed by output path.
     Refs { entries: Vec<RefEntry> },
 }
@@ -149,6 +243,8 @@ pub enum OutputType {
     StringMap,
     /// `String[]`: an array of strings.
     StringArray,
+    /// `JsonNode[]`: an array of JSON texts, inserted as they are.
+    RawArray,
     /// `IdObject[]`: `[{"id": ...}]`, null when empty (`toIdObjects`).
     IdObjects,
     /// JSON text already rendered (Jackson-mapped or self-encoding values), inserted as is.
@@ -159,6 +255,9 @@ pub enum OutputType {
 pub struct OutputProperty {
     pub path: String,
     pub ty: OutputType,
+    /// `arrayAggregate`: at a nested path (`legendSets.name`) the values of such properties are
+    /// transposed into one array of objects.
+    pub aggregate: bool,
 }
 
 /// A bound SQL parameter.
@@ -178,6 +277,8 @@ pub struct ListPlan {
     /// `None` unless the total is requested.
     pub count_sql: Option<String>,
     pub params: Vec<SqlParam>,
+    /// Java counts with the filters as given, not as planned, so its parameters are separate.
+    pub count_params: Vec<SqlParam>,
     /// One per field of the fetch query; only the first `output.len()` are rendered.
     pub slots: Vec<Slot>,
     pub output: Vec<OutputProperty>,
@@ -374,6 +475,22 @@ fn effective_transform(p: &Property, fallback: Transform, target: Transform) -> 
     }
 }
 
+/// The persisted properties read by the getters of `IdentifiableObject`; `NameableObject` adds
+/// `shortName` and `description`.
+const IDENTIFIABLE: [&str; 11] = [
+    "id",
+    "code",
+    "name",
+    "created",
+    "lastUpdated",
+    "lastUpdatedBy",
+    "createdBy",
+    "user",
+    "attributeValues",
+    "translations",
+    "sharing",
+];
+
 /// `GistPlanner#planFields`.
 fn plan_fields(ctx: &Ctx, params: &ListParams) -> Result<Vec<Field>> {
     let parsed = Fields::of(&params.fields).map_err(|_| Unsupported("invalid fields"))?;
@@ -394,7 +511,13 @@ fn plan_fields(ctx: &Ctx, params: &ListParams) -> Result<Vec<Field>> {
                     ":all" => is_included_field(p, params.auto),
                     ":persisted" => p.persisted,
                     ":owner" => p.persisted && p.owner,
-                    // need Java's getter methods; other presets are an error (E2038)
+                    ":identifiable" => p.persisted && IDENTIFIABLE.contains(&p.key()),
+                    ":nameable" => {
+                        p.persisted
+                            && (IDENTIFIABLE.contains(&p.key())
+                                || ["shortName", "description"].contains(&p.key()))
+                    }
+                    // other presets are an error (E2038)
                     _ => return Err(Unsupported("field preset")),
                 })
             };
@@ -447,13 +570,16 @@ fn plan_fields(ctx: &Ctx, params: &ListParams) -> Result<Vec<Field>> {
     let mut fields = expanded;
 
     // withAttributeFields
-    for f in &fields {
+    for f in fields.iter_mut() {
         if f.transformation == Transform::Auto
             && !f.property_path.is_nested()
             && is_uid_path(&f.property_path)
             && ctx.resolve(&f.property_path)?.is_none()
         {
-            return Err(Unsupported("attribute field"));
+            f.transformation = Transform::Attribute;
+            f.args.clear();
+        } else if f.transformation == Transform::Attribute {
+            return Err(Unsupported("explicit attribute transformation"));
         }
     }
 
@@ -486,11 +612,22 @@ fn plan_fields(ctx: &Ctx, params: &ListParams) -> Result<Vec<Field>> {
     }
 
     // withCollectionItemPropertyAsTransformation: items of a collection become a transformation
-    for f in &fields {
-        if let Some(parent) = f.property_path.parent()
-            && ctx.resolve_mandatory(&parent)?.collection
-        {
-            return Err(Unsupported("collection item field"));
+    for f in fields.iter_mut() {
+        let Some(parent) = f.property_path.parent() else {
+            continue;
+        };
+        if !ctx.resolve_mandatory(&parent)?.collection {
+            continue;
+        }
+        let item_property = f.property_path.property().to_string();
+        f.renamed_path = Some(f.path().clone());
+        f.property_path = parent;
+        if item_property == "id" {
+            f.transformation = Transform::Ids;
+            f.args.clear();
+        } else {
+            f.transformation = Transform::Pluck;
+            f.args = vec![item_property];
         }
     }
 
@@ -511,6 +648,9 @@ fn plan_fields(ctx: &Ctx, params: &ListParams) -> Result<Vec<Field>> {
     if params.references {
         let mut has_references = false;
         for f in &fields {
+            if f.transformation == Transform::Attribute {
+                continue;
+            }
             let p = ctx.resolve_mandatory(&f.property_path)?;
             if (is_persistent_reference_field(p) && p.identifiable_object)
                 || is_persistent_collection_field(p)
@@ -531,24 +671,44 @@ fn is_uid_path(path: &PropertyPath) -> bool {
     s.len() == 11 && dhis_core_model::uid::is_valid_uid(s)
 }
 
+/// A filter after `GistPlanner#planFilters`.
+struct PlannedFilter {
+    filter: Filter,
+    /// The path is an attribute's uid (`Filter#asAttribute`).
+    attribute: bool,
+}
+
+/// `Property#isRelation()`.
+fn is_relation(p: &Property) -> bool {
+    p.one_to_one || p.one_to_many || p.many_to_one || p.many_to_many
+}
+
+/// `GistLogic.isCollectionSizeFilter`.
+fn is_collection_size_filter(op: Comparison, p: &Property) -> bool {
+    is_relation(p) && op.is_emptiness_compare() || op.is_numeric_compare() && p.collection
+}
+
 /// `GistPlanner#planFilters` and `GistValidator` for filters.
-fn plan_filters(ctx: &Ctx, filters: &[Filter]) -> Result<()> {
-    if filters.len() > 1 && filters.iter().any(|f| f.group >= 0) {
-        return Err(Unsupported("filter groups"));
-    }
-    for f in filters {
-        if f.path.is_nested() {
-            return Err(Unsupported("nested filter"));
-        }
-        if is_uid_path(&f.path) && ctx.resolve(&f.path)?.is_none() {
-            return Err(Unsupported("attribute filter"));
+fn plan_filters(ctx: &Ctx, filters: Vec<Filter>) -> Result<Vec<PlannedFilter>> {
+    let mut planned = Vec::with_capacity(filters.len());
+    for mut f in filters {
+        if is_uid_path(&f.path) && !f.path.is_nested() && ctx.resolve(&f.path)?.is_none() {
+            // withAttributeIdAsPropertyFilters; the validator skips these
+            planned.push(PlannedFilter {
+                filter: f,
+                attribute: true,
+            });
+            continue;
         }
         if f.op.is_access_compare() {
             return Err(Unsupported("access filter"));
         }
-        let p = ctx.resolve_mandatory(&f.path)?;
-        if p.collection {
-            return Err(Unsupported("collection filter"));
+        let mut p = ctx.resolve_mandatory(&f.path)?;
+        // withIdentifiableCollectionAutoIdFilters: `collection` stands for `collection.id`
+        if p.collection && is_relation(p) && !is_collection_size_filter(f.op, p) {
+            f.path = PropertyPath::of(&format!("{}.id", f.path))
+                .map_err(|_| Unsupported("invalid filter path"))?;
+            p = ctx.resolve_mandatory(&f.path)?;
         }
         // validateFilterPath / validateFilterArgument
         if !p.persisted {
@@ -564,8 +724,65 @@ fn plan_filters(ctx: &Ctx, filters: &[Filter]) -> Result<()> {
         if !f.op.is_multi_value() && f.values.len() > 1 {
             return Err(Unsupported("several arguments"));
         }
+        planned.push(PlannedFilter {
+            filter: f,
+            attribute: false,
+        });
     }
-    Ok(())
+    Ok(planned)
+}
+
+/// The filters of the count query, which Java builds without planning them: attribute uids and
+/// collections standing for their ids are errors there.
+fn unplanned_filters(ctx: &Ctx, filters: Vec<Filter>) -> Result<Vec<PlannedFilter>> {
+    for f in &filters {
+        let p = ctx.resolve_mandatory(&f.path)?;
+        if p.collection && is_relation(p) && !is_collection_size_filter(f.op, p) {
+            return Err(Unsupported("count with a collection filter"));
+        }
+    }
+    Ok(filters
+        .into_iter()
+        .map(|filter| PlannedFilter {
+            filter,
+            attribute: false,
+        })
+        .collect())
+}
+
+/// `GistBuilder#createFiltersHQL`: all filters joined by the root junction, or, with groups, each
+/// group joined by the other junction (ungrouped filters keep the root junction).
+fn filters_sql(
+    ctx: &Ctx,
+    entity: &'static Entity,
+    filters: &[PlannedFilter],
+    any: bool,
+    params: &mut Vec<SqlParam>,
+    mut implicit_joins: Option<&mut Joins>,
+) -> Result<String> {
+    if filters.is_empty() {
+        return Ok("1=1".to_string());
+    }
+    let (root, group) = if any {
+        (" or ", " and ")
+    } else {
+        (" and ", " or ")
+    };
+    let mut groups: std::collections::BTreeMap<i32, Vec<String>> = Default::default();
+    let grouped = filters.len() > 1 && filters.iter().any(|f| f.filter.group >= 0);
+    for (i, f) in filters.iter().enumerate() {
+        let key = if grouped { f.filter.group } else { -1 };
+        let sql = filter_sql(ctx, entity, f, i, params, implicit_joins.as_deref_mut())?;
+        groups.entry(key).or_default().push(sql);
+    }
+    if !grouped {
+        return Ok(groups.remove(&-1).unwrap_or_default().join(root));
+    }
+    let parts: Vec<String> = groups
+        .iter()
+        .map(|(key, sqls)| format!("({})", sqls.join(if *key >= 0 { group } else { root })))
+        .collect();
+    Ok(parts.join(root))
 }
 
 /// `GistValidator#validateOrder`.
@@ -587,7 +804,7 @@ fn validate_order(ctx: &Ctx, order: &Order) -> Result<()> {
 
 /// `GistValidator#validateField` (superusers pass every access check).
 fn validate_field(ctx: &Ctx, f: &Field, access: &Access) -> Result<()> {
-    if is_refs(f) {
+    if is_refs(f) || f.transformation == Transform::Attribute {
         return Ok(());
     }
     let p = ctx.resolve_mandatory(&f.property_path)?;
@@ -617,11 +834,11 @@ fn validate_field(ctx: &Ctx, f: &Field, access: &Access) -> Result<()> {
             return Err(Unsupported("field of a type the user cannot read"));
         }
     }
-    if matches!(
-        f.transformation,
-        Transform::Pluck | Transform::Member | Transform::NotMember | Transform::From
-    ) {
-        return Err(Unsupported("field transformation"));
+    if matches!(f.transformation, Transform::Member | Transform::NotMember) && f.args.is_empty() {
+        return Err(Unsupported("member transformation without argument"));
+    }
+    if f.transformation == Transform::From {
+        return Err(Unsupported("from transformation"));
     }
     if !p.readable {
         return Err(Unsupported("property not readable"));
@@ -794,23 +1011,189 @@ fn parse_argument(value: &str, ty: ColumnType) -> Result<SqlParam> {
     })
 }
 
-/// `GistBuilder#createFilterHQL` for a non-nested simple persisted property.
+/// `jsonb_extract_path_text(e.attributeValues, '<uid>', 'value')`.
+fn attribute_expr(entity: &Entity, path: &PropertyPath) -> Result<String> {
+    let column = entity
+        .properties
+        .get("attributeValues")
+        .filter(|m| {
+            m.kind == "property" && m.hibernate_type.as_deref() == Some("jsbAttributeValues")
+        })
+        .and_then(|m| m.column.as_deref())
+        .ok_or(Unsupported("no attribute values column"))?;
+    // `is_uid_path` only lets ASCII letters and digits through
+    Ok(format!(
+        "jsonb_extract_path_text(e.{column}, '{}', 'value')",
+        sql_literal_safe(path.property())?
+    ))
+}
+
+/// `GistBuilder#createFilterHQL`: one filter as a condition on `e`. `implicit_joins` is given for
+/// the unplanned filters of the count query: `reference.property` is then not a sub-select but
+/// joins the reference (dropping rows without it, whatever the other filters say).
 fn filter_sql(
     ctx: &Ctx,
+    entity: &'static Entity,
+    planned: &PlannedFilter,
+    index: usize,
+    params: &mut Vec<SqlParam>,
+    implicit_joins: Option<&mut Joins>,
+) -> Result<String> {
+    let f = &planned.filter;
+    if planned.attribute {
+        return attribute_filter_sql(entity, f, params);
+    }
+    let path = ctx
+        .resolve_path(&f.path)?
+        .ok_or(Unsupported("no such property"))?;
+    let owner_id = &entity.id.as_ref().ok_or(Unsupported("no id"))?.column;
+    if let [relation, compared] = path[..] {
+        // isUnboundSubSelect: every `relation.property` filter is an `exists` sub-select
+        if !is_relation(relation) {
+            return Err(Unsupported("nested filter"));
+        }
+        let a = format!("f{index}");
+        if !relation.collection {
+            let target = reference_target(entity, relation)?;
+            if let Some(joins) = implicit_joins {
+                let a = joins.alias(relation.key(), &target, index);
+                return property_filter_sql(target.entity, &a, compared, f, params);
+            }
+            let condition = property_filter_sql(target.entity, &a, compared, f, params)?;
+            return Ok(format!(
+                "exists (select 1 from {} {a} where {a}.{}=e.{} and {condition})",
+                target.table, target.id, target.fk
+            ));
+        }
+        let item = relation
+            .item_klass
+            .as_deref()
+            .and_then(hibernate::entity)
+            .filter(|e| e.is_plain_class())
+            .ok_or(Unsupported("item mapping"))?;
+        let item_table = item.table.as_deref().ok_or(Unsupported("item table"))?;
+        let condition = property_filter_sql(item, &a, compared, f, params)?;
+        return match collection_join(entity, relation)? {
+            Join::Table {
+                table, key, elem, ..
+            } => {
+                let item_id = &item.id.as_ref().ok_or(Unsupported("item id"))?.column;
+                Ok(format!(
+                    "exists (select 1 from {table} g{index} inner join {item_table} {a} on g{index}.{elem}={a}.{item_id} where e.{owner_id}=g{index}.{key} and {condition})"
+                ))
+            }
+            Join::Child { fk, .. } => Ok(format!(
+                "exists (select 1 from {item_table} {a} where e.{owner_id}={a}.{fk} and {condition})"
+            )),
+            Join::Elements { .. } => Err(Unsupported("nested filter on values")),
+        };
+    }
+    let p = path[0];
+    if is_collection_size_filter(f.op, p) {
+        if !p.collection {
+            return Err(Unsupported("emptiness filter on a reference"));
+        }
+        let size = collection_size(&collection_join(entity, p)?, owner_id, &format!("g{index}"));
+        if f.op.is_unary() {
+            return Ok(format!("{size} {}", f.op.sql()));
+        }
+        let [value] = &f.values[..] else {
+            return Err(Unsupported("several arguments"));
+        };
+        params.push(parse_argument(value, ColumnType::Int)?);
+        return Ok(format!("{size} {} ${}", f.op.sql(), params.len()));
+    }
+    if p.collection {
+        // createJsonCollectionFilterHQL: collections stored as JSONB
+        let Some((col, JsonKind::Translations { wrapped: false })) = json_column(entity, p) else {
+            return Err(Unsupported("collection filter"));
+        };
+        return match f.op {
+            Comparison::Empty => Ok(format!(
+                "(e.{col} is null or e.{col} = '{{}}' or e.{col} = '[]' or e.{col} = 'null')"
+            )),
+            Comparison::NotEmpty => Ok(format!(
+                "(e.{col} is not null and e.{col} != 'null' and not (e.{col} = '[]' or e.{col} = '{{}}'))"
+            )),
+            _ => Err(Unsupported("JSON collection filter")),
+        };
+    }
+    property_filter_sql(entity, "e", p, f, params)
+}
+
+/// `createFilterHQL` for an attribute value: always compared as text, with the first argument
+/// only; the column is not lower-cased for case-insensitive operators.
+fn attribute_filter_sql(entity: &Entity, f: &Filter, params: &mut Vec<SqlParam>) -> Result<String> {
+    let left = attribute_expr(entity, &f.path)?;
+    if matches!(f.op, Comparison::Null | Comparison::NotNull) {
+        return Ok(format!("{left} {}", f.op.sql()));
+    }
+    if f.op.is_unary() || f.op.is_multi_value() || f.op.is_access_compare() {
+        return Err(Unsupported("attribute filter operator"));
+    }
+    let [value] = &f.values[..] else {
+        return Err(Unsupported("attribute filter arguments"));
+    };
+    if f.op.is_case_insensitive() && !value.is_ascii() {
+        return Err(Unsupported("non-ASCII case-insensitive pattern"));
+    }
+    let value = if f.op.is_string_compare() {
+        let v = if f.op.is_case_insensitive() {
+            value.to_ascii_lowercase()
+        } else {
+            value.clone()
+        };
+        complete_like_expression(f.op, &v)
+    } else {
+        value.clone()
+    };
+    params.push(SqlParam::Text(value));
+    let ph = format!("${}", params.len());
+    let right = if f.op.is_case_insensitive() {
+        format!("lower({ph})")
+    } else {
+        ph
+    };
+    Ok(format!("{left} {} {right}", f.op.sql()))
+}
+
+/// `DefaultGistService#parseFilterArgument` for dates: `DateUtils.parseDate` in the JVM zone. The
+/// plain forms without a zone; others (`now`, zones, epochs) are left to Java.
+fn parse_date_argument(value: &str) -> Result<SqlParam> {
+    use dhis_core_model::java::time::{SYSTEM_TZ, parse_local_date_time};
+    let shape: String = value
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '9' } else { c })
+        .collect();
+    let full = match shape.as_str() {
+        "9999-99" => format!("{value}-01T00:00:00.000"),
+        "9999-99-99" => format!("{value}T00:00:00.000"),
+        "9999-99-99T99:99:99" => format!("{value}.000"),
+        "9999-99-99T99:99:99.999" => value.to_string(),
+        _ => return Err(Unsupported("date argument")),
+    };
+    parse_local_date_time(&full, &SYSTEM_TZ).ok_or(Unsupported("date argument"))?;
+    Ok(SqlParam::Text(full.replace('T', " ")))
+}
+
+/// `GistBuilder#createFilterHQL` for a simple persisted property of the row `alias`.
+fn property_filter_sql(
     entity: &Entity,
+    alias: &str,
+    p: &Property,
     f: &Filter,
     params: &mut Vec<SqlParam>,
 ) -> Result<String> {
-    let p = ctx.resolve_mandatory(&f.path)?;
     if p.property_type.name() == "PASSWORD" {
         return Err(Unsupported("password filter"));
     }
     if !p.simple {
         return Err(Unsupported("filter on non-simple property"));
     }
-    if p.property_type.name() == "CONSTANT" {
-        // Jackson rejects names that are no constant of the enum; the constants are not known here
-        return Err(Unsupported("enum filter"));
+    let constant = p.property_type.name() == "CONSTANT";
+    if constant && (f.op.is_string_compare() || f.op.is_case_insensitive()) {
+        // Java casts the enum to String: ClassCastException
+        return Err(Unsupported("text filter on enum"));
     }
     let (col, ty) = column(entity, p)?;
     let op = f.op;
@@ -822,7 +1205,7 @@ fn filter_sql(
                 && (1..=5).contains(&f.values[0].len())
                 && f.values[0].bytes().all(|b| b.is_ascii_digit())));
     let left = if string_length {
-        format!("length(e.{col})")
+        format!("length({alias}.{col})")
     } else if op.is_emptiness_compare() {
         // Java compares the column itself with 0
         return Err(Unsupported("emptiness filter on non-text"));
@@ -830,9 +1213,9 @@ fn filter_sql(
         if ty != ColumnType::Text {
             return Err(Unsupported("case-insensitive filter on non-text"));
         }
-        format!("lower(e.{col})")
+        format!("lower({alias}.{col})")
     } else {
-        format!("e.{col}")
+        format!("{alias}.{col}")
     };
     if op.is_unary() {
         return Ok(format!("{left} {}", op.sql()));
@@ -857,12 +1240,21 @@ fn filter_sql(
             };
             SqlParam::Text(complete_like_expression(op, &v))
         } else {
-            parse_argument(v, ty)?
+            if constant && !p.constants.as_ref().is_some_and(|c| c.contains(v)) {
+                return Err(Unsupported("not a constant of the enum"));
+            }
+            if ty == ColumnType::Timestamp {
+                parse_date_argument(v)?
+            } else {
+                parse_argument(v, ty)?
+            }
         };
         params.push(param);
         let ph = format!("${}", params.len());
         placeholders.push(if op.is_case_insensitive() {
             format!("lower({ph})")
+        } else if ty == ColumnType::Timestamp {
+            format!("cast({ph} as timestamp)")
         } else {
             ph
         });
@@ -893,7 +1285,13 @@ fn complete_like_expression(op: Comparison, value: &str) -> String {
 }
 
 /// `GistBuilder#createOrderByHQL`.
-fn order_sql(ctx: &Ctx, entity: &Entity, orders: &[Order], locale: &str) -> Result<String> {
+fn order_sql(
+    ctx: &Ctx,
+    entity: &'static Entity,
+    orders: &[Order],
+    locale: &str,
+    joins: &mut Joins,
+) -> Result<String> {
     if orders.is_empty() {
         // properties with a gist order, by that order (stable): `<fieldName> asc`, which
         // Hibernate resolves on the root entity (a reference sorts by its foreign key)
@@ -926,7 +1324,7 @@ fn order_sql(ctx: &Ctx, entity: &Entity, orders: &[Order], locale: &str) -> Resu
         return Ok(format!("e.{} asc", id.column));
     }
     let mut out = Vec::new();
-    for o in orders {
+    for (i, o) in orders.iter().enumerate() {
         let dir = if o.desc { "desc" } else { "asc" };
         let base = resolve_translation_base_property_name(&o.path.to_string());
         match ctx.resolve_name(&base)? {
@@ -934,9 +1332,22 @@ fn order_sql(ctx: &Ctx, entity: &Entity, orders: &[Order], locale: &str) -> Resu
                 out.push(format!("{} {dir}", translated_expr(entity, p, locale)?));
             }
             _ => {
-                let p = ctx.resolve_mandatory(&o.path)?;
-                let (col, _) = column(entity, p)?;
-                out.push(format!(" e.{col} {dir}"));
+                let path = ctx
+                    .resolve_path(&o.path)?
+                    .ok_or(Unsupported("no such property"))?;
+                if let [head, p] = path[..] {
+                    // an implicit (inner) join, shared with the fields that navigate the reference
+                    if head.collection || !is_persistent_reference_field(head) {
+                        return Err(Unsupported("order by this nested property"));
+                    }
+                    let target = reference_target(entity, head)?;
+                    let (col, _) = column(target.entity, p)?;
+                    let alias = joins.alias_named(head.key(), &target, format!("o{i}"));
+                    out.push(format!(" {alias}.{col} {dir}"));
+                } else {
+                    let (col, _) = column(entity, path[0])?;
+                    out.push(format!(" e.{col} {dir}"));
+                }
             }
         }
     }
@@ -977,7 +1388,8 @@ pub fn plan_list(
     let filters = Filter::of_list(&params.filter)?;
     let orders = Order::of_list(&params.order)?;
     let planned = plan_fields(&ctx, params)?;
-    plan_filters(&ctx, &filters)?;
+    let count_filters = params.total.then(|| filters.clone());
+    let filters = plan_filters(&ctx, filters)?;
     for o in &orders {
         validate_order(&ctx, o)?;
     }
@@ -988,12 +1400,21 @@ pub fn plan_list(
     // addSupportFields
     let mut fetch = planned.clone();
     for f in &planned {
-        if is_refs(f) {
+        if is_refs(f) || f.transformation == Transform::Attribute {
             continue;
         }
         let p = ctx.resolve_mandatory(&f.property_path)?;
         if is_access_property(p) {
-            return Err(Unsupported("access field"));
+            if f.property_path.is_nested() {
+                return Err(Unsupported("nested access field"));
+            }
+            if !fetch
+                .iter()
+                .any(|g| g.property_path.to_string() == "sharing")
+            {
+                fetch.push(field("sharing", Transform::Auto)?);
+            }
+            continue;
         }
         // the same-parent id (`path.withTail("id")`)
         let id_path = match f.property_path.parent() {
@@ -1028,6 +1449,17 @@ pub fn plan_list(
         ""
     };
 
+    // the member argument is bound by property path: the last field of a path decides for all
+    let mut member_paths = HashSet::new();
+    for f in &planned {
+        if matches!(f.transformation, Transform::Member | Transform::NotMember)
+            && !member_paths.insert(f.property_path.to_string())
+        {
+            return Err(Unsupported("several member fields of a collection"));
+        }
+    }
+
+    let mut sql_params = Vec::new();
     let mut selects: Vec<String> = Vec::new();
     let mut slots: Vec<Slot> = Vec::new();
     let mut ref_entries: Vec<RefEntry> = Vec::new();
@@ -1039,11 +1471,22 @@ pub fn plan_list(
             output.push(OutputProperty {
                 path: f.path().to_string(),
                 ty: OutputType::StringMap,
+                aggregate: false,
+            });
+            continue;
+        }
+        let out_path = f.path().to_string();
+        if f.transformation == Transform::Attribute {
+            selects.push(attribute_expr(entity, &f.property_path)?);
+            slots.push(Slot::Sql(ColumnType::Text));
+            output.push(OutputProperty {
+                path: out_path,
+                ty: OutputType::String,
+                aggregate: false,
             });
             continue;
         }
         let p = ctx.resolve_mandatory(&f.property_path)?;
-        let out_path = f.path().to_string();
         if let Some(parent) = f.property_path.parent() {
             // a field of a referenced object (`ref.field`): the reference is joined
             let head = ctx.resolve_mandatory(&parent)?;
@@ -1078,6 +1521,7 @@ pub fn plan_list(
                     output.push(OutputProperty {
                         path: out_path,
                         ty: OutputType::String,
+                        aggregate: false,
                     });
                     continue;
                 } else if p.collection
@@ -1099,6 +1543,20 @@ pub fn plan_list(
             output.push(OutputProperty {
                 path: out_path,
                 ty: out,
+                aggregate: false,
+            });
+            continue;
+        }
+        if is_access_property(p) {
+            let sharing_slot = index
+                .get("sharing")
+                .copied()
+                .ok_or(Unsupported("access without sharing"))?;
+            slots.push(Slot::Access { sharing_slot });
+            output.push(OutputProperty {
+                path: out_path,
+                ty: OutputType::Raw,
+                aggregate: false,
             });
             continue;
         }
@@ -1108,6 +1566,7 @@ pub fn plan_list(
             output.push(OutputProperty {
                 path: out_path,
                 ty: OutputType::String,
+                aggregate: false,
             });
         } else if is_href_property(p) {
             slots.push(Slot::Href {
@@ -1118,6 +1577,7 @@ pub fn plan_list(
             output.push(OutputProperty {
                 path: out_path,
                 ty: OutputType::String,
+                aggregate: false,
             });
         } else if f.transformation == Transform::From {
             return Err(Unsupported("from transformation"));
@@ -1138,6 +1598,7 @@ pub fn plan_list(
             output.push(OutputProperty {
                 path: out_path,
                 ty: OutputType::String,
+                aggregate: false,
             });
         } else if is_persistent_collection_field(p) {
             // createCollectionFieldHQL: apiEndpoints entry, then the transformation
@@ -1154,12 +1615,16 @@ pub fn plan_list(
             let join = collection_join(entity, p)?;
             let owner_id = &entity.id.as_ref().ok_or(Unsupported("no id"))?.column;
             let (expr, ty, out) =
-                collection_expr(&join, p, f.transformation, &access, owner_id, i)?;
+                collection_expr(&join, p, f, &access, owner_id, i, &mut sql_params)?;
             selects.push(expr);
             slots.push(Slot::Sql(ty));
             output.push(OutputProperty {
                 path: out_path,
                 ty: out,
+                aggregate: matches!(
+                    f.transformation,
+                    Transform::Ids | Transform::IdObjects | Transform::Pluck
+                ) && out != OutputType::RawArray,
             });
         } else if let Some((col, kind)) = json_column(entity, p) {
             selects.push(format!("e.{col}::text"));
@@ -1167,17 +1632,18 @@ pub fn plan_list(
             output.push(OutputProperty {
                 path: out_path,
                 ty: OutputType::Raw,
+                aggregate: false,
             });
         } else if p.collection && p.owning_role.is_some() {
             // other mapped collections (element collections): `size(e.path)`, an Integer
             let join = collection_join(entity, p)?;
             let owner_id = &entity.id.as_ref().ok_or(Unsupported("no id"))?.column;
-            let (expr, ty, out) = collection_expr(&join, p, Transform::Size, &access, owner_id, i)?;
-            selects.push(expr);
-            slots.push(Slot::Sql(ty));
+            selects.push(collection_size(&join, owner_id, &format!("j{i}")));
+            slots.push(Slot::Sql(ColumnType::Long));
             output.push(OutputProperty {
                 path: out_path,
-                ty: out,
+                ty: OutputType::Integer,
+                aggregate: false,
             });
         } else if p.collection {
             return Err(Unsupported("collection field"));
@@ -1188,6 +1654,7 @@ pub fn plan_list(
             output.push(OutputProperty {
                 path: out_path,
                 ty: output_type(ty),
+                aggregate: false,
             });
         }
     }
@@ -1198,58 +1665,100 @@ pub fn plan_list(
             .get(REFS_PATH)
             .copied()
             .ok_or(Unsupported("refs without slot"))?;
-        // TreeMap order (non-nested paths compare as strings)
-        ref_entries.sort_by(|a, b| a.key.encode_utf16().cmp(b.key.encode_utf16()));
+        // TreeMap order (`PropertyPath#compareTo`): shorter paths first, then segment by segment
+        if ref_entries.iter().any(|e| e.key.matches('.').count() > 1) {
+            return Err(Unsupported("deeply nested endpoint key"));
+        }
+        ref_entries.sort_by(|a, b| {
+            let nested = |k: &str| k.contains('.');
+            nested(&a.key)
+                .cmp(&nested(&b.key))
+                .then_with(|| a.key.split('.').cmp(b.key.split('.')))
+        });
         ref_entries.dedup_by(|a, b| a.key == b.key);
         slots[refs_slot] = Slot::Refs {
             entries: ref_entries,
         };
     }
 
-    let mut sql_params = Vec::new();
-    let junction = if params.any_filter { " or " } else { " and " };
-    let filter_sql = if filters.is_empty() {
-        "1=1".to_string()
-    } else {
-        let mut parts = Vec::new();
-        for f in &filters {
-            parts.push(filter_sql(&ctx, entity, f, &mut sql_params)?);
-        }
-        parts.join(junction)
-    };
+    let filter_sql = filters_sql(
+        &ctx,
+        entity,
+        &filters,
+        params.any_filter,
+        &mut sql_params,
+        None,
+    )?;
     // createAccessFilterHQL: the sharing filter unless superuser or no persisted sharing
     let access_sql = match ctx.home.property("sharing") {
         Some(p) if p.persisted && !access.superuser => sharing_filter(entity, &access)?,
         _ => "1=1".to_string(),
     };
-    let order = order_sql(&ctx, entity, &orders, &params.translation_locale)?;
+    if params.owner.is_some()
+        && ctx
+            .home
+            .properties
+            .iter()
+            .any(|p| p.gist_preferences.order.is_some())
+    {
+        // Java orders by the bare property names, which the join with the owner makes ambiguous
+        return Err(Unsupported("default order of an owner's collection"));
+    }
+    let order = order_sql(
+        &ctx,
+        entity,
+        &orders,
+        &params.translation_locale,
+        &mut joins,
+    )?;
     if selects.is_empty() {
         // only computed fields (cannot happen: href brings its id)
         return Err(Unsupported("no selected column"));
     }
     let select_list = selects.join(", ");
-    let join_from: String = joins
-        .entries
-        .iter()
-        .map(|(_, _, j, _)| j.as_str())
-        .collect();
-    let join_where: String = joins
-        .entries
-        .iter()
-        .map(|(_, _, _, c)| format!("{c} and "))
-        .collect();
+    let (join_from, join_where) = (joins.tables_sql(), joins.conditions_sql());
+    let source = source(entity, table, params.owner.as_ref())?;
+    // binds the owner's uid
+    let owner_where = |sql_params: &mut Vec<SqlParam>| match (&source.condition, &params.owner) {
+        (Some(condition), Some(owner)) => {
+            sql_params.push(SqlParam::Text(owner.uid.clone()));
+            format!("{condition}${} and ", sql_params.len())
+        }
+        _ => String::new(),
+    };
+    let owner_sql = owner_where(&mut sql_params);
     let fetch_sql = format!(
-        "select {select_list} from {table} e{join_from} where {join_where}({filter_sql}) and ({access_sql}) order by {order} limit {} offset {offset}",
+        "select {select_list} from {}{join_from} where {join_where}{owner_sql}({filter_sql}) and ({access_sql}) order by {order} limit {} offset {offset}",
+        source.fetch_from,
         size.max(1)
     );
-    let count_sql = params
-        .total
-        .then(|| format!("select count(*) from {table} e where ({filter_sql}) and ({access_sql})"));
+    // DefaultGistService#pager counts with the query as given: its filters are not planned
+    let mut count_params = Vec::new();
+    let mut count_sql = None;
+    if let Some(raw) = count_filters {
+        let mut joins = Joins::default();
+        let filter_sql = filters_sql(
+            &ctx,
+            entity,
+            &unplanned_filters(&ctx, raw)?,
+            params.any_filter,
+            &mut count_params,
+            Some(&mut joins),
+        )?;
+        count_sql = Some(format!(
+            "select count(*) from {}{} where {}{}({filter_sql}) and ({access_sql})",
+            source.count_from,
+            joins.tables_sql(),
+            joins.conditions_sql(),
+            owner_where(&mut count_params),
+        ));
+    }
     Ok(ListPlan {
         schema,
         fetch_sql,
         count_sql,
         params: sql_params,
+        count_params,
         slots,
         output,
         page: 1 + offset / size,
@@ -1263,12 +1772,17 @@ fn json_column(entity: &Entity, p: &Property) -> Option<(String, JsonKind)> {
     if m.kind != "property" || m.formula || m.column_table.is_some() {
         return None;
     }
+    if p.klass.as_deref() == Some("org.locationtech.jts.geom.Geometry") {
+        return Some((m.column.clone()?, JsonKind::NullOnly));
+    }
     let kind = match m.hibernate_type.as_deref()? {
         "jsbObjectSharing" => JsonKind::Sharing,
         "jblTranslations" => JsonKind::Translations {
             wrapped: m.embedded,
         },
         "jsbAttributeValues" => JsonKind::AttributeValues,
+        "jbObjectStyle" => JsonKind::Style,
+        "jbValueTypeOptions" => JsonKind::NullOnly,
         _ => return None,
     };
     Some((m.column.clone()?, kind))
@@ -1307,6 +1821,13 @@ fn collection_join<'m>(entity: &'m Entity, p: &Property) -> Result<Join<'m>> {
         }
         _ => return Err(unsupported),
     }
+    if m.element_class.is_none() && m.element_column.is_some() {
+        // hbm `<element>`: values, not entities
+        return Ok(Join::Elements {
+            table: m.table.as_deref().ok_or(unsupported)?,
+            key: m.key_column.as_deref().ok_or(unsupported)?,
+        });
+    }
     let item = m.element_class.as_deref().ok_or(unsupported)?;
     if let (Some(table), Some(key), Some(elem)) = (
         m.table.as_deref(),
@@ -1339,6 +1860,22 @@ fn collection_join<'m>(entity: &'m Entity, p: &Property) -> Result<Join<'m>> {
                 table: item_table,
                 fk: o.column.as_deref().ok_or(unsupported)?,
             }),
+            // the join column is kept in a secondary table of the item (`@JoinTable`, e.g.
+            // CategoryOptionCombo#categoryCombo): Hibernate maps it like a join table
+            ("many-to-one", _, _, _) => {
+                let t = o.column_table.as_deref().ok_or(unsupported)?;
+                let elem = match item_entity.secondary_tables.get(t) {
+                    Some(Some(k)) => k.as_str(),
+                    Some(None) => &item_entity.id.as_ref().ok_or(unsupported)?.column,
+                    None => return Err(unsupported),
+                };
+                Ok(Join::Table {
+                    table: t,
+                    key: o.column.as_deref().ok_or(unsupported)?,
+                    elem,
+                    item,
+                })
+            }
             _ => Err(unsupported),
         };
     }
@@ -1352,16 +1889,26 @@ fn collection_join<'m>(entity: &'m Entity, p: &Property) -> Result<Join<'m>> {
     Err(unsupported)
 }
 
+/// HQL `size(e.collection)`: a count of the collection's rows.
+fn collection_size(join: &Join<'_>, owner_id: &str, alias: &str) -> String {
+    let (table, key) = match join {
+        Join::Table { table, key, .. } | Join::Elements { table, key } => (table, key),
+        Join::Child { table, fk } => (table, fk),
+    };
+    format!("(select count({alias}.{key}) from {table} {alias} where e.{owner_id} = {alias}.{key})")
+}
+
 /// `createCollectionFieldHQL` for the supported transformations, as Hibernate 5 renders them
 /// (`size()`: a count of the collection's rows; `elements()`: `item.id in (join.elem)` over a
 /// cross join).
 fn collection_expr(
     join: &Join<'_>,
     p: &Property,
-    t: Transform,
+    f: &Field,
     access: &Access,
     owner_id: &str,
     index: usize,
+    params: &mut Vec<SqlParam>,
 ) -> Result<(String, ColumnType, OutputType)> {
     let item_entity = match join {
         Join::Table { item, .. } => hibernate::entity(item).filter(|e| e.is_plain_class()),
@@ -1374,21 +1921,25 @@ fn collection_expr(
             .is_some_and(|s| s.persisted);
     let a = format!("i{index}");
     let j = format!("j{index}");
+    let (t, args) = (f.transformation, &f.args[..]);
     match t {
-        Transform::Size if !filter_by_sharing => {
-            let (table, key) = match join {
-                Join::Table { table, key, .. } | Join::Elements { table, key } => (table, key),
-                Join::Child { table, fk } => (table, fk),
-            };
-            Ok((
-                format!(
-                    "(select count({j}.{key}) from {table} {j} where e.{owner_id} = {j}.{key})"
-                ),
-                ColumnType::Long,
-                OutputType::Integer,
-            ))
-        }
-        Transform::Size | Transform::Ids | Transform::IdObjects => {
+        Transform::Size if !filter_by_sharing => Ok((
+            collection_size(join, owner_id, &j),
+            ColumnType::Long,
+            OutputType::Integer,
+        )),
+        // `is not empty`: access to the items is not checked (`is empty` is an error in Java)
+        Transform::IsNotEmpty => Ok((
+            format!("({} > 0)", collection_size(join, owner_id, &j)),
+            ColumnType::Bool,
+            OutputType::Boolean,
+        )),
+        Transform::Size
+        | Transform::Ids
+        | Transform::IdObjects
+        | Transform::Pluck
+        | Transform::Member
+        | Transform::NotMember => {
             // `elements()`: the item rows whose id is in the collection's join rows; for a
             // one-to-many those join rows are the item table itself
             let child_entity;
@@ -1453,14 +2004,67 @@ fn collection_expr(
             {
                 return Err(Unsupported("period items"));
             }
-            let (uid, _) = column(item_entity, id)?;
+            if matches!(t, Transform::Member | Transform::NotMember) {
+                let (uid, _) = column(item_entity, id)?;
+                let member = args.first().ok_or(Unsupported("member argument"))?;
+                params.push(SqlParam::Text(member.clone()));
+                let compare = if t == Transform::Member { ">0" } else { "=0" };
+                return Ok((
+                    format!(
+                        "(select count(*) {compare} {from} and {a}.{uid} = ${})",
+                        params.len()
+                    ),
+                    ColumnType::Bool,
+                    OutputType::Boolean,
+                ));
+            }
+            if args.len() > 1 {
+                if t != Transform::Pluck {
+                    return Err(Unsupported("several plucked properties"));
+                }
+                // createMultiPluckTransformerHQL: PostgreSQL's JSON text goes out as it is
+                let mut members = Vec::new();
+                for name in args {
+                    let p = item_schema
+                        .property(name)
+                        .filter(|p| p.persisted)
+                        .ok_or(Unsupported("plucked property"))?;
+                    let (col, _) = column(item_entity, p)?;
+                    if p.name.contains('\'') {
+                        return Err(Unsupported("plucked property"));
+                    }
+                    members.push(format!("'{}', {a}.{col}", p.name));
+                }
+                return Ok((
+                    format!(
+                        "(select array_agg(json_build_object({})::text) {from})",
+                        members.join(",")
+                    ),
+                    ColumnType::TextArray,
+                    OutputType::RawArray,
+                ));
+            }
+            let plucked = match args.first() {
+                None => id,
+                Some(name) => item_schema
+                    .property(name)
+                    // the name is used as HQL property, so it has to be the field's name; a single
+                    // property of another type than String is an error in Java
+                    .filter(|p| {
+                        p.persisted
+                            && p.klass.as_deref() == Some("java.lang.String")
+                            && p.field_name.as_deref() == Some(name)
+                    })
+                    .ok_or(Unsupported("plucked property"))?,
+            };
+            let (col, _) = column(item_entity, plucked)?;
             Ok((
-                format!("(select array_agg({a}.{uid}) {from})"),
+                format!("(select array_agg({a}.{col}) {from})"),
                 ColumnType::TextArray,
-                if t == Transform::Ids {
-                    OutputType::StringArray
-                } else {
+                if t == Transform::IdObjects {
                     OutputType::IdObjects
+                } else {
+                    OutputType::StringArray
                 },
             ))
         }
@@ -1581,11 +2185,25 @@ struct Joins {
 }
 
 impl Joins {
+    fn tables_sql(&self) -> String {
+        self.entries.iter().map(|(_, _, j, _)| j.as_str()).collect()
+    }
+
+    fn conditions_sql(&self) -> String {
+        self.entries
+            .iter()
+            .map(|(_, _, _, c)| format!("{c} and "))
+            .collect()
+    }
+
     fn alias(&mut self, key: &str, target: &RefTarget, index: usize) -> String {
+        self.alias_named(key, target, format!("r{index}"))
+    }
+
+    fn alias_named(&mut self, key: &str, target: &RefTarget, alias: String) -> String {
         if let Some((_, a, _, _)) = self.entries.iter().find(|(k, ..)| k == key) {
             return a.clone();
         }
-        let alias = format!("r{index}");
         self.entries.push((
             key.to_string(),
             alias.clone(),
@@ -1647,6 +2265,7 @@ mod tests {
             auto: AutoType::S,
             translation_locale: "en".into(),
             context_root: "http://localhost:8081".into(),
+            owner: None,
         }
     }
 
@@ -1737,7 +2356,7 @@ mod tests {
         };
         assert!(un("sharing", "").is_none());
         assert!(un("translations", "").is_none());
-        assert!(un("access", "").is_some());
+        assert!(un("access", "").is_none());
         assert!(un("lastUpdatedBy.name", "").is_none());
         assert!(un("lastUpdatedBy.lastUpdatedBy", "").is_some());
         let p = plan_list(
@@ -1752,8 +2371,8 @@ mod tests {
         assert!(un("nope", "").is_some());
         assert!(un("id", "value:like:3").is_some());
         assert!(un("id", "lastUpdatedBy:eq:x").is_some());
-        assert!(un(":identifiable", "").is_some());
-        assert!(un("id", "name:eq:a,1:code:eq:b").is_some());
+        assert!(un(":identifiable", "").is_none());
+        assert!(un(":simple", "").is_some());
         assert!(un("id", "name:canread").is_some());
         assert!(un("id", "value:eq:1.").is_some());
         assert!(un("id", "name:ilike:é").is_some());
@@ -1857,5 +2476,174 @@ mod tests {
         assert_eq!(p.output.len(), 1);
         assert_eq!(p.slots.len(), 2);
         assert!(p.fetch_sql.starts_with("select e.uid from constant e"));
+    }
+
+    fn sql(singular: &str, fields: &str, filter: &str, order: &str) -> String {
+        let mut q = params(fields);
+        q.filter = filter.into();
+        q.order = order.into();
+        plan_list(registered::by_singular(singular).unwrap(), &q, sup())
+            .unwrap()
+            .fetch_sql
+    }
+
+    #[test]
+    fn collection_item_fields() {
+        let de = registered::by_singular("dataElement").unwrap();
+        let p = plan_list(de, &params("id,legendSets[id,displayName]"), sup()).unwrap();
+        let out: Vec<(&str, bool)> = p
+            .output
+            .iter()
+            .map(|o| (o.path.as_str(), o.aggregate))
+            .collect();
+        assert_eq!(
+            out,
+            [
+                ("id", false),
+                ("legendSets.id", true),
+                ("legendSets.displayName", true),
+                ("apiEndpoints", false)
+            ]
+        );
+        // displayName plucks the untranslated name
+        assert!(
+            p.fetch_sql.contains("array_agg(i2.name)"),
+            "{}",
+            p.fetch_sql
+        );
+    }
+
+    #[test]
+    fn secondary_table_collection() {
+        let s = sql("categoryCombo", "id,categoryOptionCombos::size", "", "");
+        assert!(
+            s.contains(
+                "(select count(j1.categorycomboid) from categorycombos_optioncombos j1 where e.categorycomboid = j1.categorycomboid)"
+            ),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn nested_filters_and_groups() {
+        let s = sql("constant", "id", "name:eq:a,1:code:eq:b,1:code:eq:c", "");
+        assert!(
+            s.contains("where ((e.name = $1) and (e.code = $2 or e.code = $3)) and"),
+            "{s}"
+        );
+        let s = sql("dataElement", "id", "categoryCombo.name:eq:a", "");
+        assert!(
+            s.contains("exists (select 1 from categorycombo f0 where f0.categorycomboid=e.categorycomboid and f0.name = $1)"),
+            "{s}"
+        );
+        // a collection stands for its ids; emptiness and numbers compare its size
+        let a = sql("dataElement", "id", "legendSets:eq:x", "");
+        assert_eq!(a, sql("dataElement", "id", "legendSets.id:eq:x", ""));
+        assert!(a.contains("exists (select 1 from "), "{a}");
+        let s = sql("dataElement", "id", "legendSets:gt:1", "");
+        assert!(
+            s.contains("g0 where e.dataelementid = g0.dataelementid) > $1"),
+            "{s}"
+        );
+        let s = sql("constant", "id", "Crp0Attr001:like:a", "");
+        assert!(
+            s.contains(
+                "jsonb_extract_path_text(e.attributevalues, 'Crp0Attr001', 'value') like $1"
+            ),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn count_uses_the_unplanned_filters() {
+        let de = registered::by_singular("dataElement").unwrap();
+        let mut q = params("id,legendSets::member(Crp0LSet001)");
+        q.total = true;
+        q.filter = "optionSet.name:eq:a,name:eq:b".into();
+        q.any_filter = true;
+        let p = plan_list(de, &q, sup()).unwrap();
+        // the page keeps rows without option set when the name matches, the total does not
+        assert!(
+            p.fetch_sql.contains("exists (select 1 from optionset"),
+            "{}",
+            p.fetch_sql
+        );
+        let count = p.count_sql.unwrap();
+        assert!(
+            count.contains("cross join optionset r0 where e.optionsetid=r0.optionsetid and (r0.name = $1 or e.name = $2)"),
+            "{count}"
+        );
+        assert_eq!((p.params.len(), p.count_params.len()), (3, 2));
+        // planned only for the page: errors in Java's count
+        for filter in ["legendSets:eq:x", "Crp0Attr001:eq:x"] {
+            q.filter = filter.into();
+            assert!(plan_list(de, &q, sup()).is_err());
+        }
+    }
+
+    #[test]
+    fn collection_of_an_owner() {
+        let de = registered::by_singular("dataElement").unwrap();
+        let mut q = params("id");
+        q.total = true;
+        q.owner = Some(OwnerCollection {
+            schema: de,
+            uid: "Crp0DEl0001".into(),
+            property: de.property("dataElementGroups").unwrap(),
+            inverse: false,
+        });
+        let groups = registered::by_singular("dataElementGroup").unwrap();
+        let p = plan_list(groups, &q, sup()).unwrap();
+        assert!(
+            p.fetch_sql.contains("from dataelement o inner join dataelementgroupmembers oj on o.dataelementid=oj.dataelementid inner join dataelementgroup e on oj.dataelementgroupid=e.dataelementgroupid where o.uid = $1 and (1=1)"),
+            "{}",
+            p.fetch_sql
+        );
+        assert!(
+            p.count_sql
+                .unwrap()
+                .contains(" left outer join dataelementgroup e ")
+        );
+        assert_eq!(p.count_params, [SqlParam::Text("Crp0DEl0001".into())]);
+        q.owner.as_mut().unwrap().inverse = true;
+        let p = plan_list(groups, &q, sup()).unwrap();
+        assert!(
+            p.fetch_sql
+                .contains("(e.dataelementgroupid not in (select oj.dataelementgroupid from ")
+        );
+    }
+
+    #[test]
+    fn date_and_enum_arguments() {
+        let mut q = params("id");
+        q.filter = "created:ge:2020-01-31".into();
+        let p = plan_list(constant(), &q, sup()).unwrap();
+        assert!(p.fetch_sql.contains("e.created >= cast($1 as timestamp)"));
+        assert_eq!(p.params, [SqlParam::Text("2020-01-31 00:00:00.000".into())]);
+        let de = registered::by_singular("dataElement").unwrap();
+        for (filter, ok) in [
+            ("valueType:eq:NUMBER", true),
+            ("valueType:in:[NUMBER,TEXT]", true),
+            ("valueType:eq:NOPE", false),
+            ("valueType:like:NUM", false),
+            ("created:ge:2020-01", true),
+            ("created:ge:now", false),
+            ("created:ge:2020-13-01", false),
+        ] {
+            q.filter = filter.into();
+            assert_eq!(plan_list(de, &q, sup()).is_ok(), ok, "{filter}");
+        }
+    }
+
+    #[test]
+    fn nested_order_shares_the_join() {
+        let s = sql(
+            "dataElement",
+            "id,categoryCombo.code",
+            "",
+            "categoryCombo.code:desc",
+        );
+        assert_eq!(s.matches("cross join categorycombo").count(), 1, "{s}");
+        assert!(s.contains("order by  r1.code desc"), "{s}");
     }
 }

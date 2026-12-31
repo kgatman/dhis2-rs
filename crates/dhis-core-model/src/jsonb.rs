@@ -164,6 +164,21 @@ pub fn sharing_json(column: &str) -> Option<String> {
     Some(out)
 }
 
+/// An `ObjectStyle` column (`jbObjectStyle`) as a plain `ObjectMapper` writes it. `None` when
+/// Java's reading would fail or is not reproduced.
+pub fn style_json(column: &str) -> Option<String> {
+    let v = Ordered::parse(column)?;
+    if !matches!(v, Ordered::Object(_)) {
+        return None;
+    }
+    let mut out = String::from("{\"color\":");
+    write_opt(&mut out, string_or_null(v.get("color")).ok()?);
+    out.push_str(",\"icon\":");
+    write_opt(&mut out, string_or_null(v.get("icon")).ok()?);
+    out.push('}');
+    Some(out)
+}
+
 /// `Objects.hashCode(String)`.
 fn str_hash(s: Option<&str>) -> i32 {
     s.map_or(0, hash::string_hash_code)

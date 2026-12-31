@@ -20,7 +20,7 @@ pub enum Cell {
     Int(i64),
     Bool(bool),
     Map(Vec<(String, String)>),
-    Array(Vec<String>),
+    Array(Vec<Option<String>>),
     /// Pre-rendered JSON.
     Raw(String),
 }
@@ -194,7 +194,20 @@ fn write_value(out: &mut String, ty: OutputType, cell: &Cell, unwrapped: bool) -
                 if i > 0 {
                     out.push(',');
                 }
-                write_string(out, s);
+                match s {
+                    Some(s) => write_string(out, s),
+                    None => out.push_str("null"),
+                }
+            }
+            out.push(']');
+        }
+        (OutputType::RawArray, Cell::Array(items)) => {
+            out.push('[');
+            for (i, s) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(s.as_deref().ok_or(Unsupported("null array item"))?);
             }
             out.push(']');
         }
@@ -207,7 +220,7 @@ fn write_value(out: &mut String, ty: OutputType, cell: &Cell, unwrapped: bool) -
                     out.push(',');
                 }
                 out.push_str("{\"id\":");
-                write_string(out, s);
+                write_string(out, s.as_deref().ok_or(Unsupported("null array item"))?);
                 out.push('}');
             }
             out.push(']');
@@ -234,18 +247,48 @@ fn write_value(out: &mut String, ty: OutputType, cell: &Cell, unwrapped: bool) -
 /// `JsonStreamOutput`'s layout tree: members in order of first appearance, nested paths
 /// grouped under their parent object (`a.x, b, a.y` writes `a` with `x` and `y`, then `b`).
 enum Layout {
-    Leaf { name: String, index: usize },
-    Object { name: String, members: Vec<Layout> },
+    Leaf {
+        name: String,
+        index: usize,
+    },
+    Object {
+        name: String,
+        members: Vec<Layout>,
+    },
+    /// `ArrayOfObjectsLayoutNode`: the array values of the members, transposed into objects.
+    Array {
+        name: String,
+        members: Vec<(String, usize)>,
+    },
 }
 
 fn layout(plan: &ListPlan) -> Result<Vec<Layout>> {
     let mut root: Vec<Layout> = Vec::new();
     for (index, prop) in plan.output.iter().enumerate() {
         let segs: Vec<&str> = prop.path.split('.').collect();
+        if prop.aggregate && segs.len() > 1 {
+            // `[parent].name`: kept apart from an object member of the same name
+            let [parent, leaf] = segs[..] else {
+                return Err(Unsupported("deeply nested collection field"));
+            };
+            let found = root.iter_mut().find_map(|m| match m {
+                Layout::Array { name, members } if name == parent => Some(members),
+                _ => None,
+            });
+            match found {
+                Some(members) => members.push((leaf.to_string(), index)),
+                None => root.push(Layout::Array {
+                    name: parent.to_string(),
+                    members: vec![(leaf.to_string(), index)],
+                }),
+            }
+            continue;
+        }
         let mut level = &mut root;
         for seg in &segs[..segs.len() - 1] {
             let pos = level.iter().position(|m| match m {
                 Layout::Object { name, .. } | Layout::Leaf { name, .. } => name == seg,
+                Layout::Array { .. } => false,
             });
             let pos = match pos {
                 Some(p) => p,
@@ -260,7 +303,9 @@ fn layout(plan: &ListPlan) -> Result<Vec<Layout>> {
             level = match &mut level[pos] {
                 Layout::Object { members, .. } => members,
                 // a property node cannot get members (IllegalArgumentException in Java)
-                Layout::Leaf { .. } => return Err(Unsupported("field and nested field clash")),
+                Layout::Leaf { .. } | Layout::Array { .. } => {
+                    return Err(Unsupported("field and nested field clash"));
+                }
             };
         }
         level.push(Layout::Leaf {
@@ -290,6 +335,13 @@ fn write_object(out: &mut String, members: &[Layout], plan: &ListPlan, row: &[Ce
                 write_object(&mut member, members, plan, row)?;
                 true
             }
+            Layout::Array { name, members } => {
+                member.push('"');
+                member.push_str(name);
+                member.push_str("\":");
+                write_transposed(&mut member, members, plan, row)?;
+                true
+            }
         };
         if written {
             if !first {
@@ -301,6 +353,85 @@ fn write_object(out: &mut String, members: &[Layout], plan: &ListPlan, row: &[Ce
     }
     out.push('}');
     Ok(())
+}
+
+/// `ArrayOfObjectsLayoutNode#add`: the n-th object has the n-th value of each member; null values
+/// are left out. No values at all is an empty array.
+fn write_transposed(
+    out: &mut String,
+    members: &[(String, usize)],
+    plan: &ListPlan,
+    row: &[Cell],
+) -> Result<()> {
+    let mut columns: Vec<Option<&[Option<String>]>> = Vec::with_capacity(members.len());
+    for (_, index) in members {
+        columns.push(match &row[*index] {
+            Cell::Null => None,
+            // toIdObjects: an empty array is null
+            Cell::Array(items) if items.is_empty() => None,
+            Cell::Array(items) => Some(items),
+            _ => return Err(Unsupported("value of unexpected type")),
+        });
+    }
+    let len = columns.iter().flatten().map(|c| c.len()).max().unwrap_or(0);
+    if len > 0 && columns.iter().any(Option::is_none) {
+        // Java dereferences the missing array
+        return Err(Unsupported("collection fields of different shape"));
+    }
+    out.push('[');
+    for n in 0..len {
+        if n > 0 {
+            out.push(',');
+        }
+        out.push('{');
+        let mut first = true;
+        for ((name, index), column) in members.iter().zip(&columns) {
+            let Some(Some(value)) = column.and_then(|c| c.get(n)) else {
+                continue;
+            };
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            write_string(out, name);
+            out.push(':');
+            if plan.output[*index].ty == OutputType::IdObjects {
+                out.push_str("{\"id\":");
+                write_string(out, value);
+                out.push('}');
+            } else {
+                write_string(out, value);
+            }
+        }
+        out.push('}');
+    }
+    out.push(']');
+    Ok(())
+}
+
+/// Renders a single object (`GistOutput.toJson(GistObject.Output)`): `unwrap` writes the value of
+/// a single property alone.
+pub fn render_object(plan: &ListPlan, mut row: Vec<Cell>, unwrap: bool) -> Result<String> {
+    if row.len() != plan.slots.len() {
+        return Err(Unsupported("row width"));
+    }
+    if row.len() == 1 && row[0] == Cell::Null {
+        return Err(Unsupported("null single-column row"));
+    }
+    transform(plan, &mut row);
+    let mut out = String::new();
+    if unwrap && plan.output.len() == 1 {
+        let p = &plan.output[0];
+        if p.aggregate && p.path.contains('.') {
+            return Err(Unsupported("unwrapped collection field"));
+        }
+        if !write_value(&mut out, p.ty, &row[0], true)? {
+            return Err(Unsupported("null value of unwrapped object"));
+        }
+    } else {
+        write_object(&mut out, &layout(plan)?, plan, &row)?;
+    }
+    Ok(out)
 }
 
 /// Renders a list response (`GistOutput.toJson(GistObjectList.Output)`).
