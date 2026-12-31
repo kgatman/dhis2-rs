@@ -6,7 +6,8 @@
 #
 # Pattern segments: literal, "*" or "{name}" (one segment), trailing "**" (any rest).
 #
-# Flip an endpoint only after its diffcheck corpus passes and e2e is green, then update
+# Flip an endpoint only after its diffcheck corpus passes and e2e is green (ci/e2e/compare-java.sh
+# replays the corpus in CI and fails if Rust answered no request of a route here), then update
 # docs/inventory/endpoints.csv (status java -> rust-shadow -> rust). Roll back by deleting the
 # rule and sending SIGHUP to the gateway (or restarting it).
 #
