@@ -23,4 +23,5 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
 axum.workspace = true
