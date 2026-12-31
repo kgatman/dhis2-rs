@@ -25,7 +25,8 @@ if [[ -z "${DIFFCHECK:-}" ]]; then
   (cd "$repo" && cargo build --quiet --locked -p diffcheck)
   DIFFCHECK="$repo/target/debug/diffcheck"
 fi
-compose=(docker compose -p "$project" --project-directory "$e2e" -f "$e2e/docker-compose.yml")
+compose=(docker compose -p "$project" --project-directory "$e2e" -f "$e2e/docker-compose.yml"
+  -f "$repo/ci/e2e/docker-compose.compare.yml")
 cleanup() {
   docker logs "$gw" > "$logs/compare-gateway.log" 2>&1 || true
   "${compose[@]}" logs --no-color web > "$logs/compare-web.log" 2>&1 || true
