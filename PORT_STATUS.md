@@ -21,6 +21,8 @@ _Read this first at the start of every session; update it at the end._
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
 | Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2842 | 0 | 261 |
+
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2882 | 0 | 221 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
