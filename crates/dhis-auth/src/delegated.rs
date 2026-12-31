@@ -119,8 +119,30 @@ pub enum AuthOutcome {
     /// Java did not authenticate the request (it would answer 302/401/403). Let Java answer
     /// the original request itself.
     NotAuthenticated { status: StatusCode },
+    /// Java ended the session of the request (e.g. the user's roles changed) and says so once: a
+    /// redirect to the logout that also clears the cookies, the same for every path. The next
+    /// request gets another answer, so these headers are the client's (status 302, no body).
+    SessionExpired { headers: HeaderMap },
     /// Java unreachable or answered something unexpected.
     Unavailable(String),
+}
+
+/// `DhisWebApiWebSecurityConfig#LOGOUT_URL`, the `expiredUrl` of its concurrent session control.
+const LOGOUT_URL: &str = "/dhis-web-commons-security/logout.action";
+
+/// The headers of the answer to the first request on an expired session, if this is one.
+fn session_expired(status: StatusCode, headers: &HeaderMap) -> Option<HeaderMap> {
+    let to_logout = headers
+        .get(header::LOCATION)
+        .and_then(|l| l.to_str().ok())
+        .is_some_and(|l| l.ends_with(LOGOUT_URL));
+    (status == StatusCode::FOUND && to_logout).then(|| {
+        let mut headers = headers.clone();
+        headers.remove(header::CONNECTION);
+        headers.remove("keep-alive");
+        headers.remove(header::TRANSFER_ENCODING);
+        headers
+    })
 }
 
 /// How long an unused connection to Java is kept. Java's Tomcat closes them after 20 s
@@ -230,6 +252,11 @@ impl JavaAuthenticator {
                 self.authenticate_once(client_headers, Probe::Authorities),
                 self.fetch_settings(client_headers)
             );
+            // Either call may have been the first on an expired session.
+            let settings = match settings {
+                Ok(s) => s,
+                Err(headers) => return AuthOutcome::SessionExpired { headers },
+            };
             return match outcome {
                 AuthOutcome::Authenticated {
                     mut user,
@@ -256,6 +283,9 @@ impl JavaAuthenticator {
             .iter()
             .cloned()
             .collect();
+        if let Some(headers) = session_expired(status, resp.headers()) {
+            return AuthOutcome::SessionExpired { headers };
+        }
         if status != StatusCode::OK {
             return AuthOutcome::NotAuthenticated { status };
         }
@@ -284,7 +314,11 @@ impl JavaAuthenticator {
         if probe == Probe::AuthoritiesAndSettings
             && let Some(headers) = follow_up_headers(client_headers, &set_cookies)
         {
-            user.settings = self.fetch_settings(&headers).await;
+            // Only a change in the moment since the first call can have expired it.
+            user.settings = match self.fetch_settings(&headers).await {
+                Ok(s) => s,
+                Err(headers) => return AuthOutcome::SessionExpired { headers },
+            };
         }
         AuthOutcome::Authenticated { user, set_cookies }
     }
@@ -338,13 +372,21 @@ impl JavaAuthenticator {
         })
     }
 
-    async fn fetch_settings(&self, headers: &HeaderMap) -> Option<JsonMembers> {
-        let resp = self.get(Probe::Settings.path(), headers).await.ok()?;
-        if resp.status() != StatusCode::OK {
-            return None;
+    /// The settings, if Java gives them; `Err` with the headers of [`AuthOutcome::SessionExpired`].
+    async fn fetch_settings(&self, headers: &HeaderMap) -> Result<Option<JsonMembers>, HeaderMap> {
+        let Ok(resp) = self.get(Probe::Settings.path(), headers).await else {
+            return Ok(None);
+        };
+        if let Some(headers) = session_expired(resp.status(), resp.headers()) {
+            return Err(headers);
         }
-        let body = resp.into_body().collect().await.ok()?.to_bytes();
-        serde_json::from_slice(&body).ok()
+        if resp.status() != StatusCode::OK {
+            return Ok(None);
+        }
+        let Ok(body) = resp.into_body().collect().await else {
+            return Ok(None);
+        };
+        Ok(serde_json::from_slice(&body.to_bytes()).ok())
     }
 }
 
@@ -419,6 +461,52 @@ mod tests {
         assert!(follow_up_headers(&token, &[]).is_none());
         // no credentials, no session
         assert!(follow_up_headers(&h(&[]), &[]).is_none());
+    }
+
+    #[test]
+    fn only_the_redirect_to_the_logout_is_an_expired_session() {
+        let to = |l: &str| {
+            h(&[
+                ("location", l),
+                ("set-cookie", "JSESSIONID="),
+                ("connection", "x"),
+            ])
+        };
+        let expired = session_expired(StatusCode::FOUND, &to(LOGOUT_URL)).unwrap();
+        assert!(expired.contains_key(header::SET_COOKIE));
+        assert!(!expired.contains_key(header::CONNECTION));
+        // a server with a context path
+        let path = format!("/dhis{LOGOUT_URL}");
+        assert!(session_expired(StatusCode::FOUND, &to(&path)).is_some());
+        assert!(session_expired(StatusCode::FOUND, &to("/login/")).is_none());
+        assert!(session_expired(StatusCode::OK, &to(LOGOUT_URL)).is_none());
+    }
+
+    /// The first answer on an expired session is given once, to whichever call comes first.
+    #[tokio::test]
+    async fn an_expired_session_is_noticed_by_either_call() {
+        use axum::response::IntoResponse;
+        for expired_at in [Probe::Authorities.path(), Probe::Settings.path()] {
+            let app = axum::Router::new().fallback(move |uri: Uri| async move {
+                let first = uri
+                    .path_and_query()
+                    .is_some_and(|p| p.as_str() == expired_at);
+                let location = if first { LOGOUT_URL } else { "/login/" };
+                (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let java = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            let auth = JavaAuthenticator::new(java.parse().unwrap());
+            let session = h(&[("cookie", "JSESSIONID=OLD")]);
+            let outcome = auth
+                .authenticate(&session, Probe::AuthoritiesAndSettings)
+                .await;
+            assert!(
+                matches!(outcome, AuthOutcome::SessionExpired { .. }),
+                "{expired_at}"
+            );
+        }
     }
 
     /// Java closes a kept-alive connection just as the next request goes out on it.

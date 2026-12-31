@@ -304,6 +304,11 @@ impl Gateway {
                     .insert(hyper::ext::ReasonPhrase::from_static(b""));
                 (r.map(|b| b.map_err(Into::into).boxed_unsync()), Some(true))
             }
+            RustOutcome::SessionExpired(mut r) => {
+                r.extensions_mut()
+                    .insert(hyper::ext::ReasonPhrase::from_static(b""));
+                (r.map(|b| b.map_err(Into::into).boxed_unsync()), Some(false))
+            }
             RustOutcome::Fallback(_) | RustOutcome::NotAuthenticated => {
                 // `parts` keeps the original extensions (header-case map) for Java.
                 let resp = self
@@ -360,7 +365,7 @@ impl Gateway {
                         .await
                 }
                 RustOutcome::Fallback(reason) => shadow.skip(&method, &path_and_query, reason),
-                RustOutcome::NotAuthenticated => {
+                RustOutcome::NotAuthenticated | RustOutcome::SessionExpired(_) => {
                     shadow.skip(&method, &path_and_query, "not authenticated")
                 }
                 RustOutcome::Unavailable => {
