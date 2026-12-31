@@ -2,7 +2,7 @@
 
 _Read this first at the start of every session; update it at the end._
 
-- **Last updated:** 2026-12-31 (session 3)
+- **Last updated:** 2026-12-31 (session 4)
 - **Java reference:** dhis2-core `2a7855b69e` (2.44-SNAPSHOT), pinned in `ci/dhis2-core.ref`
 - **Current phase:** 2 (read-only metadata). Slices 1–3 (`/api/system/{uid,id,uuid}`,
   `/api/system/info` + the `fields=` engine, the `/api/me` authorities and settings sub-resources)
@@ -479,7 +479,41 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Evidence: `corpus/phase2/nested-fields.jsonl` (779 cases), equal to a local Java that is newer
   than the pinned one, with cold and with warm caches.
 
-## Next tasks (session 3)
+## Eleven more metadata types (session 4)
+
+- `categoryOptionCombos`, `categoryOptionGroups`, `categoryOptionGroupSets`,
+  `dataElementGroupSets`, `indicatorGroups`, `indicatorGroupSets`, `optionGroups`,
+  `optionGroupSets`, `organisationUnitGroupSets`, `organisationUnitLevels` and `attributes` use the
+  handlers of the first 15 types (`GIST_TYPES`, now 26; 55 new routes). None of their Java
+  controllers overrides a read handler.
+- `CategoryOptionCombo`: the reference to its category combo is kept in a secondary table
+  (`gist::plan::foreign_key_sql`), its name is read through the getter (the stored name; without
+  one the request goes to Java), and its access depends on its category options (`access` goes to
+  Java except for superusers).
+- `Attribute`: `objectTypes` and the 35 booleans derived from it (`attribute_flags`). Lists filter on
+  the booleans in memory, as Java does.
+- Java bug found by measuring, and reproduced: Gist always answers `false` for `mandatory` and
+  `unique` of attributes, because `GistLogic#isAttributeFlagProperty` takes every `Boolean` for an
+  object type flag. Filters on them work.
+- Goes to Java: Gist `access` of option combos and levels (an error there), Gist filters on the
+  attribute booleans (also an error), `indicatorGroupSet` of a group in several sets, paths through
+  `indicatorGroupSet`, and the options of an option group as a Gist list (ambiguous order).
+- Evidence: `corpus/phase2/more-types-{objects,lists,gist}.jsonl` (2198 cases, four users),
+  of which 2144 are equal to a local Java
+  newer than the pin. The other 54 are differences of that version: `translations` in Gist, and
+  `formName`/`displayFormName`/`displayShortName` of option groups and option group sets, which its
+  schemas no longer have. The comparison with the pinned Java and the e2e suite run in CI; mark the
+  55 rows `rust` in `endpoints.csv` when it is green.
+
+## Next tasks (session 4)
+
+1. Re-pin Java (see "Next Java re-pin" at the top), before more types are added.
+2. More types: `dataSets`, `sections`, `programs`, `programStages`, `trackedEntityTypes`,
+   `trackedEntityAttributes`, program rules (`programs` and `trackedEntityAttributes` have code of
+   their own in the controller).
+3. `users`, a slice of its own (query logic, sensitive fields).
+
+## Earlier next-tasks (session 3, done)
 
 1. Gist extras: done in session 3 except the last list under "Gist extras" above; more types.
    Metadata-list extras: done in session 3 except the list under "Metadata-list extras" above.
