@@ -625,10 +625,11 @@ async fn metadata_list(
     if params.names().any(|n| !METADATA_LIST_PARAMS.contains(&n)) {
         return fallback("list parameter not ported");
     }
-    // defaults=EXCLUDE drops default objects and empty values
-    if params.first("defaults").is_some_and(|d| d != "INCLUDE") {
-        return fallback("defaults parameter");
-    }
+    let exclude_defaults = match params.all("defaults").as_slice() {
+        [] | ["INCLUDE"] => false,
+        ["EXCLUDE"] => true,
+        _ => return fallback("defaults parameter"),
+    };
     // `order` binds to List<String>: one value is split at commas; how several values combine
     // with commas inside is not reproduced
     let order_values = params.all("order");
@@ -645,6 +646,7 @@ async fn metadata_list(
         paging,
         page,
         page_size,
+        exclude_defaults,
     };
     match list::object_list(state, user, &parts, schema, &list).await {
         Ok(r) => r,

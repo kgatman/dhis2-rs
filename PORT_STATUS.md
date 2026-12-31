@@ -24,8 +24,8 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3092 | 3032 | 0 | 60 |
-| — distinct handler methods | 770 | 756 | 0 | 14 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3092 | 3002 | 0 | 90 |
+| — distinct handler methods | 770 | 754 | 0 | 16 |
 | — controllers | 195 | 195 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
 | Config keys read by Rust, `docs/inventory/config-keys.csv` | 189 | — | — | 189 loadable |
@@ -373,27 +373,50 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   referenced objects and collections, by collection size, enum, date and in groups; orders by a
   property of a referenced object; collections kept in a `@SecondaryTable`.
 - New routes for the 15 types: `/api/{type}/{uid}/gist` and `/api/{type}/{uid}/{property}/gist`
-  (30 routes, `config/routes.toml`; ledger rows stay `java` until CI has compared them with the
-  pinned Java).
+  (30 routes, `config/routes.toml`).
 - Java behaviour found by measuring, and reproduced: the total is counted with the filters as
   given, not as planned (a bare collection or an attribute uid as filter is an error with
   `totalPages=true`; `reference.property` inner-joins in the count only); absolute URLs of a
   single object start with `null/api`; listing an owner's collection counts an empty one as 1.
 - The mapping generator reads columns mapped on getters (`@Access(PROPERTY)`, e.g.
   `CategoryOptionCombo#name`), marked `getter`.
-- Evidence: `corpus/phase2/gist-extras.jsonl` and `gist-objects.jsonl`, replayed locally against
-  `dhis2/core-dev:latest` (newer than the pin): equal except for how `translations` is written,
-  the known upstream change.
+- Evidence: `corpus/phase2/gist-extras.jsonl` and `gist-objects.jsonl`, equal to the
+  pinned Java in CI (212/212 and 322/322; a newer local image differs only in how `translations`
+  is written, the known upstream change).
 - Still answered by Java: access filters, paths of three segments (`categoryCombo.categories.id`),
   `attributeValues.attribute...` filters, collections of referenced objects, date arguments `now`
   or with a zone, `from` transformations, org unit tree/offline lists, CSV, and owner collections
   the user cannot see; plus requests Java answers with an error.
 
+## Metadata-list extras (session 3)
+
+- `dhis_query::metadata` splits filters as `DefaultQueryPlanner` does. In the database: dates,
+  properties of referenced objects (inner joins, which also drop rows with `rootJunction=OR`),
+  `null` on references, sizes and emptiness of collections, ids of collection items (`EXISTS`),
+  `token`/`!token` (with translations), `identifiable`.
+- `metadata::memory` is `InMemoryQueryEngine`: display names, attribute values, properties of
+  collection items, filters through two different references, and everything when
+  `rootJunction=OR` mixes both kinds. The compared values are selected and tested with
+  `Operator#test`'s rules (a null passes `!eq`/`!in`/`!token`; strings compare by UTF-16 unit; a
+  `Timestamp` never equals a `Date`, so `eq` on dates is always false and `ge` is `gt`). A page
+  past the end returns the last object (`PagerUtils.pageCollection`).
+- `defaults=EXCLUDE` on lists and single objects: default category objects are removed after
+  paging (total and page size are not corrected), references to them are left out, or written as
+  `{}` inside arrays.
+- Evidence: `corpus/phase2/metadata-filters.jsonl` (826 cases), equal to Java locally
+  (`dhis2/core-dev:latest`, newer than the pin); about 60 of the filter cases that Java accepts
+  are still answered by Java:
+  - `!eq`/`!in` on the ids of collection items: the pinned source runs them as `eq`/`in`, the
+    newer image as real negations (check at the next re-pin);
+  - names of users and of category option combos, `legends.*`, `userRoles` `users.*`,
+    `displayFormName`, `access.*`, `sharing.*`;
+  - dates with a zone or without leading zeros, enum and number properties in memory;
+  - orders by computed or non-simple properties, and requests Java answers with an error.
+
 ## Next tasks (session 3)
 
 1. Gist extras: done in session 3 except the last list under "Gist extras" above; more types.
-   Metadata-list extras: date values (`DateUtils.parseDate`), nested and collection filters,
-   `defaults=EXCLUDE`.
+   Metadata-list extras: done in session 3 except the list under "Metadata-list extras" above.
 2. `/api/me` (`MeDto`).
 
 ## Earlier next-tasks (slice 7 start, done or superseded)

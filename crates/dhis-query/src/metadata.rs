@@ -2,20 +2,21 @@
 //! hand to Gist: `DefaultQueryParser` (filters), `Order.parse`, `DefaultQueryPlanner` (database or
 //! in-memory) and `JpaCriteriaQueryEngine` (the SQL).
 //!
-//! Only plans whose every filter and order runs in the database are built; anything the planner
-//! would leave to the in-memory engine, and every request Java answers with an error, is
-//! [`Unsupported`] (the caller hands it to Java).
-//!
-//! Supported filters: root properties that are persisted, simple and mapped to a plain column of
-//! type `String`, `Integer`, `Double`, `Boolean` or one of [`CHECKED_ENUMS`], with the operators
-//! `eq`, `ieq`, `!eq`/`ne`/`neq`, `gt`, `lt`, `ge`/`gte`, `le`/`lte`, the `like`/`ilike` family,
-//! `in`, `!in`, `null`, `!null`; and the `query` parameter (`Filters.query`).
+//! Filters run where Java runs them: in the database (persisted properties of the object and of
+//! the objects it references, sizes and ids of collections, `identifiable`, `query`) or in
+//! memory ([`memory`]: display names, attribute values, properties of collection items).
+//! Orders the planner would leave to the in-memory engine, and every request Java answers with
+//! an error, are [`Unsupported`] (the caller hands them to Java).
 
-use dhis_schema::hibernate::Entity;
-use dhis_schema::registered::RegisteredSchema;
+pub mod memory;
+
+use dhis_core_model::java::time::{SYSTEM_TZ, parse_local_date_time};
+use dhis_schema::hibernate::{self, Entity, MappedProperty};
+use dhis_schema::registered::{self, RegisteredSchema};
 use dhis_schema::{Property, resolve_translation_base_property_name};
 
-use crate::gist::plan::SqlParam;
+use self::memory::{LeafKind, MemoryPlan, Test};
+use crate::gist::plan::{Join, SqlParam, collection_join};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unsupported(pub &'static str);
@@ -56,9 +57,14 @@ pub struct ListQuery<'a> {
 /// The `where` and `order by` clauses (on alias `e`) with their bound values (`$1`...).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
+    /// Inner joins of the objects referenced by filters (dropping rows without them, whatever
+    /// the other filters say, as Hibernate's implicit joins do).
+    pub join_sql: String,
     pub where_sql: String,
     pub order_sql: String,
     pub params: Vec<SqlParam>,
+    /// Filters to test on the selected rows, before paging.
+    pub memory: Option<MemoryPlan>,
 }
 
 /// `GetObjectListParams.splitFilters`: the comma-joined `filter` values split into filters.
@@ -177,6 +183,97 @@ enum ValueType {
     Double,
     Bool,
     Enum,
+    /// `date`: the column has no time (Hibernate binds the day only).
+    Date {
+        day: bool,
+    },
+}
+
+/// A parsed filter argument (`QueryUtils.parseValue`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Arg {
+    Text(String),
+    Int(i32),
+    Double(f64),
+    Bool(bool),
+    /// `yyyy-MM-ddTHH:mm:ss.SSS` in the server's time zone.
+    Date(String),
+}
+
+/// The filter operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Eq,
+    Ne,
+    Gt,
+    Lt,
+    Ge,
+    Le,
+    Like {
+        case_sensitive: bool,
+        mode: Like,
+        not: bool,
+    },
+    Token {
+        not: bool,
+    },
+    In,
+    NotIn,
+    Null,
+    NotNull,
+    Empty,
+    NotEmpty,
+}
+
+impl Op {
+    fn parse(op: &str) -> Option<Op> {
+        let like = |case_sensitive, mode, not| Op::Like {
+            case_sensitive,
+            mode,
+            not,
+        };
+        Some(match op {
+            "eq" => Op::Eq,
+            "!eq" | "neq" | "ne" => Op::Ne,
+            "gt" => Op::Gt,
+            "lt" => Op::Lt,
+            "gte" | "ge" => Op::Ge,
+            "lte" | "le" => Op::Le,
+            "ieq" => like(false, Like::Exact, false),
+            "like" => like(true, Like::Anywhere, false),
+            "!like" => like(true, Like::Anywhere, true),
+            "$like" => like(true, Like::Start, false),
+            "!$like" => like(true, Like::Start, true),
+            "like$" => like(true, Like::End, false),
+            "!like$" => like(true, Like::End, true),
+            "ilike" => like(false, Like::Anywhere, false),
+            "!ilike" => like(false, Like::Anywhere, true),
+            "startsWith" | "$ilike" => like(false, Like::Start, false),
+            "!$ilike" => like(false, Like::Start, true),
+            "endsWith" | "ilike$" => like(false, Like::End, false),
+            "!ilike$" => like(false, Like::End, true),
+            "token" => Op::Token { not: false },
+            "!token" => Op::Token { not: true },
+            "in" => Op::In,
+            "!in" => Op::NotIn,
+            "null" => Op::Null,
+            "!null" => Op::NotNull,
+            "empty" => Op::Empty,
+            "!empty" => Op::NotEmpty,
+            _ => return None,
+        })
+    }
+
+    fn sql(self) -> &'static str {
+        match self {
+            Op::Eq => "=",
+            Op::Ne => "<>",
+            Op::Gt => ">",
+            Op::Lt => "<",
+            Op::Ge => ">=",
+            _ => "<=",
+        }
+    }
 }
 
 struct Column<'a> {
@@ -185,10 +282,10 @@ struct Column<'a> {
     property: &'a Property,
 }
 
-/// A root property's plain column (persisted, simple, not a collection).
-fn column<'p>(entity: &Entity, p: &'p Property) -> Result<Column<'p>> {
+/// The plain column of a property (persisted, simple, not a collection) of the row `alias`.
+fn column<'p>(entity: &Entity, alias: &str, p: &'p Property) -> Result<Column<'p>> {
     if !p.persisted || !p.simple || p.collection || p.embedded_object {
-        return Err(Unsupported("in-memory filter"));
+        return Err(Unsupported("property without a plain column"));
     }
     let field = p.field_name.as_deref().ok_or(Unsupported("no field"))?;
     let m = entity
@@ -214,7 +311,15 @@ fn column<'p>(entity: &Entity, p: &'p Property) -> Result<Column<'p>> {
             Some("java.lang.Integer") => (ValueType::Int, ["integer", "integer"]),
             Some("java.lang.Double") => (ValueType::Double, ["double", "double"]),
             Some("java.lang.Boolean") => (ValueType::Bool, ["boolean", "boolean"]),
-            // dates (DateUtils.parseDate) and primitives (no parser: 400) are not ported
+            Some("java.util.Date") => match m.hibernate_type.as_deref() {
+                Some("timestamp") => (ValueType::Date { day: false }, ["timestamp", "timestamp"]),
+                Some("date") => (ValueType::Date { day: true }, ["date", "date"]),
+                None if matches!(field, "created" | "lastUpdated") => {
+                    (ValueType::Date { day: false }, ["timestamp", "timestamp"])
+                }
+                _ => return Err(Unsupported("date mapping")),
+            },
+            // primitives have no parser (400)
             _ => return Err(Unsupported("property type")),
         };
         if !m.hibernate_type.as_deref().is_none_or(|t| ok.contains(&t)) {
@@ -223,23 +328,45 @@ fn column<'p>(entity: &Entity, p: &'p Property) -> Result<Column<'p>> {
         ty
     };
     Ok(Column {
-        sql: format!("e.{col}"),
+        sql: format!("{alias}.{col}"),
         ty,
         property: p,
     })
 }
 
+/// `DateUtils.parseDate` as `yyyy-MM-ddTHH:mm:ss.SSS`. The forms with a zone or another number of
+/// digits are not reproduced.
+fn parse_date(v: &str) -> Option<String> {
+    let shape: String = v
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '9' } else { c })
+        .collect();
+    let full = match shape.as_str() {
+        "9999" => format!("{v}-01-01T00:00:00.000"),
+        "99999999" => format!("{}-{}-{}T00:00:00.000", &v[..4], &v[4..6], &v[6..]),
+        "9999-99" => format!("{v}-01T00:00:00.000"),
+        "9999-99-99" => format!("{v}T00:00:00.000"),
+        "9999-99-99T99" => format!("{v}:00:00.000"),
+        "9999-99-99T99:99" => format!("{v}:00.000"),
+        "9999-99-99T99:99:99" => format!("{v}.000"),
+        "9999-99-99T99:99:99.999" => v.to_string(),
+        _ => return None,
+    };
+    parse_local_date_time(&full, &SYSTEM_TZ)?;
+    Some(full)
+}
+
 /// `QueryUtils.parseValue(klass, value)` for the supported types; `None` where Java fails.
-fn parse_value(c: &Column<'_>, v: &str) -> Option<SqlParam> {
-    Some(match c.ty {
-        ValueType::Text => SqlParam::Text(v.to_string()),
+fn parse_value(ty: ValueType, constants: Option<&[String]>, v: &str) -> Option<Arg> {
+    Some(match ty {
+        ValueType::Text => Arg::Text(v.to_string()),
         // Integer.valueOf: optional sign, decimal digits (ASCII only here)
         ValueType::Int => {
             let digits = v.strip_prefix(['+', '-']).unwrap_or(v);
             if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
-            SqlParam::Int(v.parse().ok()?)
+            Arg::Int(v.parse().ok()?)
         }
         // Double.valueOf accepts more (hex, suffixes, whitespace, NaN): only plain decimals here
         ValueType::Double => {
@@ -262,18 +389,56 @@ fn parse_value(c: &Column<'_>, v: &str) -> Option<SqlParam> {
             if !d.is_finite() {
                 return None;
             }
-            SqlParam::Double(d)
+            Arg::Double(d)
         }
         // Boolean.valueOf: "true" in any case, anything else false
-        ValueType::Bool => SqlParam::Bool(v.eq_ignore_ascii_case("true")),
+        ValueType::Bool => Arg::Bool(v.eq_ignore_ascii_case("true")),
         ValueType::Enum => {
-            let names = c.property.constants.as_ref()?;
-            if !names.iter().any(|n| n == v) {
+            if !constants?.iter().any(|n| n == v) {
                 return None;
             }
-            SqlParam::Text(v.to_string())
+            Arg::Text(v.to_string())
         }
+        ValueType::Date { .. } => Arg::Date(parse_date(v)?),
     })
+}
+
+/// The arguments of an operator for a property of type `ty`, as `DefaultQueryParser` parses and
+/// the operator's constructor accepts them (anything else is a 400).
+fn parse_args(
+    op: Op,
+    ty: ValueType,
+    constants: Option<&[String]>,
+    arg: Option<&str>,
+) -> Result<Vec<Arg>> {
+    if matches!(op, Op::Null | Op::NotNull | Op::Empty | Op::NotEmpty) {
+        return Ok(Vec::new());
+    }
+    let arg = arg.ok_or(Unsupported("filter without value"))?;
+    let parse = |v: &str| parse_value(ty, constants, v).ok_or(Unsupported("filter value"));
+    match op {
+        Op::In | Op::NotIn => {
+            let inner = arg
+                .strip_prefix('[')
+                .and_then(|r| r.strip_suffix(']'))
+                .ok_or(Unsupported("in without brackets"))?;
+            let items = java_split(inner, ',')
+                .into_iter()
+                .map(parse)
+                .collect::<Result<Vec<_>>>()?;
+            if items.is_empty() {
+                return Err(Unsupported("empty in"));
+            }
+            Ok(items)
+        }
+        Op::Like { .. } | Op::Token { .. } if ty != ValueType::Text => {
+            Err(Unsupported("text operator on non-text"))
+        }
+        Op::Gt | Op::Lt | Op::Ge | Op::Le if ty == ValueType::Enum => {
+            Err(Unsupported("enum comparison"))
+        }
+        _ => Ok(vec![parse(arg)?]),
+    }
 }
 
 /// `String#toLowerCase(locale)` where every locale agrees (ASCII without `I`, which Turkish
@@ -282,8 +447,16 @@ fn lower_safe(v: &str) -> Option<String> {
     (v.is_ascii() && !v.contains('I')).then(|| v.to_ascii_lowercase())
 }
 
+#[derive(Default)]
 struct Builder {
     params: Vec<SqlParam>,
+    /// The joined references: their path and alias.
+    joined: Vec<(String, String)>,
+    join_sql: String,
+    /// The in-memory columns.
+    columns: Vec<String>,
+    /// Aliases used in sub-selects.
+    aliases: usize,
 }
 
 impl Builder {
@@ -291,10 +464,43 @@ impl Builder {
         self.params.push(p);
         format!("${}", self.params.len())
     }
+
+    fn bind_arg(&mut self, a: &Arg, ty: ValueType) -> String {
+        match a {
+            Arg::Text(s) => self.bind(SqlParam::Text(s.clone())),
+            Arg::Int(i) => self.bind(SqlParam::Int(*i)),
+            Arg::Double(d) => self.bind(SqlParam::Double(*d)),
+            Arg::Bool(v) => self.bind(SqlParam::Bool(*v)),
+            Arg::Date(d) => {
+                let p = self.bind(SqlParam::Text(d.replace('T', " ")));
+                if ty == (ValueType::Date { day: true }) {
+                    format!("cast(cast({p} as timestamp) as date)")
+                } else {
+                    format!("cast({p} as timestamp)")
+                }
+            }
+        }
+    }
+
+    fn alias(&mut self) -> String {
+        self.aliases += 1;
+        format!("m{}", self.aliases)
+    }
+
+    fn memory_column(&mut self, sql: String) -> usize {
+        match self.columns.iter().position(|c| *c == sql) {
+            Some(i) => i,
+            None => {
+                self.columns.push(sql);
+                self.columns.len() - 1
+            }
+        }
+    }
 }
 
-#[derive(Clone, Copy)]
-enum Like {
+/// Where a text value has to match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Like {
     Exact,
     Start,
     End,
@@ -312,100 +518,725 @@ impl Like {
     }
 }
 
-/// One `filter` (`DefaultQueryParser#parse` + the operator's predicate).
-fn filter_sql(q: &ListQuery<'_>, filter: &str, b: &mut Builder) -> Result<String> {
+/// A `filter` as `DefaultQueryParser` reads it.
+struct Parsed {
+    target: Target,
+    op: Op,
+    arg: Option<String>,
+}
+
+enum Target {
+    /// `identifiable`: id, code, name and (if persisted) short name.
+    Identifiable,
+    /// The value of an attribute.
+    Attribute(String),
+    /// A property path; all but the last are references or collections.
+    Path(Vec<&'static Property>),
+}
+
+fn parse_filter(schema: &'static RegisteredSchema, filter: &str) -> Result<Parsed> {
+    // rewriteFilter
+    let rewritten;
+    let filter = if filter.starts_with("attributeValues.attribute.id:eq:") {
+        let uid = filter.rsplit(':').next().unwrap_or("");
+        rewritten = format!("{uid}:!null");
+        rewritten.as_str()
+    } else {
+        filter
+    };
     let parts = java_split(filter, ':');
     if parts.len() < 2 {
         return Err(Unsupported("invalid filter"));
     }
-    let (path, op) = (parts[0], parts[1]);
+    let path = parts[0];
+    let op = Op::parse(parts[1]).ok_or(Unsupported("filter operator"))?;
     let arg = (parts.len() >= 3).then(|| parts[2..].join(":"));
-    if path == "identifiable" || path == "mentions" || path.contains('.') {
-        return Err(Unsupported("filter path"));
-    }
-    let p = q
-        .schema
-        .property(path)
-        .ok_or(Unsupported("unknown filter property"))?;
-    let c = column(q.entity, p)?;
-    let value = |b: &mut Builder| -> Result<String> {
-        let a = arg.as_deref().ok_or(Unsupported("filter without value"))?;
-        let v = parse_value(&c, a).ok_or(Unsupported("filter value"))?;
-        Ok(b.bind(v))
-    };
-    let like = |b: &mut Builder, case_sensitive: bool, mode: Like, not: bool| -> Result<String> {
-        if c.ty != ValueType::Text {
-            return Err(Unsupported("like on non-text"));
+    let target = match path {
+        "identifiable" => {
+            if matches!(op, Op::In | Op::NotIn) {
+                return Err(Unsupported("identifiable in"));
+            }
+            Target::Identifiable
         }
-        let a = arg.as_deref().ok_or(Unsupported("filter without value"))?;
-        let a = a.replace('%', "");
-        let (lhs, v) = if case_sensitive {
-            (c.sql.clone(), a)
-        } else {
-            (
-                format!("lower({})", c.sql),
-                lower_safe(&a).ok_or(Unsupported("locale-dependent lower case"))?,
-            )
+        "mentions" => return Err(Unsupported("mentions")),
+        _ => match resolve(schema, path)? {
+            Some(props) => Target::Path(props),
+            None => {
+                let b = path.as_bytes();
+                let uid = b.len() == 11
+                    && b[0].is_ascii_alphabetic()
+                    && b.iter().all(u8::is_ascii_alphanumeric);
+                if !uid || matches!(op, Op::In | Op::NotIn) {
+                    return Err(Unsupported("unknown filter property"));
+                }
+                Target::Attribute(path.to_string())
+            }
+        },
+    };
+    Ok(Parsed { target, op, arg })
+}
+
+/// `DefaultQueryParser#getProperty`: `None` if a property does not exist.
+fn resolve(
+    schema: &'static RegisteredSchema,
+    path: &str,
+) -> Result<Option<Vec<&'static Property>>> {
+    let names = java_split(path, '.');
+    let mut schema = Some(schema);
+    let mut out = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let Some(p) = schema
+            .ok_or(Unsupported("path through an unregistered type"))?
+            .property(name)
+        else {
+            return Ok(None);
         };
-        let rhs = b.bind(SqlParam::Text(mode.pattern(&v)));
-        Ok(match (mode, not) {
-            (Like::Exact, false) => format!("{lhs} = {rhs}"),
-            (Like::Exact, true) => format!("{lhs} <> {rhs}"),
-            (_, false) => format!("{lhs} like {rhs}"),
-            (_, true) => format!("{lhs} not like {rhs}"),
-        })
-    };
-    let compare = |b: &mut Builder, sym: &str| -> Result<String> {
-        if c.ty == ValueType::Enum && sym != "=" && sym != "<>" {
-            // not among the comparison operators' types: 400
-            return Err(Unsupported("enum comparison"));
+        if i + 1 < names.len() {
+            if p.simple && !p.collection {
+                return Err(Unsupported("path through a simple property"));
+            }
+            let next = if p.collection {
+                p.item_klass.as_deref()
+            } else {
+                p.klass.as_deref()
+            };
+            schema = next.and_then(registered::by_klass);
         }
-        Ok(format!("{} {sym} {}", c.sql, value(b)?))
+        out.push(p);
+    }
+    Ok((!out.is_empty()).then_some(out))
+}
+
+/// `DefaultQueryPlanner#isDbFilter`.
+fn is_db_filter(f: &Parsed, any: bool) -> Result<bool> {
+    let path = match &f.target {
+        Target::Identifiable => return Ok(true),
+        Target::Attribute(_) => return Ok(false),
+        Target::Path(p) => p,
     };
-    match op {
-        "eq" => compare(b, "="),
-        "!eq" | "neq" | "ne" => compare(b, "<>"),
-        "gt" => compare(b, ">"),
-        "lt" => compare(b, "<"),
-        "gte" | "ge" => compare(b, ">="),
-        "lte" | "le" => compare(b, "<="),
-        "ieq" => like(b, false, Like::Exact, false),
-        "like" => like(b, true, Like::Anywhere, false),
-        "!like" => like(b, true, Like::Anywhere, true),
-        "$like" => like(b, true, Like::Start, false),
-        "!$like" => like(b, true, Like::Start, true),
-        "like$" => like(b, true, Like::End, false),
-        "!like$" => like(b, true, Like::End, true),
-        "ilike" => like(b, false, Like::Anywhere, false),
-        "!ilike" => like(b, false, Like::Anywhere, true),
-        "startsWith" | "$ilike" => like(b, false, Like::Start, false),
-        "!$ilike" => like(b, false, Like::Start, true),
-        "endsWith" | "ilike$" => like(b, false, Like::End, false),
-        "!ilike$" => like(b, false, Like::End, true),
-        "in" | "!in" => {
-            let a = arg.as_deref().ok_or(Unsupported("filter without value"))?;
-            let inner = a
-                .strip_prefix('[')
-                .and_then(|r| r.strip_suffix(']'))
-                .ok_or(Unsupported("in without brackets"))?;
-            let mut items = Vec::new();
-            for item in java_split(inner, ',') {
-                let v = parse_value(&c, item).ok_or(Unsupported("filter value"))?;
-                items.push(b.bind(v));
+    if path.iter().any(|p| !p.persisted) {
+        return Ok(false);
+    }
+    let (Some(last), aliases) = (path.last(), &path[..path.len() - 1]) else {
+        return Err(Unsupported("empty path"));
+    };
+    if aliases.is_empty() {
+        return Ok(true);
+    }
+    if is_collection_id(path) && !any {
+        match f.op {
+            Op::Eq | Op::In => return Ok(true),
+            // the pinned version tests these like `eq` and `in` (the operators are subclasses),
+            // later ones in memory
+            Op::Ne | Op::NotIn => return Err(Unsupported("negated filter on collection ids")),
+            _ => {}
+        }
+    }
+    Ok(!aliases.iter().any(|p| p.collection || p.embedded_object) && last.simple)
+}
+
+/// `isCollectionIdPath`: the id of an object reached through at least one collection.
+fn is_collection_id(path: &[&'static Property]) -> bool {
+    let aliases = &path[..path.len() - 1];
+    path[path.len() - 1].name == "id"
+        && !aliases.iter().any(|p| p.embedded_object)
+        && aliases.iter().any(|p| p.collection)
+        && !aliases.iter().any(|p| p.simple && !p.collection)
+}
+
+/// `DefaultQueryPlanner#split`: the conditions run in the database (`None`: no filter at all) and
+/// the tests run in memory.
+#[allow(clippy::type_complexity)]
+fn split_plan(
+    q: &ListQuery<'_>,
+    b: &mut Builder,
+) -> Result<(Option<Vec<String>>, Option<Vec<Test>>)> {
+    let parsed = q
+        .filters
+        .iter()
+        .map(|f| parse_filter(q.schema, f))
+        .collect::<Result<Vec<_>>>()?;
+    let mut db = parsed
+        .iter()
+        .map(|f| is_db_filter(f, q.any))
+        .collect::<Result<Vec<_>>>()?;
+    let alias = |f: &Parsed| match &f.target {
+        Target::Path(p) if p.len() > 1 => p[0].field_name.clone(),
+        _ => None,
+    };
+    let mut roots: Vec<String> = Vec::new();
+    for (f, _) in parsed.iter().zip(&db).filter(|(_, db)| **db) {
+        if let Some(a) = alias(f)
+            && !roots.contains(&a)
+        {
+            roots.push(a);
+        }
+    }
+    if roots.len() > 1 {
+        // filters through different references are not joined
+        for (f, db) in parsed.iter().zip(&mut db) {
+            *db = *db && alias(f).is_none();
+        }
+    }
+    let mut query_in_db = true;
+    if q.any && db.contains(&false) && (db.contains(&true) || q.query.is_some()) {
+        db.fill(false);
+        query_in_db = false;
+    }
+
+    let mut sql = Vec::new();
+    let mut tests = Vec::new();
+    for (f, db) in parsed.iter().zip(&db) {
+        if *db {
+            sql.extend(db_filter(q, f, b)?);
+        } else {
+            tests.push(memory_filter(q, f, b)?);
+        }
+    }
+    if let Some(v) = q.query {
+        if query_in_db {
+            sql.push(query_sql(q, v, b)?);
+        } else {
+            tests.push(memory_query(q, v, b)?);
+        }
+    }
+    let has_db = db.contains(&true) || (q.query.is_some() && query_in_db);
+    Ok((has_db.then_some(sql), (!tests.is_empty()).then_some(tests)))
+}
+
+/// The mapping of a property.
+fn mapped<'m>(entity: &'m Entity, p: &Property) -> Result<&'m MappedProperty> {
+    entity
+        .properties
+        .get(p.field_name.as_deref().ok_or(Unsupported("no field"))?)
+        .ok_or(Unsupported("property not mapped"))
+}
+
+fn plain_entity(klass: Option<&str>) -> Result<&'static Entity> {
+    klass
+        .and_then(hibernate::entity)
+        .filter(|e| e.is_plain_class())
+        .ok_or(Unsupported("mapping shape"))
+}
+
+fn table_and_id(entity: &'static Entity) -> Result<(&'static str, &'static str)> {
+    let id = entity.id.as_ref().ok_or(Unsupported("no id"))?;
+    let table = entity.table.as_deref().ok_or(Unsupported("no table"))?;
+    Ok((table, &id.column))
+}
+
+/// The foreign key of a reference and the type it points to.
+fn reference<'m>(entity: &'m Entity, p: &Property) -> Result<(&'m str, &'static Entity)> {
+    let m = mapped(entity, p)?;
+    if m.kind != "many-to-one" || m.column_table.is_some() {
+        return Err(Unsupported("reference mapping"));
+    }
+    let fk = m.column.as_deref().ok_or(Unsupported("no fk column"))?;
+    Ok((fk, plain_entity(m.class.as_deref())?))
+}
+
+/// The rows of a collection of the row `owner`: a `from` item and its condition, with the item's
+/// alias and entity.
+fn collection_rows(
+    entity: &'static Entity,
+    owner: &str,
+    p: &'static Property,
+    b: &mut Builder,
+) -> Result<(String, String, String, &'static Entity)> {
+    let (_, owner_id) = table_and_id(entity)?;
+    let a = b.alias();
+    match collection_join(entity, p).map_err(|e| Unsupported(e.0))? {
+        Join::Table {
+            table,
+            key,
+            elem,
+            item,
+        } => {
+            let item = plain_entity(Some(item))?;
+            let (t, id) = table_and_id(item)?;
+            let j = b.alias();
+            Ok((
+                format!("{table} {j} join {t} {a} on {a}.{id} = {j}.{elem}"),
+                format!("{j}.{key} = {owner}.{owner_id}"),
+                a,
+                item,
+            ))
+        }
+        Join::Child { table, fk } => {
+            let item = plain_entity(p.item_klass.as_deref())?;
+            Ok((
+                format!("{table} {a}"),
+                format!("{a}.{fk} = {owner}.{owner_id}"),
+                a,
+                item,
+            ))
+        }
+        Join::Elements { .. } => Err(Unsupported("path through values")),
+    }
+}
+
+/// `size(collection)`.
+fn size_sql(entity: &Entity, owner: &str, p: &Property, b: &mut Builder) -> Result<String> {
+    let id = &entity.id.as_ref().ok_or(Unsupported("no id"))?.column;
+    let a = b.alias();
+    let join = collection_join(entity, p).map_err(|e| Unsupported(e.0))?;
+    let (table, key) = match &join {
+        Join::Table { table, key, .. } | Join::Elements { table, key } => (table, key),
+        Join::Child { table, fk } => (table, fk),
+    };
+    Ok(format!(
+        "(select count({a}.{key}) from {table} {a} where {a}.{key} = {owner}.{id})"
+    ))
+}
+
+/// A filter run in the database; `None` when Java leaves the predicate out.
+fn db_filter(q: &ListQuery<'_>, f: &Parsed, b: &mut Builder) -> Result<Option<String>> {
+    let path = match &f.target {
+        Target::Identifiable => return identifiable_sql(q, f, b).map(Some),
+        Target::Attribute(_) => return Err(Unsupported("attribute filter")),
+        Target::Path(p) => p,
+    };
+    if path.len() == 1 {
+        return root_filter(q, f, path[0], b);
+    }
+    if is_collection_id(path) && !q.any {
+        return collection_id_sql(q, f, path, b).map(Some);
+    }
+    let (mut entity, mut alias, mut key) = (q.entity, "e".to_string(), String::new());
+    for p in &path[..path.len() - 1] {
+        // the engine also names each alias on the root (`root.get(alias)`): an error otherwise
+        let field = p.field_name.as_deref().ok_or(Unsupported("no field"))?;
+        if !q.entity.properties.contains_key(field) {
+            return Err(Unsupported("alias unknown to the object"));
+        }
+        let (fk, target) = reference(entity, p)?;
+        key = format!("{key}.{field}");
+        alias = match b.joined.iter().find(|(k, _)| *k == key) {
+            Some((_, a)) => a.clone(),
+            None => {
+                let (table, id) = table_and_id(target)?;
+                let a = b.alias();
+                b.join_sql
+                    .push_str(&format!(" join {table} {a} on {a}.{id} = {alias}.{fk}"));
+                b.joined.push((key.clone(), a.clone()));
+                a
             }
-            if items.is_empty() {
-                return Err(Unsupported("empty in"));
-            }
+        };
+        entity = target;
+    }
+    let c = column(entity, &alias, path[path.len() - 1])?;
+    predicate(q, &c, f.op, f.arg.as_deref(), b)
+}
+
+/// A filter on a property of the object itself.
+fn root_filter(
+    q: &ListQuery<'_>,
+    f: &Parsed,
+    p: &'static Property,
+    b: &mut Builder,
+) -> Result<Option<String>> {
+    let m = mapped(q.entity, p)?;
+    if m.kind == "property" && !(p.simple && !p.collection) {
+        // a JSON value
+        let json = m
+            .hibernate_type
+            .as_deref()
+            .is_some_and(|t| ["jblTranslations", "jsbAttributeValues"].contains(&t));
+        let col = m
+            .column
+            .as_deref()
+            .filter(|_| json && !m.formula && m.column_table.is_none())
+            .ok_or(Unsupported("filter on a JSON value"))?;
+        return emptiness_sql(&format!("e.{col}"), f.op).map(Some);
+    }
+    if p.collection {
+        let args = parse_args(f.op, ValueType::Int, None, f.arg.as_deref())?;
+        let op = match f.op {
+            Op::Eq | Op::Ne | Op::Gt | Op::Lt | Op::Ge | Op::Le => f.op,
+            Op::Empty => Op::Eq,
+            Op::NotEmpty => Op::Gt,
+            _ => return Err(Unsupported("filter operator on a collection")),
+        };
+        let size = match args.first() {
+            Some(Arg::Int(n)) => *n,
+            _ => 0,
+        };
+        let sql = size_sql(q.entity, "e", p, b)?;
+        return Ok(Some(format!("{sql} {} {size}", op.sql())));
+    }
+    if !p.simple {
+        let (fk, _) = reference(q.entity, p)?;
+        return match f.op {
+            Op::Null => Ok(Some(format!("e.{fk} is null"))),
+            Op::NotNull => Ok(Some(format!("e.{fk} is not null"))),
+            _ => Err(Unsupported("filter operator on a reference")),
+        };
+    }
+    let c = column(q.entity, "e", p)?;
+    predicate(q, &c, f.op, f.arg.as_deref(), b)
+}
+
+/// `EmptyOperator`/`NotEmptyOperator` on a column (and the null operators).
+fn emptiness_sql(col: &str, op: Op) -> Result<String> {
+    Ok(match op {
+        Op::Null => format!("{col} is null"),
+        Op::NotNull => format!("{col} is not null"),
+        Op::Empty => {
+            format!("({col} is null or cast({col} as varchar) in ('null', '[]', '{{}}'))")
+        }
+        Op::NotEmpty => {
+            format!("({col} is not null and cast({col} as varchar) not in ('null', '[]', '{{}}'))")
+        }
+        _ => return Err(Unsupported("filter operator on a JSON value")),
+    })
+}
+
+/// `getCollectionIdExistsPredicate`.
+fn collection_id_sql(
+    q: &ListQuery<'_>,
+    f: &Parsed,
+    path: &[&'static Property],
+    b: &mut Builder,
+) -> Result<String> {
+    let args = parse_args(f.op, ValueType::Text, None, f.arg.as_deref())?;
+    let (mut entity, mut alias) = (q.entity, "e".to_string());
+    let (mut tables, mut conditions) = (Vec::new(), Vec::new());
+    for p in &path[..path.len() - 1] {
+        if p.collection {
+            let (from, on, a, item) = collection_rows(entity, &alias, p, b)?;
+            tables.push(from);
+            conditions.push(on);
+            (alias, entity) = (a, item);
+        } else {
+            let (fk, target) = reference(entity, p)?;
+            let (table, id) = table_and_id(target)?;
+            let a = b.alias();
+            tables.push(format!("{table} {a}"));
+            conditions.push(format!("{a}.{id} = {alias}.{fk}"));
+            (alias, entity) = (a, target);
+        }
+    }
+    let c = column(entity, &alias, path[path.len() - 1])?;
+    let values: Vec<String> = args.iter().map(|a| b.bind_arg(a, c.ty)).collect();
+    Ok(format!(
+        "exists (select 1 from {} where {} and {} in ({}))",
+        tables.join(" cross join "),
+        conditions.join(" and "),
+        c.sql,
+        values.join(", ")
+    ))
+}
+
+/// `Operator#getPredicate` on a plain column; `None` when Java leaves the predicate out.
+fn predicate(
+    q: &ListQuery<'_>,
+    c: &Column<'_>,
+    op: Op,
+    arg: Option<&str>,
+    b: &mut Builder,
+) -> Result<Option<String>> {
+    let args = parse_args(op, c.ty, c.property.constants.as_deref(), arg)?;
+    let text = match args.first() {
+        Some(Arg::Text(t)) => t.as_str(),
+        _ => "",
+    };
+    Ok(Some(match op {
+        Op::Eq | Op::Ne | Op::Gt | Op::Lt | Op::Ge | Op::Le => {
+            format!("{} {} {}", c.sql, op.sql(), b.bind_arg(&args[0], c.ty))
+        }
+        Op::In | Op::NotIn => {
+            let items: Vec<String> = args.iter().map(|a| b.bind_arg(a, c.ty)).collect();
             let in_sql = format!("{} in ({})", c.sql, items.join(", "));
-            Ok(if op == "in" {
+            if op == Op::In {
                 in_sql
             } else {
                 format!("not ({in_sql})")
+            }
+        }
+        Op::Like {
+            case_sensitive,
+            mode,
+            not,
+        } => {
+            let a = text.replace('%', "");
+            let (lhs, v) = if case_sensitive {
+                (c.sql.clone(), a)
+            } else {
+                (
+                    format!("lower({})", c.sql),
+                    lower_safe(&a).ok_or(Unsupported("locale-dependent lower case"))?,
+                )
+            };
+            let rhs = b.bind(SqlParam::Text(mode.pattern(&v)));
+            match (mode, not) {
+                (Like::Exact, false) => format!("{lhs} = {rhs}"),
+                (Like::Exact, true) => format!("{lhs} <> {rhs}"),
+                (_, false) => format!("{lhs} like {rhs}"),
+                (_, true) => format!("{lhs} not like {rhs}"),
+            }
+        }
+        Op::Token { not } => {
+            let value = text.to_lowercase();
+            if !not
+                && c.property.field_name.as_deref() == Some("uid")
+                && value.encode_utf16().count() < 4
+            {
+                return Ok(None);
+            }
+            let regex = b.bind(SqlParam::Text(memory::token_regex(&value)));
+            let found = format!("regexp_search({}, {regex})", c.sql);
+            match c.property.translation_key.as_deref() {
+                _ if not => format!("{found} = false"),
+                Some(key) if c.property.translatable => {
+                    // the object's own translations, also for a referenced object's property
+                    let tr = plain_column(q.entity, "translations")?;
+                    let language = q.db_locale.split('_').next().unwrap_or("");
+                    format!(
+                        "(jsonb_search_translated_token({tr}, '{{{}}}', '{}', {regex}) = true or {found} = true)",
+                        literal_safe(key)?,
+                        literal_safe(language)?
+                    )
+                }
+                _ => format!("{found} = true"),
+            }
+        }
+        Op::Null | Op::NotNull => emptiness_sql(&c.sql, op)?,
+        Op::Empty | Op::NotEmpty if c.ty == ValueType::Text => emptiness_sql(&c.sql, op)?,
+        Op::Empty | Op::NotEmpty => return Err(Unsupported("empty on non-text")),
+    }))
+}
+
+/// The properties `identifiable` stands for.
+fn identifiable_properties(q: &ListQuery<'_>) -> Result<Vec<&'static Property>> {
+    let mut out = Vec::new();
+    for name in ["id", "code", "name"] {
+        out.push(
+            q.schema
+                .property(name)
+                .ok_or(Unsupported("identifiable property"))?,
+        );
+    }
+    out.extend(q.schema.property("shortName").filter(|p| p.persisted));
+    Ok(out)
+}
+
+/// `buildIdentifiableFilter`.
+fn identifiable_sql(q: &ListQuery<'_>, f: &Parsed, b: &mut Builder) -> Result<String> {
+    let mut or = Vec::new();
+    for p in identifiable_properties(q)? {
+        let c = column(q.entity, "e", p)?;
+        if c.ty != ValueType::Text {
+            return Err(Unsupported("identifiable column"));
+        }
+        or.extend(predicate(q, &c, f.op, f.arg.as_deref(), b)?);
+    }
+    Ok(format!("({})", or.join(" or ")))
+}
+
+/// A filter tested in memory.
+fn memory_filter(q: &ListQuery<'_>, f: &Parsed, b: &mut Builder) -> Result<Test> {
+    match &f.target {
+        Target::Identifiable => Ok(Test::Any(
+            identifiable_properties(q)?
+                .into_iter()
+                .map(|p| memory_test(q, &[p], f.op, f.arg.as_deref(), b))
+                .collect::<Result<_>>()?,
+        )),
+        Target::Attribute(uid) => {
+            let col = q
+                .entity
+                .properties
+                .get("attributeValues")
+                .filter(|m| m.hibernate_type.as_deref() == Some("jsbAttributeValues"))
+                .and_then(|m| m.column.as_deref())
+                .ok_or(Unsupported("no attribute values column"))?;
+            let sql = format!(
+                "jsonb_build_array(jsonb_extract_path_text(e.{col}, '{}', 'value'))",
+                literal_safe(uid)?
+            );
+            Ok(Test::Leaf {
+                column: b.memory_column(sql),
+                kind: LeafKind::Text,
+                op: f.op,
+                args: parse_args(f.op, ValueType::Text, None, f.arg.as_deref())?,
             })
         }
-        "null" => Ok(format!("{} is null", c.sql)),
-        "!null" => Ok(format!("{} is not null", c.sql)),
-        _ => Err(Unsupported("filter operator")),
+        Target::Path(path) => memory_test(q, path, f.op, f.arg.as_deref(), b),
+    }
+}
+
+/// `InMemoryQueryEngine#matchesQuery`.
+fn memory_query(q: &ListQuery<'_>, value: &str, b: &mut Builder) -> Result<Test> {
+    let like = Op::Like {
+        case_sensitive: false,
+        mode: Like::Anywhere,
+        not: false,
+    };
+    let mut tests = Vec::new();
+    for (name, op) in [("id", Op::Eq), ("code", Op::Eq), ("name", like)] {
+        let p = q
+            .schema
+            .property(name)
+            .ok_or(Unsupported("query property"))?;
+        tests.push(memory_test(q, &[p], op, Some(value), b)?);
+    }
+    Ok(Test::Any(tests))
+}
+
+fn memory_test(
+    q: &ListQuery<'_>,
+    path: &[&'static Property],
+    op: Op,
+    arg: Option<&str>,
+    b: &mut Builder,
+) -> Result<Test> {
+    let start = b.aliases;
+    let (sql, kind) = values_sql(q.entity, "e", path, b)?;
+    let ty = match kind {
+        LeafKind::Text | LeafKind::Translated(_) => ValueType::Text,
+        LeafKind::Date => ValueType::Date { day: false },
+        LeafKind::Size => ValueType::Int,
+        LeafKind::Object => {
+            if !matches!(op, Op::Null | Op::NotNull) {
+                return Err(Unsupported("filter operator on a reference"));
+            }
+            ValueType::Text
+        }
+    };
+    if kind == LeafKind::Size && matches!(op, Op::In | Op::NotIn | Op::Null | Op::NotNull) {
+        return Err(Unsupported("filter operator on a collection"));
+    }
+    // the aliases are local to the expression: equal paths give equal columns
+    b.aliases = start;
+    Ok(Test::Leaf {
+        column: b.memory_column(sql),
+        kind,
+        op,
+        args: parse_args(op, ty, None, arg)?,
+    })
+}
+
+/// The values a path reaches from the row `alias`, as a JSONB array: one per collection item, a
+/// single null where a reference is missing, none for an empty collection.
+fn values_sql(
+    entity: &'static Entity,
+    alias: &str,
+    path: &[&'static Property],
+    b: &mut Builder,
+) -> Result<(String, LeafKind)> {
+    let (p, rest) = path.split_first().ok_or(Unsupported("empty path"))?;
+    if rest.is_empty() {
+        let (sql, kind) = leaf_sql(entity, alias, p, b)?;
+        return Ok((format!("jsonb_build_array({sql})"), kind));
+    }
+    if p.embedded_object || !p.persisted {
+        return Err(Unsupported("path through a computed property"));
+    }
+    if p.collection {
+        let (from, on, a, item) = collection_rows(entity, alias, p, b)?;
+        let (inner, kind) = values_sql(item, &a, rest, b)?;
+        let v = b.alias();
+        return Ok((
+            format!(
+                "(select coalesce(jsonb_agg({v}.x), '[]') from {from} \
+                 cross join lateral jsonb_array_elements({inner}) {v}(x) where {on})"
+            ),
+            kind,
+        ));
+    }
+    let (fk, target) = reference(entity, p)?;
+    let (table, id) = table_and_id(target)?;
+    let a = b.alias();
+    let (inner, kind) = values_sql(target, &a, rest, b)?;
+    Ok((
+        format!(
+            "(case when {alias}.{fk} is null then '[null]'::jsonb \
+             else (select {inner} from {table} {a} where {a}.{id} = {alias}.{fk}) end)"
+        ),
+        kind,
+    ))
+}
+
+/// The value a getter returns, for the getters read from the Java source.
+fn leaf_sql(
+    entity: &'static Entity,
+    alias: &str,
+    p: &'static Property,
+    b: &mut Builder,
+) -> Result<(String, LeafKind)> {
+    let is_user = ["username", "firstName"]
+        .iter()
+        .all(|f| entity.properties.contains_key(*f));
+    // a plain text column behind a getter that returns the field
+    let text = |field: &str| -> Result<String> {
+        let checked = match field {
+            "uid" | "username" => true,
+            // User#getName is derived
+            "name" | "code" | "shortName" | "description" => !is_user,
+            _ => false,
+        };
+        entity
+            .properties
+            .get(field)
+            .filter(|m| {
+                checked
+                    && m.kind == "property"
+                    && !m.getter
+                    && !m.formula
+                    && m.column_table.is_none()
+                    && m.hibernate_type
+                        .as_deref()
+                        .is_none_or(|t| ["text", "string"].contains(&t))
+            })
+            .and_then(|m| m.column.as_deref())
+            .map(|c| format!("{alias}.{c}"))
+            .ok_or(Unsupported("getter not reproduced"))
+    };
+    let translated = match p.name.as_str() {
+        "displayName" => Some(("NAME", "name")),
+        "displayShortName" => Some(("SHORT_NAME", "shortName")),
+        "displayDescription" => Some(("DESCRIPTION", "description")),
+        _ => None,
+    };
+    if let Some((key, base)) = translated {
+        let base = text(base)?;
+        let tr = entity
+            .properties
+            .get("translations")
+            .filter(|m| m.hibernate_type.as_deref() == Some("jblTranslations"))
+            .and_then(|m| m.column.as_deref())
+            .ok_or(Unsupported("no translations column"))?;
+        return Ok((
+            format!("jsonb_build_object('t', {alias}.{tr}::text, 'b', {base})"),
+            LeafKind::Translated(key),
+        ));
+    }
+    if !p.persisted || p.embedded_object {
+        return Err(Unsupported("computed property"));
+    }
+    if p.collection {
+        return Ok((size_sql(entity, alias, p, b)?, LeafKind::Size));
+    }
+    if !p.simple {
+        let (fk, _) = reference(entity, p)?;
+        return Ok((
+            format!("case when {alias}.{fk} is null then null else true end"),
+            LeafKind::Object,
+        ));
+    }
+    match p.field_name.as_deref() {
+        Some("created" | "lastUpdated") => {
+            let c = column(entity, alias, p)?;
+            Ok((
+                format!(
+                    "to_char(date_trunc('milliseconds', {}), 'YYYY-MM-DD\"T\"HH24:MI:SS.MS')",
+                    c.sql
+                ),
+                LeafKind::Date,
+            ))
+        }
+        Some(field) => Ok((text(field)?, LeafKind::Text)),
+        None => Err(Unsupported("no field")),
     }
 }
 
@@ -578,18 +1409,17 @@ fn order_sql(q: &ListQuery<'_>, o: &Order<'_>) -> Result<String> {
 
 /// The plan of `queryService.query(query)` (and `count`, which uses its `where`).
 pub fn plan(q: &ListQuery<'_>) -> Result<Plan> {
-    let mut b = Builder { params: Vec::new() };
-    let mut filters = Vec::new();
-    for f in q.filters {
-        filters.push(filter_sql(q, f, &mut b)?);
-    }
-    if let Some(v) = q.query {
-        filters.push(query_sql(q, v, &mut b)?);
-    }
+    let mut b = Builder::default();
+    let (filters, memory) = split_plan(q, &mut b)?;
     let mut clauses = Vec::new();
-    if !filters.is_empty() {
+    if let Some(filters) = filters {
         let junction = if q.any { " or " } else { " and " };
-        clauses.push(format!("({})", filters.join(junction)));
+        clauses.push(if filters.is_empty() {
+            // every predicate was skipped: an empty junction
+            if q.any { "0=1" } else { "1=1" }.to_string()
+        } else {
+            format!("({})", filters.join(junction))
+        });
     }
     if let Some((uid, groups)) = q.sharing_user
         && q.schema.shareable
@@ -641,9 +1471,15 @@ pub fn plan(q: &ListQuery<'_>) -> Result<Plan> {
         .collect::<Result<Vec<_>>>()?
         .join(", ");
     Ok(Plan {
+        join_sql: b.join_sql,
         where_sql,
         order_sql,
         params: b.params,
+        memory: memory.map(|tests| MemoryPlan {
+            columns: b.columns,
+            tests,
+            any: q.any,
+        }),
     })
 }
 
@@ -736,14 +1572,117 @@ mod tests {
         let f = vec!["valueType:in:[NUMBER,TEXT]".to_string()];
         let p = plan(&query("dataElement", &f, &[], None)).unwrap();
         assert_eq!(p.where_sql, "(e.valuetype in ($1, $2))");
-        for bad in [
-            "valueType:eq:number",
-            "name:token:x",
-            "value:like:1",
-            "name:eq",
-        ] {
+        for bad in ["valueType:eq:number", "value:like:1", "name:eq"] {
             let f = vec![bad.to_string()];
             assert!(plan(&query("dataElement", &f, &[], None)).is_err(), "{bad}");
         }
+    }
+
+    fn planned(singular: &str, filters: &[&str], any: bool) -> Result<Plan> {
+        let f: Vec<String> = filters.iter().map(ToString::to_string).collect();
+        let mut q = query(singular, &f, &[], None);
+        q.any = any;
+        plan(&q)
+    }
+
+    #[test]
+    fn references_join_and_dates_cast() {
+        let p = planned("dataElement", &["categoryCombo.name:like:x"], false).unwrap();
+        assert_eq!(
+            p.join_sql,
+            " join categorycombo m1 on m1.categorycomboid = e.categorycomboid"
+        );
+        assert_eq!(p.where_sql, "(m1.name like $1)");
+        assert!(p.memory.is_none());
+        let p = planned(
+            "dataElement",
+            &["optionSet:null", "created:gt:2020-01"],
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            p.where_sql,
+            "(e.optionsetid is null and e.created > cast($1 as timestamp))"
+        );
+        assert_eq!(p.params, [SqlParam::Text("2020-01-01 00:00:00.000".into())]);
+        for bad in [
+            "created:gt:now",
+            "created:gt:2020-02-30",
+            "created:like:2020",
+        ] {
+            assert!(planned("constant", &[bad], false).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn collections_by_size_and_id() {
+        let p = planned("dataElement", &["legendSets:empty"], false).unwrap();
+        assert!(p.where_sql.ends_with(" = 0)"), "{}", p.where_sql);
+        let id = "legendSets.id:in:[a,b]";
+        let p = planned("dataElement", &[id], false).unwrap();
+        assert!(
+            p.where_sql.contains("exists (select 1 from "),
+            "{}",
+            p.where_sql
+        );
+        assert!(p.memory.is_none());
+        // no EXISTS with rootJunction=OR
+        assert!(
+            planned("dataElement", &[id], true)
+                .unwrap()
+                .memory
+                .is_some()
+        );
+        assert!(planned("dataElement", &["legendSets.id:!in:[a]"], false).is_err());
+    }
+
+    #[test]
+    fn splits_like_the_planner() {
+        // AND: the database part stays there
+        let f = ["displayName:like:x", "name:like:y"];
+        let p = planned("constant", &f, false).unwrap();
+        assert_eq!(p.where_sql, "(e.name like $1)");
+        assert_eq!(p.memory.unwrap().tests.len(), 1);
+        // OR: everything moves to memory
+        let p = planned("constant", &f, true).unwrap();
+        assert_eq!((p.where_sql.as_str(), p.params.len()), ("1=1", 0));
+        assert_eq!(p.memory.unwrap().tests.len(), 2);
+        // filters through different references are not joined
+        let f = ["optionSet.name:!eq:x", "categoryCombo.name:!eq:x"];
+        let p = planned("dataElement", &f, false).unwrap();
+        assert_eq!(p.join_sql, "");
+        assert_eq!(p.memory.unwrap().columns.len(), 2);
+    }
+
+    #[test]
+    fn short_uid_tokens_are_skipped() {
+        let p = planned("constant", &["id:token:abc"], false).unwrap();
+        assert_eq!(p.where_sql, "1=1");
+        let p = planned("constant", &["id:token:abc"], true).unwrap();
+        assert_eq!(p.where_sql, "0=1");
+        let p = planned("constant", &["identifiable:token:ab"], false).unwrap();
+        assert!(
+            p.where_sql.starts_with("((regexp_search(e.code, "),
+            "{}",
+            p.where_sql
+        );
+        assert!(p.where_sql.contains("'{NAME}', 'fr', "), "{}", p.where_sql);
+    }
+
+    #[test]
+    fn in_memory_values() {
+        use dhis_core_model::locale::Locale;
+        let f = ["displayName:ilike:CORP", "Crp0Attr001:!eq:v"];
+        let m = planned("dataElement", &f, false).unwrap().memory.unwrap();
+        let fr = Locale::parse("fr").unwrap();
+        let row = |name: &str, attribute: &str| {
+            vec![
+                Some(format!("[{{\"t\": null, \"b\": {name}}}]")),
+                Some(format!("[{attribute}]")),
+            ]
+        };
+        assert_eq!(m.matches(&row("\"A corpus\"", "null"), &fr), Some(true));
+        assert_eq!(m.matches(&row("\"A corpus\"", "\"v\""), &fr), Some(false));
+        assert_eq!(m.matches(&row("null", "null"), &fr), Some(false));
     }
 }
