@@ -31,6 +31,8 @@ pub(crate) struct ListRequest {
     pub paging: bool,
     pub page: i32,
     pub page_size: i32,
+    /// The parameters of `GetUserObjectListParams`.
+    pub users: super::users::UserFilter,
     /// `defaults=EXCLUDE`.
     pub exclude_defaults: bool,
 }
@@ -129,7 +131,7 @@ pub(crate) async fn object_list(
             .map_err(|_| NotPorted("user groups"))?
     };
     let sharing_user = (!prep.acl_user.superuser).then_some((prep.acl_user.uid, &groups[..]));
-    let plan = metadata::plan(&ListQuery {
+    let mut plan = metadata::plan(&ListQuery {
         schema,
         entity,
         filters: &filters,
@@ -140,6 +142,14 @@ pub(crate) async fn object_list(
         sharing_user,
     })
     .map_err(|e| NotPorted(e.0))?;
+
+    if !list.users.is_empty() {
+        if list.any {
+            return Err(NotPorted("user parameters with rootJunction=OR"));
+        }
+        let conditions = list.users.conditions(entity, &mut plan.params)?;
+        plan.where_sql = format!("({}){conditions}", plan.where_sql);
+    }
 
     // GetObjectListParams#getPagination
     let paging = if list.paging {

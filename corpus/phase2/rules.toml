@@ -55,6 +55,11 @@ reason = "Java stamps the user's lastUpdated on every basic-auth login (measured
 # Registered schemas (ADR 0007): Java reorders these on every JVM start (measured across a
 # restart: same content, different order), so no client can depend on the order. Rust serves the
 # order of the captured run.
+[[ignore_key]]
+key = "lastLogin"
+paths = ["/api/users"]
+reason = "Java stamps the user's lastLogin on every basic-auth login, so the Java and gateway requests see different values."
+
 [[unordered]]
 key = "schemas"
 paths = ["/api/schemas"]
@@ -494,3 +499,38 @@ reason = "On an object nested in this type (`ref[*]`), a Set of entities: its or
 key = "dataSets.organisationUnits"
 paths = ["/api/dataSetNotificationTemplates"]
 reason = "On an object nested in this type (`ref[*]`), a Set of entities: its order depends on Hibernate's second-level cache (measured, see `/api/programs`)."
+
+[[unordered]]
+key = "userGroups"
+paths = ["/api/users"]
+reason = "A Set of entities: its HashSet order depends on what Hibernate has cached (measured: see the nested sets above). None of these keys is the list itself on this path."
+
+[[unordered]]
+key = "userRoles"
+paths = ["/api/users"]
+reason = "A Set of entities: its HashSet order depends on what Hibernate has cached (measured: see the nested sets above). None of these keys is the list itself on this path."
+
+[[unordered]]
+key = "organisationUnits"
+paths = ["/api/users"]
+reason = "A Set of entities: its HashSet order depends on what Hibernate has cached (measured: see the nested sets above). None of these keys is the list itself on this path."
+
+[[unordered]]
+key = "dataViewOrganisationUnits"
+paths = ["/api/users"]
+reason = "A Set of entities: its HashSet order depends on what Hibernate has cached (measured: see the nested sets above). None of these keys is the list itself on this path."
+
+[[unordered]]
+key = "teiSearchOrganisationUnits"
+paths = ["/api/users"]
+reason = "A Set of entities: its HashSet order depends on what Hibernate has cached (measured: see the nested sets above). None of these keys is the list itself on this path."
+
+[[unordered]]
+key = "organisationUnits.users"
+paths = ["/api/me", "/api/programs"]
+reason = "OrganisationUnit#users and UserRole#members are HashSets of entities, whose order has no meaning. Known difference: Java's order was stable in nine measurements (three cache clears), Rust writes the rows in the order of the database."
+
+[[unordered]]
+key = "userRoles.users"
+paths = ["/api/me", "/api/programs"]
+reason = "OrganisationUnit#users and UserRole#members are HashSets of entities, whose order has no meaning. Known difference: Java's order was stable in nine measurements (three cache clears), Rust writes the rows in the order of the database."
