@@ -259,6 +259,8 @@ const DYNAMIC: &[(&str, &str)] = &[
     dynamic!("org.hisp.dhis.schema.transformer.UserPropertyTransformer$UserDto"),
     dynamic!("org.hisp.dhis.webapi.controller.user.MeDto"),
     dynamic!("org.hisp.dhis.common.ObjectStyle"),
+    dynamic!("org.hisp.dhis.program.ProgramCategoryMapping"),
+    dynamic!("org.hisp.dhis.program.ProgramCategoryOptionMapping"),
     dynamic!("org.hisp.dhis.dataset.DataInputPeriod"),
     dynamic!("org.hisp.dhis.period.Period"),
     dynamic!("org.hisp.dhis.trackerdataview.TrackerDataView"),

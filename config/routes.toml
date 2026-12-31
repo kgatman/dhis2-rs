@@ -1276,3 +1276,63 @@ methods = ["GET", "HEAD"]
 path = "/api/relationshipTypes/{uid}/{property}/gist"
 backend = "rust"
 note = "RelationshipTypeController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programs"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programs/gist"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programs/{uid}"
+backend = "rust"
+note = "TrackedEntityTypeController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programs/{uid}/gist"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programs/{uid}/{property}/gist"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityAttributes"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityAttributes/gist"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityAttributes/{uid}"
+backend = "rust"
+note = "TrackedEntityTypeController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityAttributes/{uid}/gist"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityAttributes/{uid}/{property}/gist"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectPropertyGist"

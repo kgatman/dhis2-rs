@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2897 | 0 | 206 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2887 | 0 | 216 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -536,15 +536,27 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   of rule actions are a `HashSet` of enum constants: `WEB`, `ANDROID` in some JVMs and the reverse
   in others, whatever the stored order. Rust writes the declaration order.
 - Goes to Java: `compulsoryDataElementOperands`, `greyedFields` and `interpretations` that are not
-  empty, `renderType` of a stage's data elements, Gist on relationship types with all fields and
+  empty, Gist on relationship types with all fields and
   Gist `access` or `sharing` of types without sharing (errors there), lists of embedded items.
 - Evidence: `corpus/phase2/program-types-{objects,lists,gist}.jsonl` (4304 cases, four users) and
   all other corpora, `ci/e2e/compare-java.sh`.
 
+## Programs and tracked entity attributes (session 4)
+
+- `GIST_TYPES` now 40; 10 new routes. `/api/programs/{uid}/metadata`, `orgUnits`, `copy` and the
+  reserved values of attributes (`generate`, `generateAndReserve`, `requiredValues`) stay in Java.
+- `userFilter=true` of `/api/programs` is ported for superusers only; other users go to Java.
+- `trigramIndexed` is computed from `pg_indexes`, and only when the text of `fields` holds `*` or
+  `trigramIndexed`; without `fields`, and for `:all`, Java writes `false`.
+- New values: `categoryMappings` (in Java's hash order), `blockedSearchOperators` (enum set, any order in
+  Java), `renderType` of program attributes and stage data elements (only the type; Gist writes all
+  members), the 16 translated labels of a program, names of program attributes.
+- Evidence: `corpus/phase2/programs-attributes-{objects,lists,gist}.jsonl` (1506 cases, four
+  users) and all other corpora, `ci/e2e/compare-java.sh`.
+
 ## Next tasks (session 4)
 
-1. More types: `programs` and `trackedEntityAttributes` (they have code of their own in the
-   controller).
+1. The remaining generic metadata types.
 2. `users`, a slice of its own (query logic, sensitive fields).
 
 ## Earlier next-tasks (session 3, done)

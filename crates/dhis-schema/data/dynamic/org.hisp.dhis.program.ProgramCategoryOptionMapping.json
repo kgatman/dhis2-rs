@@ -1,0 +1,45 @@
+{
+ "__schema__": {
+  "name": "optionMapping",
+  "propertyType": "null",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": false,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": false,
+  "writable": false,
+  "propertyTransformer": false
+ },
+ "filter": {
+  "name": "filter",
+  "fieldName": "filter",
+  "klass": "java.lang.String",
+  "propertyType": "TEXT",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "optionId": {
+  "name": "optionId",
+  "fieldName": "optionId",
+  "klass": "java.lang.String",
+  "propertyType": "TEXT",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ }
+}
