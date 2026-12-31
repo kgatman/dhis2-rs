@@ -407,3 +407,78 @@ if ! curl -sf "${auth[@]}" "$java/api/programRules/Crp0PRul001" -o /dev/null; th
   curl -sf "${auth[@]}" -H 'Content-Type: application/json-patch+json' -X PATCH "$java/api/programStageSections/Crp0PSSe001" \
     -d '[{"op":"add","path":"/programIndicators","value":[{"id":"Crp0PInd001"}]}]' -o /dev/null -w "%{http_code}\n"
 fi
+
+# Programs and tracked entity attributes (corpus/phase2/programs-attributes*.jsonl): a tracker
+# program and an attribute with everything set, programs with each kind of sharing, and an attribute with a trigram index made by Java's own job.
+trackers=$(python3 - <<'PY'
+import json
+def sh(public, user=None, group=None):
+    return {"public": public, "users": {"Crp0User001": {"id": "Crp0User001", "access": user}} if user else {},
+            "userGroups": {"Crp0Grp0001": {"id": "Crp0Grp0001", "access": group}} if group else {}}
+def tr(**kv): return [{"property": k, "locale": "fr", "value": v} for k, v in kv.items()]
+ref = lambda i: {"id": i}
+ids = lambda *a: [ref(i) for i in a]
+style = {"color": "#00ff00", "icon": "corpus_program"}
+labels = {n: "Corpus " + n for n in ("enrollmentDateLabel", "incidentDateLabel", "enrollmentLabel", "enrollmentsLabel", "followUpLabel", "orgUnitLabel",
+          "relationshipLabel", "relationshipsLabel", "noteLabel", "notesLabel", "trackedEntityAttributeLabel", "trackedEntityAttributesLabel",
+          "programStageLabel", "programStagesLabel", "eventLabel", "eventsLabel")}
+def key(n): return "".join("_" + c if c.isupper() else c.upper() for c in n)
+m = {
+  "attributes": [{"id": "Crp0Attr007", "name": "Corpus tracker attribute", "valueType": "TEXT", "programAttribute": True,
+                  "trackedEntityAttributeAttribute": True, "sharing": sh("r-------")}],
+  "trackedEntityAttributes": [
+    {"id": "Crp0TEA0010", "name": "Corpus full attribute", "shortName": "CFA", "code": "CORPUS_TEA", "description": "All \"set\"", "formName": "Attribute form",
+     "valueType": "TEXT", "aggregationType": "NONE", "inherit": True, "optionSet": None, "displayOnVisitSchedule": True, "sortOrderInVisitSchedule": 3,
+     "displayInListNoProgram": True, "sortOrderInListNoProgram": 4, "unique": True, "orgunitScope": True, "generated": True, "pattern": "SEQUENTIAL(###)",
+     "fieldMask": "\\d{3}", "style": style, "skipSynchronization": True, "minCharactersToSearch": 2, "preferredSearchOperator": "EQ",
+     "blockedSearchOperators": ["LIKE", "SW"], "trigramIndexable": True, "sharing": sh("r-------"),
+     "translations": tr(NAME="Attribut complet", SHORT_NAME="AC", DESCRIPTION="tout", FORM_NAME="Formulaire"),
+     "attributeValues": [{"attribute": ref("Crp0Attr007"), "value": "tea"}]},
+    {"id": "Crp0TEA0011", "name": "Corpus user attribute", "shortName": "CUA", "valueType": "NUMBER", "aggregationType": "SUM",
+     "trigramIndexable": False, "sharing": sh("--------", user="r-------")},
+    {"id": "Crp0TEA0012", "name": "Corpus group attribute", "shortName": "CGA", "valueType": "DATE", "aggregationType": "NONE",
+     "sharing": sh("--------", group="rw------")}],
+  "programs": [
+    dict(labels, **{"id": "Crp0Prog011", "name": "Corpus full program", "shortName": "CFP", "code": "CORPUS_PROG", "description": "All \"set\" & <more>",
+     "formName": "Program form", "version": 4, "programType": "WITH_REGISTRATION", "trackedEntityType": ref("Crp0TETy001"),
+     "displayIncidentDate": True, "ignoreOverdueEvents": True, "onlyEnrollOnce": True, "selectEnrollmentDatesInFuture": True,
+     "selectIncidentDatesInFuture": True, "relatedProgram": ref("Crp0Prog010"), "dataEntryForm": ref("Crp0DEFm001"), "style": style,
+     "categoryCombo": ref("Crp0CCmb002"), "skipOffline": True, "displayFrontPageList": True, "useFirstStageDuringRegistration": True,
+     "featureType": "POINT", "expiryDays": 5, "expiryPeriodType": "Monthly", "completeEventsExpiryDays": 6, "openDaysAfterCoEndDate": 7,
+     "minAttributesRequiredToSearch": 2, "maxTeiCountToReturn": 8, "accessLevel": "AUDITED", "enableChangeLog": True,
+     "sharing": sh("rwrw----"), "organisationUnits": ids("Crp0OrgU001", "Crp0OrgU002"), "userRoles": ids("Crp0Role001"),
+     "translations": tr(NAME="Programme complet", SHORT_NAME="PC", DESCRIPTION="décrit", FORM_NAME="Formulaire",
+                        **{key(n): "Libellé " + n for n in labels}),
+     "attributeValues": [{"attribute": ref("Crp0Attr007"), "value": "prog"}],
+     "categoryMappings": [
+       {"id": "Crp0PCMp00%d" % (i + 1), "categoryId": "Crp0Cat0003", "mappingName": "Mapping \"%d\"" % i,
+        "optionMappings": [{"optionId": "Crp0COpt010", "filter": "1 < 2"}, {"optionId": "Crp0COpt011"}] if i == 0 else []} for i in range(3)],
+     "programTrackedEntityAttributes": [
+       {"id": "Crp0PTEA011", "trackedEntityAttribute": ref("Crp0TEA0010"), "sortOrder": 1, "displayInList": True, "mandatory": True,
+        "allowFutureDate": True, "searchable": True, "renderOptionsAsRadio": True,
+        "renderType": {"DESKTOP": {"type": "DROPDOWN"}, "MOBILE": {"type": "AUTOCOMPLETE"}}},
+       {"id": "Crp0PTEA012", "trackedEntityAttribute": ref("Crp0TEA0011"), "sortOrder": 2}]}),
+    {"id": "Crp0Prog012", "name": "Corpus event program", "shortName": "CEP", "programType": "WITHOUT_REGISTRATION", "sharing": sh("--rw----"),
+     "translations": tr(NAME="Programme d'événements")},
+    {"id": "Crp0Prog013", "name": "Corpus metadata only program", "shortName": "CMOP", "programType": "WITHOUT_REGISTRATION", "sharing": sh("r-------")},
+    {"id": "Crp0Prog014", "name": "Corpus user data program", "shortName": "CUDP", "programType": "WITHOUT_REGISTRATION",
+     "sharing": sh("--------", user="--r-----")},
+    {"id": "Crp0Prog015", "name": "Corpus group data program", "shortName": "CGDP", "programType": "WITHOUT_REGISTRATION",
+     "sharing": sh("--------", group="rwr-----")},
+    {"id": "Crp0Prog016", "name": "Corpus private program", "shortName": "CPP", "programType": "WITHOUT_REGISTRATION", "sharing": sh("--------")}]}
+print(json.dumps(m))
+PY
+)
+if ! curl -sf "${auth[@]}" "$java/api/programs/Crp0Prog011" -o /dev/null; then
+  post "$trackers"
+fi
+# The trigram index of Crp0TEA0010 (`trigramIndexed`), built by the job that does it in production
+trigram() { curl -sf "${auth[@]}" "$java/api/trackedEntityAttributes/Crp0TEA0010?fields=trigramIndexed" | grep -q true; }
+if ! trigram; then
+  curl -sf "${auth[@]}" "$java/api/jobConfigurations/Crp0JobTrg1" -o /dev/null || curl -sf "${auth[@]}" -H 'Content-Type: application/json' \
+    -X POST "$java/api/jobConfigurations" -o /dev/null -w "%{http_code}\n" \
+    -d '{"id":"Crp0JobTrg1","name":"Corpus trigram index","jobType":"TRACKER_TRIGRAM_INDEX_MAINTENANCE","cronExpression":"0 0 3 ? * *","jobParameters":{}}'
+  curl -sf "${auth[@]}" -X POST "$java/api/jobConfigurations/Crp0JobTrg1/execute" -o /dev/null -w "%{http_code}\n"
+  for _ in $(seq 60); do trigram && break; sleep 1; done
+  trigram || { echo "no trigram index" >&2; exit 1; }
+fi

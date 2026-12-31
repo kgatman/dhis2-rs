@@ -78,6 +78,8 @@ pub const GIST_TYPES: &[&str] = &[
     "programIndicatorGroup",
     "trackedEntityType",
     "relationshipType",
+    "program",
+    "trackedEntityAttribute",
 ];
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -543,6 +545,9 @@ async fn get_object_list(
         let page = binder.int("page", 1)?;
         let page_size = binder.int("pageSize", 50)?;
         let any_filter = binder.junction_or()?;
+        if schema.simple_name() == "Program" {
+            binder.boolean("userFilter")?;
+        }
         match binder.single("defaults")? {
             None | Some("INCLUDE" | "EXCLUDE") => {}
             Some(_) => return Err(fb("defaults parameter")),
@@ -646,8 +651,17 @@ async fn metadata_list(
     fields: String,
     filter: String,
 ) -> Response {
-    if params.names().any(|n| !METADATA_LIST_PARAMS.contains(&n)) {
+    // GetProgramObjectListParams
+    let user_filter = |n: &str| n == "userFilter" && schema.simple_name() == "Program";
+    if params
+        .names()
+        .any(|n| !METADATA_LIST_PARAMS.contains(&n) && !user_filter(n))
+    {
         return fallback("list parameter not ported");
+    }
+    // no effect for superusers; not ported for others
+    if user.is_super() != Some(true) && params.all("userFilter").contains(&"true") {
+        return fallback("userFilter");
     }
     let exclude_defaults = match params.all("defaults").as_slice() {
         [] | ["INCLUDE"] => false,
@@ -956,7 +970,7 @@ pub(crate) fn decode(row: &sqlx::postgres::PgRow, i: usize, ty: ColumnType) -> O
 
 /// A JSONB column value as the Gist API writes the Java value it is read into.
 fn json_value(text: &str, kind: JsonKind) -> Option<String> {
-    use dhis_core_model::jsonb;
+    use dhis_core_model::jsonb::{self, RenderKind};
     match kind {
         JsonKind::Sharing => jsonb::sharing_json(text),
         JsonKind::Translations => jsonb::translations_json(text),
@@ -980,13 +994,45 @@ fn json_value(text: &str, kind: JsonKind) -> Option<String> {
         JsonKind::Environments => {
             serde_json::to_string(&jsonb::evaluation_environments(text)?).ok()
         }
-        JsonKind::RenderType => jsonb::section_render_type(text).map(|devices| {
+        JsonKind::ValueRenderType => jsonb::value_render_type_json(text),
+        JsonKind::RenderType => jsonb::render_type(text, RenderKind::Section).map(|devices| {
             let items: Vec<String> = devices
                 .iter()
                 .map(|(device, ty)| format!("\"{device}\":{{\"type\":\"{ty}\"}}"))
                 .collect();
             format!("{{{}}}", items.join(","))
         }),
+        JsonKind::Operators => serde_json::to_string(&jsonb::query_operators(text)?).ok(),
+        JsonKind::CategoryMappings => {
+            let value = |v: &Option<String>| {
+                v.as_deref().map_or("null".to_string(), |v| {
+                    let mut out = String::new();
+                    output::write_string(&mut out, v);
+                    out
+                })
+            };
+            let items: Vec<String> = jsonb::category_mappings(text)?
+                .iter()
+                .map(|m| {
+                    let options: Vec<String> = m
+                        .option_mappings
+                        .iter()
+                        .map(|o| {
+                            let (id, filter) = (value(&o.option_id), value(&o.filter));
+                            format!("{{\"optionId\":{id},\"filter\":{filter}}}")
+                        })
+                        .collect();
+                    format!(
+                        "{{\"id\":{},\"categoryId\":{},\"mappingName\":{},\"optionMappings\":[{}]}}",
+                        value(&m.id),
+                        value(&m.category_id),
+                        value(&m.mapping_name),
+                        options.join(",")
+                    )
+                })
+                .collect();
+            Some(format!("[{}]", items.join(",")))
+        }
         JsonKind::NullOnly => None,
         JsonKind::AttributeValues => {
             // LazyAttributeValues#addTo: an object of strings (json-tree escaping)

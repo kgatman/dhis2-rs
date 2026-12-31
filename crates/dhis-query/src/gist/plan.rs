@@ -202,6 +202,12 @@ pub enum JsonKind {
     Environments,
     /// `jbSectionRenderType`: a `DeviceRenderTypeMap`, written by Jackson.
     RenderType,
+    /// `jbValueRenderType`: the rendering objects with all their members.
+    ValueRenderType,
+    /// `jsbBlockedOperators`: a `HashSet` of enum constants.
+    Operators,
+    /// `jsbProgramCategoryMappings`: a `HashSet` of objects.
+    CategoryMappings,
     /// A type whose values are not reproduced (`Geometry`, `ValueTypeOptions`): only its nulls
     /// (left out) are answered.
     NullOnly,
@@ -1844,7 +1850,10 @@ fn json_column(entity: &Entity, p: &Property) -> Option<(String, JsonKind)> {
         "jbSet" | "jsbString" => JsonKind::StringSet,
         "jsbProgramRuleEvaluationEnvironments" => JsonKind::Environments,
         "jbSectionRenderType" => JsonKind::RenderType,
-        "jbValueTypeOptions" | "jbValueRenderType" => JsonKind::NullOnly,
+        "jbValueRenderType" => JsonKind::ValueRenderType,
+        "jsbBlockedOperators" => JsonKind::Operators,
+        "jsbProgramCategoryMappings" => JsonKind::CategoryMappings,
+        "jbValueTypeOptions" => JsonKind::NullOnly,
         _ => return None,
     };
     Some((m.column.clone()?, kind))

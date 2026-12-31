@@ -179,9 +179,42 @@ pub fn style_json(column: &str) -> Option<String> {
     Some(out)
 }
 
-/// A `DeviceRenderTypeMap<SectionRenderingObject>` column (`jbSectionRenderType`): device and
-/// type, in stored order. `None` when Java's reading would fail (`Enum.valueOf`).
-pub fn section_render_type(column: &str) -> Option<Vec<(String, String)>> {
+/// The rendering objects of a `DeviceRenderTypeMap` column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderKind {
+    /// `jbSectionRenderType`: `SectionRenderingType`.
+    Section,
+    /// `jbValueRenderType`: `ValueTypeRenderingType`.
+    Value,
+}
+
+/// A `DeviceRenderTypeMap` column: device and type, in stored order. `None` when Java's reading
+/// would fail (`Enum.valueOf`).
+pub fn render_type(column: &str, kind: RenderKind) -> Option<Vec<(String, String)>> {
+    let types: &[&str] = match kind {
+        RenderKind::Section => &["LISTING", "SEQUENTIAL", "MATRIX"],
+        RenderKind::Value => &[
+            "DEFAULT",
+            "DROPDOWN",
+            "VERTICAL_RADIOBUTTONS",
+            "HORIZONTAL_RADIOBUTTONS",
+            "VERTICAL_CHECKBOXES",
+            "HORIZONTAL_CHECKBOXES",
+            "SHARED_HEADER_RADIOBUTTONS",
+            "ICONS_AS_BUTTONS",
+            "SPINNER",
+            "ICON",
+            "TOGGLE",
+            "VALUE",
+            "SLIDER",
+            "LINEAR_SCALE",
+            "AUTOCOMPLETE",
+            "QR_CODE",
+            "BAR_CODE",
+            "GS1_DATAMATRIX",
+            "CANVAS",
+        ],
+    };
     let Ordered::Object(devices) = Ordered::parse(column)? else {
         return None;
     };
@@ -189,11 +222,42 @@ pub fn section_render_type(column: &str) -> Option<Vec<(String, String)>> {
         .into_iter()
         .map(|(device, object)| {
             let ty = object.get("type")?.as_str()?;
-            (["DESKTOP", "MOBILE"].contains(&device.as_str())
-                && ["LISTING", "SEQUENTIAL", "MATRIX"].contains(&ty))
-            .then(|| (device, ty.to_string()))
+            (["DESKTOP", "MOBILE"].contains(&device.as_str()) && types.contains(&ty))
+                .then(|| (device, ty.to_string()))
         })
         .collect()
+}
+
+/// A `DeviceRenderTypeMap<ValueTypeRenderingObject>` column as Gist writes it: every member of the
+/// rendering objects, null when absent.
+pub fn value_render_type_json(column: &str) -> Option<String> {
+    let types = render_type(column, RenderKind::Value)?;
+    let stored = Ordered::parse(column)?;
+    let mut items = Vec::new();
+    for (device, ty) in types {
+        let object = stored.get(&device)?;
+        let Ordered::Object(members) = object else {
+            return None;
+        };
+        const NUMBERS: [&str; 4] = ["min", "max", "step", "decimalPoints"];
+        if members
+            .iter()
+            .any(|(k, _)| k != "type" && !NUMBERS.contains(&k.as_str()))
+        {
+            return None;
+        }
+        let mut out = format!("\"{device}\":{{\"type\":\"{ty}\"");
+        for name in NUMBERS {
+            let value = match object.get(name) {
+                None | Some(Ordered::Null) => "null".to_string(),
+                Some(Ordered::Number(v)) => i32::try_from(v.as_i64()?).ok()?.to_string(),
+                _ => return None,
+            };
+            out.push_str(&format!(",\"{name}\":{value}"));
+        }
+        items.push(out + "}");
+    }
+    Some(format!("{{{}}}", items.join(",")))
 }
 
 /// A `Set<ProgramRuleActionEvaluationEnvironment>` column. Java reads it into a `HashSet` of enum
@@ -211,6 +275,87 @@ pub fn evaluation_environments(column: &str) -> Option<Vec<&'static str>> {
             .filter(|d| stored.iter().any(|s| s == d))
             .collect(),
     )
+}
+
+/// A `Set<QueryOperator>` column (`jsbBlockedOperators`): a `HashSet` of enum constants, whose order
+/// follows identity hash codes. Written in declaration order.
+pub fn query_operators(column: &str) -> Option<Vec<&'static str>> {
+    const DECLARED: [&str; 18] = [
+        "EQ", "GT", "GE", "LT", "LE", "LIKE", "IN", "SW", "EW", "NULL", "NNULL", "IEQ", "NE",
+        "NEQ", "NIEQ", "NLIKE", "ILIKE", "NILIKE",
+    ];
+    let stored: Vec<String> = serde_json::from_str(column).ok()?;
+    if stored.iter().any(|s| !DECLARED.contains(&s.as_str())) {
+        return None;
+    }
+    Some(
+        DECLARED
+            .into_iter()
+            .filter(|d| stored.iter().any(|s| s == d))
+            .collect(),
+    )
+}
+
+/// `ProgramCategoryOptionMapping`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CategoryOptionMapping {
+    pub option_id: Option<String>,
+    pub filter: Option<String>,
+}
+
+/// `ProgramCategoryMapping`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CategoryMapping {
+    pub id: Option<String>,
+    pub category_id: Option<String>,
+    pub mapping_name: Option<String>,
+    pub option_mappings: Vec<CategoryOptionMapping>,
+}
+
+/// A `Set<ProgramCategoryMapping>` column (`jsbProgramCategoryMappings`), in the order of the
+/// `HashSet` Java reads it into (Lombok's `hashCode`). `None` when a member is missing or unknown.
+pub fn category_mappings(column: &str) -> Option<Vec<CategoryMapping>> {
+    // Lombok: 59 * h + (null ? 43 : hash)
+    let lombok = |hashes: &[Option<i32>]| {
+        hashes.iter().fold(1i32, |h, c| {
+            h.wrapping_mul(59).wrapping_add(c.unwrap_or(43))
+        })
+    };
+    let text = |s: &Option<String>| s.as_deref().map(hash::string_hash_code);
+    let stored: Vec<serde_json::Value> = serde_json::from_str(column).ok()?;
+    let mut set: Vec<CategoryMapping> = Vec::new();
+    for v in stored {
+        // absent members keep Java's initial values: not told apart from null here
+        if ["id", "categoryId", "mappingName", "optionMappings"]
+            .iter()
+            .any(|k| v.get(k).is_none())
+        {
+            return None;
+        }
+        let m: CategoryMapping = serde_json::from_value(v).ok()?;
+        if !set.contains(&m) {
+            set.push(m);
+        }
+    }
+    let hashes: Vec<i32> = set
+        .iter()
+        .map(|m| {
+            let options = m.option_mappings.iter().fold(1i32, |h, o| {
+                h.wrapping_mul(31)
+                    .wrapping_add(lombok(&[text(&o.option_id), text(&o.filter)]))
+            });
+            lombok(&[
+                text(&m.id),
+                text(&m.category_id),
+                text(&m.mapping_name),
+                Some(options),
+            ])
+        })
+        .collect();
+    let order = hash::hash_order(&hashes, hash::Construction::Default)?;
+    Some(order.into_iter().map(|i| set[i].clone()).collect())
 }
 
 /// `Objects.hashCode(String)`.
@@ -374,8 +519,9 @@ mod tests {
     fn section_render_types_keep_the_stored_order() {
         let pair = |d: &str, t: &str| (d.to_string(), t.to_string());
         assert_eq!(
-            section_render_type(
-                r#"{"MOBILE": {"type": "SEQUENTIAL"}, "DESKTOP": {"type": "LISTING"}}"#
+            render_type(
+                r#"{"MOBILE": {"type": "SEQUENTIAL"}, "DESKTOP": {"type": "LISTING"}}"#,
+                RenderKind::Section
             ),
             Some(vec![
                 pair("MOBILE", "SEQUENTIAL"),
@@ -384,10 +530,10 @@ mod tests {
         );
         // Enum.valueOf fails in Java
         assert_eq!(
-            section_render_type(r#"{"DESKTOP": {"type": "OTHER"}}"#),
+            render_type(r#"{"DESKTOP": {"type": "OTHER"}}"#, RenderKind::Section),
             None
         );
-        assert_eq!(section_render_type(r#"{"DESKTOP": {}}"#), None);
+        assert_eq!(render_type(r#"{"DESKTOP": {}}"#, RenderKind::Section), None);
     }
 
     /// Java's own reading and writing (`tools/gen-jsonb-fixtures.sh`): kind, column text,
@@ -425,5 +571,45 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, 88);
+    }
+
+    #[test]
+    fn value_render_types() {
+        let stored = r#"{"MOBILE": {"type": "SLIDER", "min": 1, "max": null}}"#;
+        assert_eq!(
+            render_type(stored, RenderKind::Value).unwrap(),
+            [("MOBILE".to_string(), "SLIDER".to_string())]
+        );
+        assert!(render_type(stored, RenderKind::Section).is_none());
+        assert_eq!(
+            value_render_type_json(stored).unwrap(),
+            r#"{"MOBILE":{"type":"SLIDER","min":1,"max":null,"step":null,"decimalPoints":null}}"#
+        );
+        assert!(value_render_type_json(r#"{"MOBILE": {"type": "SLIDER", "x": 1}}"#).is_none());
+    }
+
+    #[test]
+    fn operators_in_declaration_order() {
+        assert_eq!(
+            query_operators(r#"["SW", "LIKE"]"#).unwrap(),
+            ["LIKE", "SW"]
+        );
+        assert!(query_operators(r#"["FOO"]"#).is_none());
+    }
+
+    /// Order written by Java for a program holding these three.
+    #[test]
+    fn category_mappings_in_java_hash_order() {
+        let stored = r#"[
+            {"id": "Crp0PCMp001", "categoryId": "Crp0Catg000", "mappingName": "First \"mapping\"",
+             "optionMappings": [{"filter": "1 < 2", "optionId": "Crp0CatO000"}, {"optionId": "Crp0CatO001"}]},
+            {"id": "Crp0PCMp002", "categoryId": "Crp0Catg000", "mappingName": "Second", "optionMappings": []},
+            {"id": "Crp0PCMp003", "categoryId": "Crp0Catg001", "mappingName": "Third", "optionMappings": []}]"#;
+        let ids: Vec<_> = category_mappings(stored)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id.unwrap())
+            .collect();
+        assert_eq!(ids, ["Crp0PCMp003", "Crp0PCMp001", "Crp0PCMp002"]);
     }
 }

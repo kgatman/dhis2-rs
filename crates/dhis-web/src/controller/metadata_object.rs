@@ -21,7 +21,7 @@ use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use dhis_auth::CurrentUser;
-use dhis_core_model::jsonb;
+use dhis_core_model::jsonb::{self, RenderKind};
 use dhis_core_model::locale::Locale;
 use dhis_query::attribute_flags::{OBJECT_TYPES, flag_sql, object_type, object_types_column};
 use dhis_query::field_filter::{Node, Transforms, select};
@@ -136,8 +136,13 @@ enum Source {
     FirstRef(usize),
     /// `jbObjectStyle`: an `ObjectStyle`.
     Style(usize),
-    /// `jbSectionRenderType`: a `DeviceRenderTypeMap` of objects with a `type`.
-    RenderType(usize),
+    /// `jbSectionRenderType`, `jbValueRenderType`: a `DeviceRenderTypeMap`; its serializer writes
+    /// only the `type` of each device.
+    RenderType(usize, RenderKind),
+    /// `jsbBlockedOperators` ([`jsonb::query_operators`]).
+    Operators(usize),
+    /// `jsbProgramCategoryMappings` ([`jsonb::category_mappings`]).
+    CategoryMappings(usize),
     /// `jbTrackerDataView`: a `TrackerDataView`.
     TrackerDataView(usize),
     /// `jsbString`: a `Set<String>` stored as a JSON array.
@@ -472,10 +477,17 @@ fn plan_sources(
                     .as_deref()
                     .and_then(|f| entity.properties.get(f))
                 {
-                    if m.hibernate_type.as_deref() == Some("jsbString") {
+                    // sets stored as a JSON array
+                    let json_set = match m.hibernate_type.as_deref() {
+                        Some("jsbString") => Some(Source::StringSet as fn(usize) -> Source),
+                        Some("jsbBlockedOperators") => Some(Source::Operators as _),
+                        Some("jsbProgramCategoryMappings") => Some(Source::CategoryMappings as _),
+                        _ => None,
+                    };
+                    if let Some(source) = json_set {
                         let col = m.column.as_deref().ok_or(NotPorted("col"))?;
                         let i = sel.add(format!("e.{col}::text"), ColumnType::Text);
-                        out.push((key, Source::StringSet(i)));
+                        out.push((key, source(i)));
                         continue;
                     }
                     if m.element_class.as_deref() == Some("org.hisp.dhis.dataset.DataInputPeriod") {
@@ -622,6 +634,7 @@ fn plan_sources(
                         Some(
                             t @ ("jbObjectStyle"
                             | "jbSectionRenderType"
+                            | "jbValueRenderType"
                             | "jbTrackerDataView"
                             | "jsbProgramRuleEvaluationEnvironments"),
                         ),
@@ -630,7 +643,8 @@ fn plan_sources(
                         let i = sel.add(format!("e.{col}::text"), ColumnType::Text);
                         match t {
                             "jbObjectStyle" => Source::Style(i),
-                            "jbSectionRenderType" => Source::RenderType(i),
+                            "jbSectionRenderType" => Source::RenderType(i, RenderKind::Section),
+                            "jbValueRenderType" => Source::RenderType(i, RenderKind::Value),
                             "jbTrackerDataView" => Source::TrackerDataView(i),
                             _ => Source::Environments(i),
                         }
@@ -641,7 +655,7 @@ fn plan_sources(
                         Source::Column(sel.add(format!("e.{col}::text"), ColumnType::Text))
                     }
                     // JSON values not reproduced yet: only their absence is
-                    ("property", Some("jbValueTypeOptions" | "jbValueRenderType")) => {
+                    ("property", Some("jbValueTypeOptions")) => {
                         let col = m.column.as_deref().ok_or(NotPorted("col"))?;
                         Source::NullOnly(sel.add(format!("e.{col}::text"), ColumnType::Text))
                     }
@@ -714,6 +728,30 @@ fn translated_label(simple_name: &str, name: &str) -> Option<(&'static str, &'st
         }
         ("ProgramStage", "displayEventLabel") => ("EVENT_LABEL", "eventLabel"),
         ("ProgramStage", "displayEventsLabel") => ("EVENTS_LABEL", "eventsLabel"),
+        ("Program", "displayEnrollmentDateLabel") => {
+            ("ENROLLMENT_DATE_LABEL", "enrollmentDateLabel")
+        }
+        ("Program", "displayIncidentDateLabel") => ("INCIDENT_DATE_LABEL", "incidentDateLabel"),
+        ("Program", "displayEnrollmentLabel") => ("ENROLLMENT_LABEL", "enrollmentLabel"),
+        ("Program", "displayEnrollmentsLabel") => ("ENROLLMENTS_LABEL", "enrollmentsLabel"),
+        ("Program", "displayFollowUpLabel") => ("FOLLOW_UP_LABEL", "followUpLabel"),
+        ("Program", "displayOrgUnitLabel") => ("ORG_UNIT_LABEL", "orgUnitLabel"),
+        ("Program", "displayRelationshipLabel") => ("RELATIONSHIP_LABEL", "relationshipLabel"),
+        ("Program", "displayRelationshipsLabel") => ("RELATIONSHIPS_LABEL", "relationshipsLabel"),
+        ("Program", "displayNoteLabel") => ("NOTE_LABEL", "noteLabel"),
+        ("Program", "displayNotesLabel") => ("NOTES_LABEL", "notesLabel"),
+        ("Program", "displayTrackedEntityAttributeLabel") => (
+            "TRACKED_ENTITY_ATTRIBUTE_LABEL",
+            "trackedEntityAttributeLabel",
+        ),
+        ("Program", "displayTrackedEntityAttributesLabel") => (
+            "TRACKED_ENTITY_ATTRIBUTES_LABEL",
+            "trackedEntityAttributesLabel",
+        ),
+        ("Program", "displayProgramStageLabel") => ("PROGRAM_STAGE_LABEL", "programStageLabel"),
+        ("Program", "displayProgramStagesLabel") => ("PROGRAM_STAGES_LABEL", "programStagesLabel"),
+        ("Program", "displayEventLabel") => ("EVENT_LABEL", "eventLabel"),
+        ("Program", "displayEventsLabel") => ("EVENTS_LABEL", "eventsLabel"),
         ("ProgramRuleAction", "displayContent") => ("CONTENT", "content"),
         ("TrackedEntityType", "displayTrackedEntityTypesLabel") => {
             ("TRACKED_ENTITY_TYPES_LABEL", "trackedEntityTypesLabel")
@@ -750,8 +788,11 @@ fn class_override(
             "ProgramRuleAction" | "ProgramStageDataElement" | "AnalyticsPeriodBoundary",
             "name" | "displayName",
         ) => None,
-        // TrackedEntityTypeAttribute: "{type} {attribute}"; it has no translations of its own
-        ("TrackedEntityTypeAttribute", "name" | "displayName" | "displayShortName") => {
+        // "{type or program} {attribute}"; they have no translations of their own
+        (
+            "TrackedEntityTypeAttribute" | "ProgramTrackedEntityAttribute",
+            "name" | "displayName" | "displayShortName",
+        ) => {
             let (key, column) = match name {
                 "displayShortName" => ("SHORT_NAME", "shortName"),
                 _ => ("NAME", "name"),
@@ -777,18 +818,40 @@ fn class_override(
                 ))
             };
             Some(Source::TwoNames {
-                cells: [part("trackedEntityType")?, part("trackedEntityAttribute")?],
+                cells: if simple == "TrackedEntityTypeAttribute" {
+                    [part("trackedEntityType")?, part("trackedEntityAttribute")?]
+                } else {
+                    [part("program")?, part("attribute")?]
+                },
                 key,
             })
         }
-        ("TrackedEntityTypeAttribute", "valueType") => Some(Source::Column(
-            sel.add(
-                "(select t.valuetype from trackedentityattribute t \
+        ("Program", "registration" | "withoutRegistration") => {
+            let col = mapped_column(entity, "programType").ok_or(NotPorted("program type"))?;
+            let ty = if name == "registration" {
+                "WITH_REGISTRATION"
+            } else {
+                "WITHOUT_REGISTRATION"
+            };
+            Some(Source::Bool(sel.add(
+                format!("coalesce(e.{col} = '{ty}', false)"),
+                ColumnType::Bool,
+            )))
+        }
+        // transient; the controller sets it for some `fields` (see `prepare`)
+        ("TrackedEntityAttribute", "trigramIndexed") => {
+            Some(Source::Fixed(Node::Scalar(Value::Bool(false))))
+        }
+        ("TrackedEntityTypeAttribute" | "ProgramTrackedEntityAttribute", "valueType") => {
+            Some(Source::Column(
+                sel.add(
+                    "(select t.valuetype from trackedentityattribute t \
              where t.trackedentityattributeid = e.trackedentityattributeid)"
-                    .into(),
-                ColumnType::Text,
-            ),
-        )),
+                        .into(),
+                    ColumnType::Text,
+                ),
+            ))
+        }
         // DataSet: query modifiers and aggregation type are never set here
         ("DataSet", "aggregationType") => None,
         ("ProgramRuleAction", "templateUid") => {
@@ -1629,16 +1692,57 @@ fn render(
                         .collect(),
                 }
             }
-            Source::RenderType(i) => {
+            Source::Operators(i) => {
                 let Some(t) = text(cells, *i) else { continue };
-                let devices = jsonb::section_render_type(t).ok_or(bad)?;
+                let set = jsonb::query_operators(t).ok_or(bad)?;
+                Node::Array(set.into_iter().map(|x| s(Some(x))).collect())
+            }
+            Source::CategoryMappings(i) => {
+                let Some(t) = text(cells, *i) else { continue };
+                let bean = |klass, props: Vec<(&str, &Option<String>)>| {
+                    let props = props
+                        .into_iter()
+                        .filter(|(_, v)| v.is_some())
+                        .map(|(k, v)| (k.into(), s(v.as_deref())))
+                        .collect::<Vec<_>>();
+                    (klass, props)
+                };
+                let mut items = Vec::new();
+                for m in jsonb::category_mappings(t).ok_or(bad)? {
+                    let (klass, mut props) = bean(
+                        "org.hisp.dhis.program.ProgramCategoryMapping",
+                        vec![
+                            ("id", &m.id),
+                            ("categoryId", &m.category_id),
+                            ("mappingName", &m.mapping_name),
+                        ],
+                    );
+                    let options = m.option_mappings.iter().map(|o| {
+                        let (klass, props) = bean(
+                            "org.hisp.dhis.program.ProgramCategoryOptionMapping",
+                            vec![("optionId", &o.option_id), ("filter", &o.filter)],
+                        );
+                        Node::Bean { klass, props }
+                    });
+                    props.push(("optionMappings".into(), Node::Array(options.collect())));
+                    items.push(Node::Bean { klass, props });
+                }
+                Node::Array(items)
+            }
+            Source::RenderType(i, kind) => {
+                let Some(t) = text(cells, *i) else { continue };
+                let devices = jsonb::render_type(t, *kind).ok_or(bad)?;
+                let klass = match kind {
+                    RenderKind::Section => "org.hisp.dhis.render.type.SectionRenderingObject",
+                    RenderKind::Value => "org.hisp.dhis.render.type.ValueTypeRenderingObject",
+                };
                 let entries = devices
                     .into_iter()
                     .map(|(device, ty)| {
                         (
                             device,
                             Node::Bean {
-                                klass: "org.hisp.dhis.render.type.SectionRenderingObject",
+                                klass,
                                 props: vec![("type".into(), s(Some(&ty)))],
                             },
                         )
@@ -1895,10 +1999,18 @@ struct Prepared<'u> {
     attributes: nested::AttributeFields<'u>,
 }
 
+/// `HibernateTrackedEntityAttributeStore#getAllTrigramIndexedTrackedEntityAttributes`, for one row.
+const TRIGRAM_INDEXED: &str = r"exists (select 1 from pg_indexes idx
+ where cast(substring(idx.indexdef from 'trackedentityattributeid\s*=\s*(\d+)') as bigint) = e.{id}
+ and idx.tablename = 'trackedentityattributevalue' and idx.indexdef ilike '%gin_trgm_ops%'
+ and idx.indexdef ilike '%WHERE%'
+ and idx.indexdef ~ '[(]?\s*trackedentityattributeid\s*=\s*\d+\s*[)]?')";
+
 fn prepare<'u>(
     user: &'u CurrentUser,
     schema: &'static RegisteredSchema,
     fields: &str,
+    list_fields: &str,
 ) -> Result<Prepared<'u>, NotPorted> {
     static EMPTY: Vec<String> = Vec::new();
     let authorities = user
@@ -1930,6 +2042,26 @@ fn prepare<'u>(
     })?;
     let mut prepared = prepare_with(acl_user, locale, schema, selection.includes)?;
     prepared.attributes = attributes;
+    // TrackedEntityAttributeController#postProcessResponseEntity: only when the text of `fields`
+    // holds one of these (so not for `:all`, nor for an object without `fields`)
+    if schema.simple_name() == "TrackedEntityAttribute"
+        && (list_fields.contains('*') || list_fields.contains("trigramIndexed"))
+    {
+        let id = &hibernate::entity(&schema.klass)
+            .and_then(|e| e.id.as_ref())
+            .ok_or(NotPorted("id"))?
+            .column;
+        let index = prepared
+            .sel
+            .add(TRIGRAM_INDEXED.replace("{id}", id), ColumnType::Bool);
+        for (_, source) in prepared
+            .sources
+            .iter_mut()
+            .filter(|(name, _)| *name == "trigramIndexed")
+        {
+            *source = Source::Bool(index);
+        }
+    }
     prepared.transforms = selection.transforms;
     Ok(prepared)
 }
@@ -2103,7 +2235,13 @@ async fn object(
             all.join(",")
         }
     };
-    let prep = prepare(user, schema, &fields)?;
+    // getFieldsJsonList(): the default of lists, also where Java uses it for an object
+    let list_fields = if params.all("fields").iter().all(|f| f.is_empty()) {
+        "id,displayName"
+    } else {
+        &fields
+    };
+    let prep = prepare(user, schema, &fields, list_fields)?;
     let entity = hibernate::entity(&schema.klass).ok_or(NotPorted("not mapped"))?;
 
     // manager.get: the object, if the user can read it (sharing)

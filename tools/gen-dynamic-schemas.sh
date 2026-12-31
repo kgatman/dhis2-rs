@@ -26,6 +26,8 @@ classes=(
   'org.hisp.dhis.schema.transformer.UserPropertyTransformer$UserDto'
   org.hisp.dhis.webapi.controller.user.MeDto
   org.hisp.dhis.common.ObjectStyle
+  org.hisp.dhis.program.ProgramCategoryMapping
+  org.hisp.dhis.program.ProgramCategoryOptionMapping
   org.hisp.dhis.dataset.DataInputPeriod
   org.hisp.dhis.period.Period
   org.hisp.dhis.trackerdataview.TrackerDataView

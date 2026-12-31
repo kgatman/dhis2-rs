@@ -114,7 +114,7 @@ pub(crate) async fn object_list(
     list: &ListRequest,
 ) -> Result<Response, NotPorted> {
     let db = state.db.as_ref().ok_or(NotPorted("no database"))?;
-    let prep = prepare(user, schema, &list.fields)?;
+    let prep = prepare(user, schema, &list.fields, &list.fields)?;
     let entity = hibernate::entity(&schema.klass).ok_or(NotPorted("not mapped"))?;
     // UserSettings#getUserDbLocale, as Locale#toString
     let db_locale = prep.locale.to_string();

@@ -384,3 +384,48 @@ reason = "A HashSet of enum constants (identity hash codes): its order differs b
 key = "programRuleActionEvaluationEnvironments"
 paths = ["/api/programRuleActions", "/api/programRules"]
 reason = "The same set as evaluationEnvironments, under its name in the object API."
+
+[[unordered]]
+key = "programIndicators"
+paths = ["/api/programs"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear)."
+
+[[unordered]]
+key = "programRuleVariables"
+paths = ["/api/programs"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear)."
+
+[[unordered]]
+key = "notificationTemplates"
+paths = ["/api/programs"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear)."
+
+[[unordered]]
+key = "organisationUnits"
+paths = ["/api/programs"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear)."
+
+[[unordered]]
+key = "userRoles"
+paths = ["/api/programs"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear)."
+
+[[unordered]]
+key = "children"
+paths = ["/api/programs"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities, see `programIndicators`."
+
+[[unordered]]
+key = "programStageSections"
+paths = ["/api/programs"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities, see `programIndicators`."
+
+[[unordered]]
+key = "blockedSearchOperators"
+paths = ["/api/trackedEntityAttributes", "/api/programs"]
+reason = "A HashSet of enum constants: its order follows identity hash codes, which differ between JVMs (measured for `evaluationEnvironments`, the same kind of set)."
+
+[[unordered]]
+key = "categoryOptionCombos"
+paths = ["/api/programs"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities, see `programIndicators`."
