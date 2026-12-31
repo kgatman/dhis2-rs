@@ -344,3 +344,28 @@ async fn route_counts_tell_rust_answers_from_fallbacks() {
         gateway::RouteCounts { rust: 2, java: 1 }
     );
 }
+
+/// Whether an origin is allowed, and the CORS headers, are Java's to decide on every route.
+#[tokio::test]
+async fn requests_with_an_origin_go_to_java() {
+    let java = upstream("HTTP/1.1 403 \r\nContent-Length: 4\r\n\r\njava").await;
+    let routes = RouteTable::parse(
+        "[[route]]\nmethods = [\"GET\"]\npath = \"/api/ping\"\nbackend = \"rust\"\n",
+    )
+    .unwrap();
+    let (gw, handle) = gateway_with_handle(java.addr, routes, false).await;
+    for origin in ["https://evil.example", "null", ""] {
+        let resp = raw_request(
+            gw,
+            &format!("GET /api/ping HTTP/1.1\r\nHost: h\r\nOrigin: {origin}\r\n\r\n"),
+        )
+        .await;
+        assert!(resp.starts_with("HTTP/1.1 403"), "{origin}: {resp}");
+    }
+    let requests = java.requests.lock().unwrap().clone();
+    assert!(
+        requests[0].contains("Origin: https://evil.example\r\n"),
+        "{requests:?}"
+    );
+    assert_eq!(handle.fallback_counts()["request with an origin"], 3);
+}

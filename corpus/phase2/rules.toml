@@ -9,6 +9,10 @@ compare_headers = [
   "x-content-type-options",
   "x-xss-protection",
   "x-frame-options",
+  "access-control-allow-origin",
+  "access-control-allow-credentials",
+  "access-control-expose-headers",
+  "vary",
 ]
 
 [[replace]]

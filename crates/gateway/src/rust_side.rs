@@ -89,7 +89,28 @@ impl RustSide {
             .clone()
     }
 
+    fn fallback(&self, head: &RequestHead, reason: &'static str) -> RustOutcome {
+        *self
+            .fallbacks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(reason)
+            .or_default() += 1;
+        info!(method = %head.method, path = %head.uri.path(), reason, "fallback to Java");
+        // the query can carry values worth keeping out of normal logs
+        debug!(
+            query = head.uri.query().unwrap_or(""),
+            reason, "fallback query"
+        );
+        RustOutcome::Fallback(reason)
+    }
+
     pub async fn run(&self, head: &RequestHead, body: Bytes) -> RustOutcome {
+        // Java decides on the origin (`DhisCorsProcessor`) before it authenticates: it rejects
+        // origins that are not allowed and adds the CORS headers for the others.
+        if head.headers.contains_key(header::ORIGIN) {
+            return self.fallback(head, "request with an origin");
+        }
         let (normalized, extension) = routes::normalize(head.uri.path());
         let probe = dhis_web::auth_probe(&normalized);
         let normalized_path = normalized.clone();
@@ -98,7 +119,7 @@ impl RustSide {
             None => normalized,
         };
         let Ok(uri) = path_and_query.parse::<Uri>() else {
-            return RustOutcome::Fallback("unparseable path");
+            return self.fallback(head, "unparseable path");
         };
         let mut req = head.to_request(axum::body::Body::from(body));
         *req.uri_mut() = uri;
@@ -137,20 +158,7 @@ impl RustSide {
             Err(never) => match never {},
         };
         if let Some(fb) = resp.extensions().get::<JavaFallback>() {
-            *self
-                .fallbacks
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .entry(fb.reason)
-                .or_default() += 1;
-            info!(method = %head.method, path = %head.uri.path(), reason = fb.reason, "fallback to Java");
-            // the query can carry values worth keeping out of normal logs
-            debug!(
-                query = head.uri.query().unwrap_or(""),
-                reason = fb.reason,
-                "fallback query"
-            );
-            return RustOutcome::Fallback(fb.reason);
+            return self.fallback(head, fb.reason);
         }
         let mut resp = resp;
         for c in set_cookies {
