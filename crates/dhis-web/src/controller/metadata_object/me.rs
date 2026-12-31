@@ -174,6 +174,9 @@ impl Related<'_> {
             schema,
             beneath(self.includes, property),
         )?;
+        if !prep.sel.children.is_empty() {
+            return Err(NotPorted("nested fields of nested objects"));
+        }
         let sql = format!(
             "select {} from {} e{} where {condition}",
             prep.select_list(),
@@ -187,9 +190,10 @@ impl Related<'_> {
         let ctx = RenderCtx {
             schema,
             locale: self.locale.clone(),
-            href: String::new(),
+            href: None,
             acl_user: self.acl_user.clone(),
             display_names: &HashMap::new(),
+            children: &HashMap::new(),
         };
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -262,6 +266,14 @@ async fn user_row(
     let mut sel = Select {
         columns: Vec::new(),
         joins: Vec::new(),
+        children: Vec::new(),
+        acl_user: dhis_acl::User {
+            superuser: false,
+            uid: "",
+            group_ids: &[],
+            authorities: &[],
+        },
+        locale: Locale::parse("en").map_err(|_| NotPorted("locale"))?,
     };
     let mut names: Vec<&'static str> = Vec::new();
     let column = |f: &str| {

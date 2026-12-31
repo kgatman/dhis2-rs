@@ -10,7 +10,8 @@
 //! Supported so far: simple persisted properties, `sharing` (with display names), `translations`,
 //! `attributeValues`, references to users (`UserPropertyTransformer`) and the ids of other
 //! references, `displayName`/`displayShortName`/`displayDescription`/`displayFormName`, `user`,
-//! `access`, `href`. Anything else that the requested fields include goes to Java.
+//! `access`, `href`; fields of referenced objects and collections at any depth and of the attributes
+//! in `attributeValues` ([`nested`]). Anything else that the requested fields include goes to Java.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use axum::routing::get;
 use dhis_auth::CurrentUser;
 use dhis_core_model::jsonb;
 use dhis_core_model::locale::Locale;
-use dhis_query::field_filter::{Node, Transforms, filter, select};
+use dhis_query::field_filter::{Node, Transforms, select};
 use dhis_query::gist::output::Cell;
 use dhis_query::gist::plan::ColumnType;
 use dhis_schema::hibernate::{self, Entity};
@@ -40,6 +41,9 @@ use crate::{AppState, Authenticated};
 
 pub(crate) mod list;
 pub(crate) mod me;
+mod nested;
+
+use nested::Child;
 
 pub fn routes() -> Router<Arc<AppState>> {
     let mut r = Router::new();
@@ -161,12 +165,16 @@ struct UserCols {
     translations: Option<usize>,
 }
 
-struct Select {
+struct Select<'u> {
     columns: Vec<(String, ColumnType)>,
     joins: Vec<String>,
+    /// The references and collections written with more than the id.
+    children: Vec<Child<'u>>,
+    acl_user: dhis_acl::User<'u>,
+    locale: Locale,
 }
 
-impl Select {
+impl Select<'_> {
     fn add(&mut self, expr: String, ty: ColumnType) -> usize {
         if let Some(i) = self.columns.iter().position(|(e, _)| *e == expr) {
             return i;
@@ -229,12 +237,12 @@ fn plan_sources(
     schema: &'static RegisteredSchema,
     entity: &'static Entity,
     includes: &std::collections::BTreeSet<String>,
-    sel: &mut Select,
+    sel: &mut Select<'_>,
 ) -> Result<Vec<(&'static str, Source)>, NotPorted> {
     let props = jackson::properties(&schema.klass).ok_or(NotPorted("no jackson properties"))?;
     let translations_col = mapped_column(entity, "translations");
     let mut user_joins: Vec<(String, UserCols)> = Vec::new();
-    let mut user_ref = |sel: &mut Select, fk: &str| -> Result<UserCols, NotPorted> {
+    let mut user_ref = |sel: &mut Select<'_>, fk: &str| -> Result<UserCols, NotPorted> {
         if let Some((_, c)) = user_joins.iter().find(|(k, _)| k == fk) {
             return Ok(*c);
         }
@@ -276,13 +284,8 @@ fn plan_sources(
         if !includes.contains(name) {
             continue;
         }
-        // nested selections below a property only work where handled
-        let nested: Vec<&String> = includes
-            .iter()
-            .filter(|i| i.starts_with(name) && i.as_bytes().get(name.len()) == Some(&b'.'))
-            .collect();
         let key: &'static str = &jp.name;
-        let translate = |sel: &mut Select, tkey: &'static str, base: &str| {
+        let translate = |sel: &mut Select<'_>, tkey: &'static str, base: &str| {
             sel.add(
                 format!(
                     "e.{}",
@@ -441,12 +444,7 @@ fn plan_sources(
                         Some("jblTranslations")
                     )
                 {
-                    let plan = if nested.iter().any(|n| *n != &format!("{name}.id")) {
-                        Err(NotPorted("nested collection fields"))
-                    } else {
-                        collection_sql(entity, p)
-                    };
-                    let (expr, kind) = match plan {
+                    let (expr, kind) = match collection_sql(entity, p) {
                         Ok(x) => x,
                         // still reproducible when empty: `[]`
                         Err(e) => match collection_count_sql(entity, p) {
@@ -494,9 +492,6 @@ fn plan_sources(
                         {
                             Source::User(user_ref(sel, fk)?)
                         } else {
-                            if nested.iter().any(|n| *n != &format!("{name}.id")) {
-                                return Err(NotPorted("nested reference fields"));
-                            }
                             let target = m
                                 .class
                                 .as_deref()
@@ -538,6 +533,7 @@ fn plan_sources(
         };
         out.push((key, src));
     }
+    nested::plan_children(schema, entity, includes, &mut out, sel)?;
     Ok(out)
 }
 
@@ -548,7 +544,7 @@ fn class_override(
     schema: &RegisteredSchema,
     entity: &Entity,
     name: &str,
-    sel: &mut Select,
+    sel: &mut Select<'_>,
     includes: &std::collections::BTreeSet<String>,
 ) -> Result<Option<Option<Source>>, NotPorted> {
     let simple = schema.simple_name();
@@ -922,10 +918,29 @@ fn s(v: Option<&str>) -> Node {
 struct RenderCtx<'a> {
     schema: &'static RegisteredSchema,
     locale: Locale,
-    href: String,
+    /// `None`: Java's `LinkService` does not reach the object.
+    href: Option<String>,
     acl_user: dhis_acl::User<'a>,
     /// Display names of users and groups named in sharing.
     display_names: &'a std::collections::HashMap<String, Option<String>>,
+    /// The referenced objects written with more than the id, by property and uid.
+    children: &'a nested::Children,
+}
+
+impl RenderCtx<'_> {
+    /// The object `uid` that `property` refers to.
+    fn reference(&self, property: &str, uid: &str) -> Result<Node, NotPorted> {
+        match self.children.get(property) {
+            Some(nodes) => nodes
+                .get(uid)
+                .cloned()
+                .ok_or(NotPorted("referenced object not found")),
+            None => Ok(Node::Bean {
+                klass: "",
+                props: vec![("id".into(), Node::Scalar(Value::String(uid.into())))],
+            }),
+        }
+    }
 }
 
 fn sharing_node(text: &str, ctx: &RenderCtx<'_>, with_names: bool) -> Option<Node> {
@@ -1128,10 +1143,7 @@ fn render(
             },
             Source::RefId(i) => match text(cells, *i) {
                 None => continue,
-                Some(uid) => Node::Bean {
-                    klass: "",
-                    props: vec![("id".into(), Node::Scalar(Value::String(uid.into())))],
-                },
+                Some(uid) => ctx.reference(name, uid)?,
             },
             Source::Translated { key, base } => {
                 let tr = translations_col.and_then(|i| text(cells, i));
@@ -1182,7 +1194,10 @@ fn render(
                     props: ap,
                 }
             }
-            Source::Href => Node::Scalar(Value::String(ctx.href.clone())),
+            Source::Href => match &ctx.href {
+                None => continue,
+                Some(href) => Node::Scalar(Value::String(href.clone())),
+            },
             Source::Fixed(n) => n.clone(),
             Source::EmptyOnly(i, why) => match &cells[*i] {
                 Cell::Int(0) => Node::Array(vec![]),
@@ -1210,10 +1225,7 @@ fn render(
                 };
                 match items.first().and_then(|v| v.as_str()) {
                     None => continue,
-                    Some(uid) => Node::Bean {
-                        klass: "",
-                        props: vec![("id".into(), Node::Scalar(Value::String(uid.into())))],
-                    },
+                    Some(uid) => ctx.reference(name, uid)?,
                 }
             }
             Source::Collection { index, kind } => {
@@ -1225,11 +1237,8 @@ fn render(
                     CollectionKind::Refs => Node::Array(
                         items
                             .iter()
-                            .map(|v| Node::Bean {
-                                klass: "",
-                                props: vec![("id".into(), Node::Scalar(v.clone()))],
-                            })
-                            .collect(),
+                            .map(|v| ctx.reference(name, v.as_str().ok_or(bad)?))
+                            .collect::<Result<_, _>>()?,
                     ),
                     CollectionKind::IdMaps => Node::Array(
                         items
@@ -1336,17 +1345,19 @@ impl RequestParts {
 /// translation locale and the row's SQL (columns and joins of table `e`) with the sources of the
 /// written properties.
 struct Prepared<'u> {
+    schema: &'static RegisteredSchema,
     acl_user: dhis_acl::User<'u>,
     locale: Locale,
     includes: std::collections::BTreeSet<String>,
     transforms: Transforms,
     table: &'static str,
     uid_col: String,
-    sel: Select,
+    sel: Select<'u>,
     sources: Vec<(&'static str, Source)>,
     sharing_col: Option<usize>,
     translations_col: Option<usize>,
     uid_index: usize,
+    attributes: nested::AttributeFields<'u>,
 }
 
 fn prepare<'u>(
@@ -1379,14 +1390,11 @@ fn prepare<'u>(
     let paths = dhis_query::fields::parse(fields).map_err(|_| NotPorted("fields"))?;
     let selection = select(&paths, &schema.klass).map_err(|_| NotPorted("transformers"))?;
 
-    // addAttributeFieldsInAttributeValues: properties of the attributes themselves
-    if selection.includes.iter().any(|p| {
-        p.strip_prefix("attributeValues.attribute.")
-            .is_some_and(|f| f != "id" && !f.contains('.'))
-    }) {
-        return Err(NotPorted("attribute properties in attribute values"));
-    }
+    let attributes = nested::AttributeFields::plan(schema, &selection.includes, &paths, || {
+        (acl_user.clone(), locale.clone())
+    })?;
     let mut prepared = prepare_with(acl_user, locale, schema, selection.includes)?;
+    prepared.attributes = attributes;
     prepared.transforms = selection.transforms;
     Ok(prepared)
 }
@@ -1407,6 +1415,9 @@ fn prepare_with<'u>(
     let mut sel = Select {
         columns: Vec::new(),
         joins: Vec::new(),
+        children: Vec::new(),
+        acl_user: acl_user.clone(),
+        locale: locale.clone(),
     };
     let sources = plan_sources(schema, entity, &includes, &mut sel)?;
     let sharing_col =
@@ -1415,6 +1426,7 @@ fn prepare_with<'u>(
         .map(|c| sel.add(format!("e.{c}::text"), ColumnType::Text));
     let uid_index = sel.add(format!("e.{uid_col}"), ColumnType::Text);
     Ok(Prepared {
+        schema,
         acl_user,
         locale,
         includes,
@@ -1426,6 +1438,7 @@ fn prepare_with<'u>(
         sharing_col,
         translations_col,
         uid_index,
+        attributes: nested::AttributeFields::default(),
     })
 }
 
@@ -1476,58 +1489,6 @@ impl Prepared<'_> {
     /// Whether the row is a default object to leave out.
     fn is_default(&self, cells: &[Cell], defaults: Option<&HashSet<String>>) -> bool {
         defaults.is_some_and(|d| text(cells, self.uid_index).is_some_and(|uid| d.contains(uid)))
-    }
-
-    /// The row as the field filter writes it. With `defaults` (`defaults=EXCLUDE`), references
-    /// to those objects lose their properties, and properties written as `{}` are left out.
-    fn row_json(
-        &self,
-        schema: &'static RegisteredSchema,
-        cells: &[Cell],
-        api_path: &str,
-        names: &std::collections::HashMap<String, Option<String>>,
-        defaults: Option<&HashSet<String>>,
-    ) -> Result<String, NotPorted> {
-        let href = format!(
-            "{api_path}{}/{}",
-            schema.relative_api_endpoint.as_deref().unwrap_or(""),
-            text(cells, self.uid_index).unwrap_or("")
-        );
-        let ctx = RenderCtx {
-            schema,
-            locale: self.locale.clone(),
-            href,
-            acl_user: self.acl_user.clone(),
-            display_names: names,
-        };
-        let mut node = render(
-            &self.sources,
-            cells,
-            &ctx,
-            self.sharing_col,
-            self.translations_col,
-        )?;
-        if let Some(defaults) = defaults
-            && let Node::Bean { props, .. } = &mut node
-        {
-            for (_, v) in props {
-                match v {
-                    Node::Array(items) => items.iter_mut().for_each(|i| clear_default(i, defaults)),
-                    v => clear_default(v, defaults),
-                }
-            }
-        }
-        let mut node = filter(&node, &self.includes);
-        self.transforms.apply(&mut node);
-        if defaults.is_some()
-            && let Node::Bean { props, .. } | Node::Map(props) = &mut node
-        {
-            // FieldFilterService#removeEmptyObjects
-            props.retain(|(_, v)| {
-                !matches!(v, Node::Bean { props, .. } | Node::Map(props) if props.is_empty())
-            });
-        }
-        Ok(node.to_json_string())
     }
 }
 
@@ -1637,15 +1598,17 @@ async fn object(
     if prep.is_default(&cells, defaults.as_ref()) {
         return Err(NotPorted("excluded default object"));
     }
-    let mut names = std::collections::HashMap::new();
-    prep.sharing_display_names(db, &cells, &mut names).await?;
-    let json = prep.row_json(
-        schema,
-        &cells,
-        &api_path(&req.headers, &req.original_path),
-        &names,
-        defaults.as_ref(),
-    )?;
+    let json = prep
+        .rows_json(
+            db,
+            &[cells],
+            &api_path(&req.headers, &req.original_path),
+            defaults.as_ref(),
+            true,
+        )
+        .await?
+        .pop()
+        .ok_or(NotPorted("no row"))?;
     let mut r = json_response(json);
     r.headers_mut().insert(
         header::CACHE_CONTROL,
