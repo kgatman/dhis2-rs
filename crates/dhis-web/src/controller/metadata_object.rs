@@ -1503,13 +1503,13 @@ async fn object(
         if prep.acl_user.superuser || schema.property("sharing").is_none_or(|p| !p.persisted) {
             "1=1".to_string()
         } else {
-            dhis_query::gist::plan::sharing_condition(
-                "e",
-                entity,
-                prep.acl_user.uid,
-                prep.acl_user.group_ids,
-            )
-            .ok_or(NotPorted("sharing filter"))?
+            // getSharingPredicates, as for lists: the user's groups now (from the database), not
+            // the session's; `access` is computed from the session's
+            let groups = dhis_db::users::group_uids_by_uid(db, prep.acl_user.uid)
+                .await
+                .map_err(|_| NotPorted("user groups"))?;
+            dhis_query::gist::plan::sharing_condition("e", entity, prep.acl_user.uid, &groups)
+                .ok_or(NotPorted("sharing filter"))?
         };
     let sql = format!(
         "select {} from {} e{} where e.{} = $1 and ({access_sql})",

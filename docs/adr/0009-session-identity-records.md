@@ -85,5 +85,9 @@ accepted the request:
   Only `resolve` does, after the delegated authentication accepted the same headers.
 - The settings call (ADR 0006) repeats the client's headers in this case.
 
-This follows from the Java sources and Spring's documented behaviour; it is covered by unit
-tests, and still has to be confirmed against a running Java server.
+Confirmed against Java (`dhis2/core-dev:latest`, 2.44-SNAPSHOT `f99d51165f`):
+`ci/e2e/session-switch.sh` runs the same steps on both sides (own and other credentials on a
+session, unchecked and wrong credentials, a switch on a path Java answers, a superuser, group
+changes during a session) and compares every answer; it also runs in the e2e workflow, against
+the pinned commit. It found that `GET /api/{type}/{uid}` filtered by the session's groups; Java
+uses the user's current groups from the database there, as in metadata lists (fixed).
