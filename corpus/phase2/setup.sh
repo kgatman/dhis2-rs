@@ -482,3 +482,10 @@ if ! trigram; then
   for _ in $(seq 60); do trigram && break; sleep 1; done
   trigram || { echo "no trigram index" >&2; exit 1; }
 fi
+
+# GET /api/users: "corpusinvited" (Crp0User004), an invited, self registered and disabled user with a
+# name that needs case folding, who has never logged in.
+post '{"users":[{"id":"Crp0User004","username":"corpusinvited","password":"Corpus123!","firstName":"Åse",
+                 "surname":"Example","email":"ASE@Example.org","phoneNumber":"123","invitation":true,
+                 "selfRegistered":true,"disabled":true,"userRoles":[{"id":"Crp0Role001"}],
+                 "organisationUnits":[{"id":"Crp0OrgU002"}]}]}'

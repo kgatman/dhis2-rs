@@ -31,7 +31,7 @@ use http::{HeaderValue, header};
 use sqlx::Row;
 
 use super::metadata_object::list::{self, ListRequest};
-use super::metadata_object::{NotPorted, RequestParts, acl_sharing};
+use super::metadata_object::{NotPorted, RequestParts, acl_sharing, users};
 use crate::http::negotiation::{Representation, choose};
 use crate::http::paths::{context_path, versionless_request_uri};
 use crate::http::{JavaFallback, RequestContext, fallback};
@@ -80,6 +80,7 @@ pub const GIST_TYPES: &[&str] = &[
     "relationshipType",
     "program",
     "trackedEntityAttribute",
+    "user",
 ];
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -652,10 +653,12 @@ async fn metadata_list(
     filter: String,
 ) -> Response {
     // GetProgramObjectListParams
+    let is_user = schema.simple_name() == "User";
+    let user_param = |n: &str| is_user && users::PARAMS.contains(&n);
     let user_filter = |n: &str| n == "userFilter" && schema.simple_name() == "Program";
     if params
         .names()
-        .any(|n| !METADATA_LIST_PARAMS.contains(&n) && !user_filter(n))
+        .any(|n| !METADATA_LIST_PARAMS.contains(&n) && !user_filter(n) && !user_param(n))
     {
         return fallback("list parameter not ported");
     }
@@ -674,7 +677,15 @@ async fn metadata_list(
     if order_values.len() > 1 && order_values.iter().any(|v| v.contains(',')) {
         return fallback("order values");
     }
-    let query = params.all("query").join(",");
+    let mut query = params.all("query").join(",");
+    let mut users = users::UserFilter::default();
+    if is_user {
+        users = match users::UserFilter::bind(params, user.is_super() == Some(true)) {
+            Ok(u) => u,
+            Err(NotPorted(reason)) => return fallback(reason),
+        };
+        query.clear();
+    }
     let list = ListRequest {
         fields,
         filter,
@@ -684,6 +695,7 @@ async fn metadata_list(
         paging,
         page,
         page_size,
+        users,
         exclude_defaults,
     };
     match list::object_list(state, user, &parts, schema, &list).await {
