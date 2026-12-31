@@ -190,3 +190,38 @@ reason = "Collected with toSet() from a Set of entities: Java writes it in no de
 key = "userGroups"
 paths = ["/api/me"]
 reason = "Collected with toSet() from a Set of entities: Java writes it in no defined order."
+
+[[unordered]]
+key = "legends"
+paths = ["/api/dataElements"]
+reason = "A nested Set of entities: its HashSet order follows hash codes taken while Hibernate loads the objects, so it depends on what is cached (measured: the same request on unchanged data changes order after POST /api/maintenance?cacheClear=true). Limited to paths where the key is not a list."
+
+[[unordered]]
+key = "dataElements"
+paths = ["/api/dataElements/Crp0DEl0005", "/api/dataElements/Crp0DEl0000"]
+reason = "A nested Set of entities: its HashSet order follows hash codes taken while Hibernate loads the objects, so it depends on what is cached (measured: the same request on unchanged data changes order after POST /api/maintenance?cacheClear=true). Limited to paths where the key is not a list."
+
+[[unordered]]
+key = "dataElementGroups"
+paths = ["/api/dataElementGroups/Crp0DEGr002"]
+reason = "A nested Set of entities: its HashSet order follows hash codes taken while Hibernate loads the objects, so it depends on what is cached (measured: the same request on unchanged data changes order after POST /api/maintenance?cacheClear=true). Limited to paths where the key is not a list."
+
+[[unordered]]
+key = "categoryOptionCombos"
+paths = ["/api/dataElements"]
+reason = "A nested Set of entities: its HashSet order follows hash codes taken while Hibernate loads the objects, so it depends on what is cached (measured: the same request on unchanged data changes order after POST /api/maintenance?cacheClear=true). Limited to paths where the key is not a list."
+
+[[unordered]]
+key = "categoryCombos"
+paths = ["/api/dataElements", "/api/categoryCombos/Crp0CCmb001"]
+reason = "A nested Set of entities: its HashSet order follows hash codes taken while Hibernate loads the objects, so it depends on what is cached (measured: the same request on unchanged data changes order after POST /api/maintenance?cacheClear=true). Limited to paths where the key is not a list."
+
+[[unordered]]
+key = "categoryOptions"
+paths = ["/api/categoryCombos/Crp0CCmb001"]
+reason = "A nested Set of entities: its HashSet order follows hash codes taken while Hibernate loads the objects, so it depends on what is cached (measured: the same request on unchanged data changes order after POST /api/maintenance?cacheClear=true). Limited to paths where the key is not a list."
+
+[[unordered]]
+key = "organisationUnits"
+paths = ["/api/organisationUnits/Crp0OrgU002"]
+reason = "A nested Set of entities: its HashSet order follows hash codes taken while Hibernate loads the objects, so it depends on what is cached (measured: the same request on unchanged data changes order after POST /api/maintenance?cacheClear=true). Limited to paths where the key is not a list."

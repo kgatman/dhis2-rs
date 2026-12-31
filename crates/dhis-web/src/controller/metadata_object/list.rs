@@ -3,8 +3,6 @@
 //! [`dhis_query::metadata`], rendered like `getObject`'s and written as `StreamingJsonRoot`
 //! (`{"pager":{...},"<collection>":[...]}`).
 
-use std::collections::HashMap;
-
 use axum::response::Response;
 use dhis_auth::CurrentUser;
 use dhis_query::gist::plan::SqlParam;
@@ -222,17 +220,18 @@ pub(crate) async fn object_list(
     };
 
     let api = api_path(&req.headers, &req.original_path);
-    let mut names = HashMap::new();
-    let mut items = Vec::with_capacity(rows.len());
+    let mut page = Vec::with_capacity(rows.len());
     for row in &rows {
         let cells = prep.cells(row)?;
         // DefaultQueryService#removeDefaultObject: after paging, so pages can be short
-        if prep.is_default(&cells, defaults.as_ref()) {
-            continue;
+        if !prep.is_default(&cells, defaults.as_ref()) {
+            page.push(cells);
         }
-        prep.sharing_display_names(db, &cells, &mut names).await?;
-        items.push(prep.row_json(schema, &cells, &api, &names, defaults.as_ref())?);
     }
+    drop(rows);
+    let items = prep
+        .rows_json(db, &page, &api, defaults.as_ref(), false)
+        .await?;
 
     let mut out = String::from("{");
     if let Some(total) = total {

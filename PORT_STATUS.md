@@ -450,7 +450,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   (json-tree's `Text#hashCode`, the same in 1.9.5, the pinned version, and 1.15.0).
 - `attributeValues` is raw JSON (`Node::Raw`): only `rename` has an effect.
 - Fixed on the way: `attributeValues[attribute[name]]` lost the attribute's name on objects and
-  lists; such requests now go to Java.
+  lists; such requests then went to Java (ported since, see "Nested fields").
 - Goes to Java: `~rename` without a name (an error there) and two transformed fields in the same
   hash bucket (their order depends on how another map was filled).
 - Evidence: `corpus/phase2/field-transformers.jsonl` (738 cases), equal to the pinned Java in CI
@@ -459,13 +459,34 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   member order, so the
   order of renamed members was compared byte by byte, once, locally.
 
+## Nested fields (session 3)
+
+- `metadata_object/nested.rs`: fields of references and collections at any depth, for objects and
+  lists (`categoryCombo[name,categories[name]]`). One query per property and level for all rows.
+- From Java: a referenced object is written whether or not the user can read it; `access` and the
+  sharing display names are filled in at every depth; `href` only on the direct references of a
+  single object, and in lists only on nested objects that are on the page themselves.
+- `attributeValues[attribute[name,...]]` never writes `sharing`, `user`, `access` or `href`.
+- An attribute id as a field (`fields=id,<attribute id>`) writes the value on the object itself,
+  also when the id ends some other path (`foo[<attribute id>]`).
+- Fixed on the way (Rust left these out before): the fields in `ancestors[...]` and
+  `legendSet[...]`, and attribute ids as fields.
+- Goes to Java: `href` two or more levels down in a single object, transformers inside
+  `attributeValues[attribute[...]]`, `Category#items[...]`, GeoJSON attribute values, fields of
+  objects nested in the nested objects of `/api/me`.
+- Order of nested sets: depends on Hibernate's caches in Java (the same request changes order after
+  a cache clear), so diffcheck compares them unordered on the paths listed in `rules.toml`.
+- Evidence: `corpus/phase2/nested-fields.jsonl` (779 cases), equal to a local Java that is newer
+  than the pinned one, with cold and with warm caches.
+
 ## Next tasks (session 3)
 
 1. Gist extras: done in session 3 except the last list under "Gist extras" above; more types.
    Metadata-list extras: done in session 3 except the list under "Metadata-list extras" above.
 2. `/api/me`: done in session 3 except the list under "`/api/me`" above.
 3. Field transformers: done in session 3, see above.
-4. Attribute properties in `attributeValues[attribute[...]]`, nested collection fields.
+4. Attribute properties in `attributeValues[attribute[...]]`, nested collection fields: done in
+   session 3, see above.
 
 ## Earlier next-tasks (slice 7 start, done or superseded)
 
