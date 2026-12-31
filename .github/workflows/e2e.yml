@@ -83,13 +83,18 @@ jobs:
         run: ci/e2e/run.sh
 
       # Short; runs even when the suite fails, on a stack of its own.
-      - name: Compare session switching with Java
+      - uses: dtolnay/rust-toolchain@master
+        if: matrix.mode == 'gateway' && !cancelled()
+        with:
+          toolchain: "1.98"
+
+      - name: Compare with Java (corpus and session switching)
         if: matrix.mode == 'gateway' && !cancelled()
         timeout-minutes: 20
         env:
           DHIS2_CORE_DIR: ${{ github.workspace }}/dhis2-core
           SKIP_GATEWAY_BUILD: "1"
-        run: ci/e2e/session-switch.sh
+        run: ci/e2e/compare-java.sh
 
       - name: Run e2e directly against Java (baseline)
         if: matrix.mode == 'direct'

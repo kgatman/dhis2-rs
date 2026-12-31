@@ -2,24 +2,30 @@
 
 _Read this first at the start of every session; update it at the end._
 
-- **Last updated:** 2026-10-16 (session 2, continued)
+- **Last updated:** 2026-12-31 (session 3)
 - **Java reference:** dhis2-core `2a7855b69e` (2.44-SNAPSHOT), pinned in `ci/dhis2-core.ref`
 - **Current phase:** 2 (read-only metadata). Slices 1–3 (`/api/system/{uid,id,uuid}`,
   `/api/system/info` + the `fields=` engine, the `/api/me` authorities and settings sub-resources)
   and slice 4 (`/api/schemas`, `/{type}`, `/{type}/{property}`) are `rust`. Slice 5 (the Gist
   engine: `/api/constants` via the Gist bridge and `/api/constants/gist`) is routed to Rust for
-  all users with a known session identity (ADR 0009), `rust-shadow` until CI e2e confirms.
+  all users with a known session identity (ADR 0009).
   Slices 6–7 (`GET /api/{type}/{uid}` and the remaining `GET /api/{type}` lists for 15 types)
-  are routed to Rust as well, also `rust-shadow` until CI e2e confirms.
-- **CI:** GitHub `kgatman/dhis2-rs`. `ci` and `e2e-through-gateway` green at `b7f2d1f` (with the
-  `/api/schemas` handlers on Rust).
+  are routed to Rust as well. All of them are `rust`.
+- **CI:** GitHub `kgatman/dhis2-rs`. `ci` and `e2e-through-gateway` run on pull requests and
+  `main`. After the e2e suite, `ci/e2e/compare-java.sh` replays the phase-2 corpus and the
+  session-switching steps against Java, and fails when a route in `config/routes.toml` got no
+  answer from Rust: a green e2e suite alone does not show that Rust was used.
+- **Next Java re-pin:** upstream has changed since the pin what Gist writes for `translations`
+  (`TranslationProperty` is now `@JsonValue`), when `locale` overrides the user settings
+  (`UserContextInterceptor`), and basic-auth usernames (a normalizing converter; check ADR 0009's
+  username comparison). Seen with the `dhis2/core-dev` image of 2026-12-30.
 
 ## Ledger
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3092 | 3032 | 45 | 15 |
-| — distinct handler methods | 770 | 756 | 3 | 11 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3092 | 3032 | 0 | 60 |
+| — distinct handler methods | 770 | 756 | 0 | 14 |
 | — controllers | 195 | 195 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
 | Config keys read by Rust, `docs/inventory/config-keys.csv` | 189 | — | — | 189 loadable |
@@ -359,23 +365,18 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
    Token (PAT/OAuth2 bearer) requests always fall back on identity routes; supporting them needs
    the token's user (Java resolves it per request: a database lookup like basic auth).
 
-## Next three tasks (end of session 2)
+## Next tasks (session 3)
 
-1. **CI e2e with the Gist, object and list routes on Rust**, then mark those rows `rust`. The run
-   at `e24ae23` was green, but most requests to these routes fell back (basic auth sent together
-   with a session cookie; fixed on `fix/basic-auth-with-session`, ADR 0009 amendment,
-   confirmed against Java by `ci/e2e/session-switch.sh`). Only flip rows whose `route summary` line in the e2e `gateway.log`
-   has `rust` above 0.
-2. Gist extras: nested filters/orders, collection item fields, enum filters, `access`,
+1. Gist extras: nested filters/orders, collection item fields, enum filters, `access`,
    single-object `/api/{type}/{uid}/gist`, more types. Metadata-list extras: date values
    (`DateUtils.parseDate`), nested and collection filters, `defaults=EXCLUDE`.
-3. `/api/me` (`MeDto`).
+2. `/api/me` (`MeDto`).
 
 ## Earlier next-tasks (slice 7 start, done or superseded)
 
-1. CI e2e with the Gist routes on Rust (still to do, item 1 above).
+1. CI e2e with the Gist routes on Rust (done in session 3).
 2. Non-Gist metadata lists (done: slice 7).
-3. Gist extras, then `/api/me` (items 2 and 3 above).
+3. Gist extras, then `/api/me` (items 1 and 2 above).
 
 ## Earlier next-tasks (start of slice 5, done or superseded)
 

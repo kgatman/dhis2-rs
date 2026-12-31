@@ -4,7 +4,7 @@
 Usage: session-switch.py <java base url> <gateway base url>
 
 Needs the fixtures of corpus/phase2/setup.sh. Runs the same steps on a session of its own on each
-side and compares status and JSON after every step. Run by ci/e2e/session-switch.sh.
+side and compares status and JSON after every step. Run by ci/e2e/compare-java.sh.
 """
 import base64
 import http.client
