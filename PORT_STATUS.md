@@ -551,6 +551,11 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - New values: `categoryMappings` (in Java's hash order), `blockedSearchOperators` (enum set, any order in
   Java), `renderType` of program attributes and stage data elements (only the type; Gist writes all
   members), the 16 translated labels of a program, names of program attributes.
+- Known variation of Java, no rule for it: some server starts describe `CategoryOption.aggregationType`
+  in `/api/schemas` as a `BOOLEAN` without constants (4 cases of `schemas` then differ).
+  `getAggregationType` and `hasAggregationType` give the same property name, and the first one
+  `Class#getDeclaredMethods` lists wins; that order depends on class loading (measured: 7 of 24 JVM
+  starts). Rust writes the usual `CONSTANT`. Restart Java and compare again.
 - Evidence: `corpus/phase2/programs-attributes-{objects,lists,gist}.jsonl` (1506 cases, four
   users) and all other corpora, `ci/e2e/compare-java.sh`.
 
