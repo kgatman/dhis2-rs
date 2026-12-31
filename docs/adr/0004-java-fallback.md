@@ -24,16 +24,18 @@ an approximation would break the drop-in guarantee.
 2. **Authentication failures go to Java.** If the delegated check (a cheap `/api/me/...` request, ADR 0006) does not return 200,
    the gateway replays the original request to Java, which produces its exact 302/401/403.
 3. **A handler may return `JavaFallback { reason }`** for any branch it does not implement:
-   content negotiation outside the modelled cases, `Origin`/CORS requests, unported
-   parameters or representations. The gateway replays the *original* request (same path,
+   content negotiation outside the modelled cases, unported parameters or representations. The gateway replays the *original* request (same path,
    headers and body; the body is buffered for this) to Java.
 4. **Decision order follows Spring.** Handler selection (negotiation) happens before parameter
    binding, so a fallback is decided before any 400 is produced (`text/csv` + `limit=abc` is
    Java's 406, not our 400).
-5. **Fallbacks are counted** by reason (`Gateway::fallback_counts`, gateway log `fallback to
+5. **Requests with an `Origin` header go to Java before anything else**, authentication
+   included (`RustSide::run`), as Java decides on the origin first. (Added 2026-12-31: until then
+   no handler did this, and Rust answered origins Java rejects.)
+6. **Fallbacks are counted** by reason (`Gateway::fallback_counts`, gateway log `fallback to
    Java`). A route counts as fully ported only when its fallback count is zero on the full
    corpus.
-6. **Shadow mode is skipped on fallbacks**, so no comparison is made against a response that
+7. **Shadow mode is skipped on fallbacks**, so no comparison is made against a response that
    Java made anyway.
 
 ## Consequences
