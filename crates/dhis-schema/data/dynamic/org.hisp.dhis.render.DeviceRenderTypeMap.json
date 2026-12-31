@@ -1,0 +1,15 @@
+{
+ "__schema__": {
+  "name": "renderType",
+  "propertyType": "null",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": false,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": false,
+  "writable": false,
+  "propertyTransformer": false
+ }
+}

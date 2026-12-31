@@ -264,3 +264,123 @@ reason = "A Set of entities (Hibernate PersistentSet), written in no defined ord
 key = "categoryOptionCombos"
 paths = ["/api/categoryOptionCombos/Crp0COCm000", "/api/categoryOptionCombos/Crp0COCm001"]
 reason = "A Set of entities (Hibernate PersistentSet), written in no defined order. Measured: categoryCombo[categoryOptionCombos] changes order after a cache clear on unchanged data. Limited to paths where the key is not a list."
+
+[[unordered]]
+key = "analyticsPeriodBoundaries"
+paths = ["/api/programIndicators"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "categoryCombos"
+paths = ["/api/sections"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "compulsoryDataElementOperands"
+paths = ["/api/dataSets"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "dataInputPeriods"
+paths = ["/api/dataSets"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "dataSetElements"
+paths = ["/api/dataSets"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "greyedFields"
+paths = ["/api/sections"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "indicators"
+paths = ["/api/dataSets"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "interpretations"
+paths = ["/api/dataSets"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "notificationTemplates"
+paths = ["/api/programStages"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "organisationUnits"
+paths = ["/api/dataSets"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "programIndicatorGroups"
+paths = ["/api/programIndicators"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "programIndicators"
+paths = ["/api/programIndicatorGroups"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "programRuleActions"
+paths = ["/api/programRules"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "programStageDataElements"
+paths = ["/api/programStages"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "programStageSections"
+paths = ["/api/programStages"]
+reason = "A Set of entities (Hibernate PersistentSet): Java writes it in another order when the set comes from its second-level cache than when it was just loaded (measured with a set of three: two orders, alternating with a cache clear), and in any order for items without a hashCode of their own."
+
+[[unordered]]
+key = "children"
+paths = ["/api/dataSets"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities: Java's order depends on whether the set comes from its second-level cache or was just loaded (measured, see `programRuleActions`)."
+
+[[unordered]]
+key = "categoryOptionCombos"
+paths = ["/api/dataSets", "/api/programIndicators", "/api/sections"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities: Java's order depends on whether the set comes from its second-level cache or was just loaded (measured, see `programRuleActions`)."
+
+[[unordered]]
+key = "dataSetElements"
+paths = ["/api/organisationUnits", "/api/sections"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities: Java's order depends on whether the set comes from its second-level cache or was just loaded (measured, see `programRuleActions`)."
+
+[[unordered]]
+key = "programStageSections"
+paths = ["/api/programRules", "/api/programRuleVariables", "/api/programRuleActions", "/api/programStageSections"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities: Java's order depends on whether the set comes from its second-level cache or was just loaded (measured, see `programRuleActions`)."
+
+[[unordered]]
+key = "programRuleActions"
+paths = ["/api/programRuleActions"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities: Java's order depends on whether the set comes from its second-level cache or was just loaded (measured, see `programRuleActions`)."
+
+[[unordered]]
+key = "programStageDataElements"
+paths = ["/api/programRules", "/api/programRuleVariables", "/api/programRuleActions", "/api/programStageSections"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities: Java's order depends on whether the set comes from its second-level cache or was just loaded (measured, see `programRuleActions`)."
+
+[[unordered]]
+key = "programIndicatorGroups"
+paths = ["/api/programIndicatorGroups", "/api/programStageSections", "/api/programRuleActions"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities: Java's order depends on whether the set comes from its second-level cache or was just loaded (measured, see `programRuleActions`)."
+
+[[unordered]]
+key = "evaluationEnvironments"
+paths = ["/api/programRuleActions", "/api/programRules"]
+reason = "A HashSet of enum constants (identity hash codes): its order differs between JVMs and does not follow the stored order (measured: WEB,ANDROID in four starts of one server, ANDROID,WEB in another)."
+
+[[unordered]]
+key = "programRuleActionEvaluationEnvironments"
+paths = ["/api/programRuleActions", "/api/programRules"]
+reason = "The same set as evaluationEnvironments, under its name in the object API."

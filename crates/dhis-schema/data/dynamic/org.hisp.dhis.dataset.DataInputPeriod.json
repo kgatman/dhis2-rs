@@ -1,0 +1,60 @@
+{
+ "__schema__": {
+  "name": "dataInputPeriods",
+  "propertyType": "null",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": false,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": false,
+  "writable": false,
+  "propertyTransformer": false
+ },
+ "closingDate": {
+  "name": "closingDate",
+  "fieldName": "closingDate",
+  "klass": "java.util.Date",
+  "propertyType": "DATE",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "openingDate": {
+  "name": "openingDate",
+  "fieldName": "openingDate",
+  "klass": "java.util.Date",
+  "propertyType": "DATE",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "period": {
+  "name": "period",
+  "fieldName": "period",
+  "klass": "org.hisp.dhis.period.Period",
+  "propertyType": "COMPLEX",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": false,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ }
+}

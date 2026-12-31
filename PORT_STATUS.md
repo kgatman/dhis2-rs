@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2957 | 0 | 146 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2897 | 0 | 206 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -516,11 +516,35 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Evidence: `corpus/phase2/repin-f99d511.jsonl` (497 cases) and all other corpora are equal to Java
   at the new pin.
 
+## Data sets, sections, program stages, rules and indicators (session 4)
+
+- `dataSets`, `sections`, `programStages`, `programStageSections`, `programSections`,
+  `programRules`, `programRuleVariables`, `programRuleActions`, `programIndicators`,
+  `programIndicatorGroups`, `trackedEntityTypes` and `relationshipTypes` (`GIST_TYPES`, now 38; 60
+  new routes). None of their Java controllers overrides a read handler.
+- Embedded objects without a uid (`DataSetElement`, `RelationshipConstraint`) are read like
+  referenced objects, by database id (`embedded_entity`), so nested fields work on them.
+- New values: `style`, `renderType` of sections, `trackerDataView`, `dataInputPeriods`,
+  `displayOptions` (the JSON text), period types (their name), `formType`, translated labels,
+  `Section#categoryCombos`, names of tracked entity type attributes. Schemas of the embedded value
+  classes come from `tools/gen-dynamic-schemas.sh`.
+- `lastUpdatedBy` is written in full whatever the schema says (`Section` hides the property
+  transformer from it, but Jackson still finds the serializer on the interface).
+- Order of sets of entities, measured with random ids: a set just loaded and the same set from the
+  second-level cache can come in different orders, so diffcheck compares sets unordered on the
+  paths in `rules.toml`; lists and `@OrderBy` sets keep their order. The evaluation environments
+  of rule actions are a `HashSet` of enum constants: `WEB`, `ANDROID` in some JVMs and the reverse
+  in others, whatever the stored order. Rust writes the declaration order.
+- Goes to Java: `compulsoryDataElementOperands`, `greyedFields` and `interpretations` that are not
+  empty, `renderType` of a stage's data elements, Gist on relationship types with all fields and
+  Gist `access` or `sharing` of types without sharing (errors there), lists of embedded items.
+- Evidence: `corpus/phase2/program-types-{objects,lists,gist}.jsonl` (4304 cases, four users) and
+  all other corpora, `ci/e2e/compare-java.sh`.
+
 ## Next tasks (session 4)
 
-1. More types: `dataSets`, `sections`, `programs`, `programStages`, `trackedEntityTypes`,
-   `trackedEntityAttributes`, program rules (`programs` and `trackedEntityAttributes` have code of
-   their own in the controller).
+1. More types: `programs` and `trackedEntityAttributes` (they have code of their own in the
+   controller).
 2. `users`, a slice of its own (query logic, sensitive fields).
 
 ## Earlier next-tasks (session 3, done)

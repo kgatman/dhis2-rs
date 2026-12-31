@@ -179,6 +179,40 @@ pub fn style_json(column: &str) -> Option<String> {
     Some(out)
 }
 
+/// A `DeviceRenderTypeMap<SectionRenderingObject>` column (`jbSectionRenderType`): device and
+/// type, in stored order. `None` when Java's reading would fail (`Enum.valueOf`).
+pub fn section_render_type(column: &str) -> Option<Vec<(String, String)>> {
+    let Ordered::Object(devices) = Ordered::parse(column)? else {
+        return None;
+    };
+    devices
+        .into_iter()
+        .map(|(device, object)| {
+            let ty = object.get("type")?.as_str()?;
+            (["DESKTOP", "MOBILE"].contains(&device.as_str())
+                && ["LISTING", "SEQUENTIAL", "MATRIX"].contains(&ty))
+            .then(|| (device, ty.to_string()))
+        })
+        .collect()
+}
+
+/// A `Set<ProgramRuleActionEvaluationEnvironment>` column. Java reads it into a `HashSet` of enum
+/// constants: the order follows identity hash codes, not the stored order, and differs between
+/// JVMs (measured: both orders, each constant within one JVM). Written in declaration order.
+pub fn evaluation_environments(column: &str) -> Option<Vec<&'static str>> {
+    const DECLARED: [&str; 2] = ["WEB", "ANDROID"];
+    let stored: Vec<String> = serde_json::from_str(column).ok()?;
+    if stored.iter().any(|s| !DECLARED.contains(&s.as_str())) {
+        return None;
+    }
+    Some(
+        DECLARED
+            .into_iter()
+            .filter(|d| stored.iter().any(|s| s == d))
+            .collect(),
+    )
+}
+
 /// `Objects.hashCode(String)`.
 fn str_hash(s: Option<&str>) -> i32 {
     s.map_or(0, hash::string_hash_code)
@@ -326,6 +360,35 @@ pub fn attribute_values(column: &str) -> Option<Vec<(String, String)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evaluation_environments_in_declaration_order() {
+        let both = Some(vec!["WEB", "ANDROID"]);
+        assert_eq!(evaluation_environments(r#"["ANDROID", "WEB"]"#), both);
+        assert_eq!(evaluation_environments(r#"["WEB", "ANDROID"]"#), both);
+        assert_eq!(evaluation_environments("[]"), Some(vec![]));
+        assert_eq!(evaluation_environments(r#"["IOS"]"#), None);
+    }
+
+    #[test]
+    fn section_render_types_keep_the_stored_order() {
+        let pair = |d: &str, t: &str| (d.to_string(), t.to_string());
+        assert_eq!(
+            section_render_type(
+                r#"{"MOBILE": {"type": "SEQUENTIAL"}, "DESKTOP": {"type": "LISTING"}}"#
+            ),
+            Some(vec![
+                pair("MOBILE", "SEQUENTIAL"),
+                pair("DESKTOP", "LISTING")
+            ])
+        );
+        // Enum.valueOf fails in Java
+        assert_eq!(
+            section_render_type(r#"{"DESKTOP": {"type": "OTHER"}}"#),
+            None
+        );
+        assert_eq!(section_render_type(r#"{"DESKTOP": {}}"#), None);
+    }
 
     /// Java's own reading and writing (`tools/gen-jsonb-fixtures.sh`): kind, column text,
     /// output (and for attribute values the json-tree object form, then the array form).

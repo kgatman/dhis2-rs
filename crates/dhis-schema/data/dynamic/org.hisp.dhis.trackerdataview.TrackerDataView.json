@@ -1,0 +1,48 @@
+{
+ "__schema__": {
+  "propertyType": "null",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": false,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": false,
+  "writable": false,
+  "propertyTransformer": false
+ },
+ "attributes": {
+  "name": "attributes",
+  "fieldName": "attributes",
+  "collectionName": "attributes",
+  "klass": "java.util.LinkedHashSet",
+  "itemKlass": "java.lang.String",
+  "propertyType": "COLLECTION",
+  "itemPropertyType": "TEXT",
+  "collection": true,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "dataElements": {
+  "name": "dataElements",
+  "fieldName": "dataElements",
+  "collectionName": "dataElements",
+  "klass": "java.util.LinkedHashSet",
+  "itemKlass": "java.lang.String",
+  "propertyType": "COLLECTION",
+  "itemPropertyType": "TEXT",
+  "collection": true,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ }
+}

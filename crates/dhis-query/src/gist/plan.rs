@@ -196,8 +196,12 @@ pub enum JsonKind {
     AttributeValues,
     /// `jbObjectStyle`: `ObjectStyle`, written by Jackson.
     Style,
-    /// `jbSet`: a `HashSet<String>`.
+    /// `jbSet`, `jsbString`: a `HashSet<String>`.
     StringSet,
+    /// `jsbProgramRuleEvaluationEnvironments`: a `HashSet` of enum constants.
+    Environments,
+    /// `jbSectionRenderType`: a `DeviceRenderTypeMap`, written by Jackson.
+    RenderType,
     /// A type whose values are not reproduced (`Geometry`, `ValueTypeOptions`): only its nulls
     /// (left out) are answered.
     NullOnly,
@@ -360,6 +364,11 @@ fn is_persistent_reference_field(p: &Property) -> bool {
         && (p.one_to_one
             || p.many_to_one
             || (p.property_type == dhis_schema::PropertyType::Reference && p.identifiable_object))
+}
+
+/// A `PeriodType`: an entity, but written as its name.
+fn is_period_type(p: &Property) -> bool {
+    p.klass.as_deref() == Some("org.hisp.dhis.period.PeriodType")
 }
 
 fn is_persistent_collection_field(p: &Property) -> bool {
@@ -548,7 +557,7 @@ fn plan_fields(ctx: &Ctx, params: &ListParams) -> Result<Vec<Field>> {
                 expanded.push(field(key, Transform::Auto)?);
                 // addReferenceFields: references to types without their own endpoint are
                 // expanded into nested fields
-                if is_persistent_reference_field(p) {
+                if is_persistent_reference_field(p) && !is_period_type(p) {
                     let target = p
                         .klass
                         .as_deref()
@@ -1606,6 +1615,23 @@ pub fn plan_list(
             });
         } else if f.transformation == Transform::From {
             return Err(Unsupported("from transformation"));
+        } else if is_period_type(p) {
+            let fk = p
+                .field_name
+                .as_deref()
+                .and_then(|f| entity.properties.get(f))
+                .filter(|m| m.kind == "many-to-one")
+                .and_then(|m| m.column.as_deref())
+                .ok_or(Unsupported("period type"))?;
+            selects.push(format!(
+                "(select t.name from periodtype t where t.periodtypeid = e.{fk})"
+            ));
+            slots.push(Slot::Sql(ColumnType::Text));
+            output.push(OutputProperty {
+                path: out_path,
+                ty: OutputType::String,
+                aggregate: false,
+            });
         } else if is_persistent_reference_field(p) {
             selects.push(reference_expr(entity, p, i, &mut joins)?);
             slots.push(Slot::Sql(ColumnType::Text));
@@ -1673,7 +1699,17 @@ pub fn plan_list(
         } else if p.collection {
             return Err(Unsupported("collection field"));
         } else {
-            let (col, ty) = column(entity, p)?;
+            // JsonBinaryPlainStringType: the JSON text itself
+            let plain = p
+                .field_name
+                .as_deref()
+                .and_then(|f| entity.properties.get(f))
+                .filter(|m| m.hibernate_type.as_deref() == Some("jbPlainString"))
+                .and_then(|m| m.column.as_deref());
+            let (col, ty) = match plain {
+                Some(col) => (format!("{col}::text"), ColumnType::Text),
+                None => column(entity, p)?,
+            };
             selects.push(select_expr(&format!("e.{col}"), ty));
             slots.push(Slot::Sql(ty));
             output.push(OutputProperty {
@@ -1805,8 +1841,10 @@ fn json_column(entity: &Entity, p: &Property) -> Option<(String, JsonKind)> {
         "jblTranslations" => JsonKind::Translations,
         "jsbAttributeValues" => JsonKind::AttributeValues,
         "jbObjectStyle" => JsonKind::Style,
-        "jbSet" => JsonKind::StringSet,
-        "jbValueTypeOptions" => JsonKind::NullOnly,
+        "jbSet" | "jsbString" => JsonKind::StringSet,
+        "jsbProgramRuleEvaluationEnvironments" => JsonKind::Environments,
+        "jbSectionRenderType" => JsonKind::RenderType,
+        "jbValueTypeOptions" | "jbValueRenderType" => JsonKind::NullOnly,
         _ => return None,
     };
     Some((m.column.clone()?, kind))
