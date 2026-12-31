@@ -1,7 +1,8 @@
 //! Keeps `dhis_auth::sessions` up to date from the traffic the gateway relays (ADR 0009), and
 //! resolves the identity of Rust-served requests.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use dhis_auth::delegated::JavaAuthenticator;
 use dhis_auth::sessions::{
@@ -27,6 +28,8 @@ pub struct IdentityTracker {
     store: SessionIdentities,
     db: Option<sqlx::PgPool>,
     java: JavaAuthenticator,
+    /// The authority sets in use: many users share few combinations of roles.
+    authorities: Mutex<HashSet<Arc<[String]>>>,
 }
 
 /// What the tracker needs from the request, taken before it is forwarded.
@@ -54,6 +57,7 @@ impl IdentityTracker {
             store,
             db,
             java: JavaAuthenticator::new(java),
+            authorities: Mutex::default(),
         }
     }
 
@@ -122,14 +126,28 @@ impl IdentityTracker {
 
     async fn by_username(&self, user: &str) -> Option<Identity> {
         let db = self.db.as_ref()?;
-        let (uid, group_ids) = dhis_db::users::identity_by_username(db, user)
+        let mut found = dhis_db::users::identity_by_username(db, user)
             .await
             .ok()??;
+        found.details.authorities = self.shared(found.details.authorities);
         Some(Identity {
             username: user.to_string(),
-            uid,
-            group_ids,
+            uid: found.uid,
+            group_ids: found.group_uids,
+            details: Some(Arc::new(found.details)),
         })
+    }
+
+    /// The same authorities, in the memory other sessions already use for them.
+    fn shared(&self, authorities: Arc<[String]>) -> Arc<[String]> {
+        let mut known = self.authorities.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(a) = known.get(&authorities) {
+            return a.clone();
+        }
+        // forget the sets no session has any more
+        known.retain(|a| Arc::strong_count(a) > 1);
+        known.insert(authorities.clone());
+        authorities
     }
 
     async fn via_java(&self, session: &str) -> Option<Identity> {
@@ -138,7 +156,15 @@ impl IdentityTracker {
             header::COOKIE,
             HeaderValue::from_str(&format!("{SESSION_COOKIE}={session}")).ok()?,
         );
-        self.java.fetch_identity(&headers).await
+        let mut identity = self.java.fetch_identity(&headers).await?;
+        // The rest is read right after; only used if nothing changed in between that shows.
+        if let Some(read) = self.by_username(&identity.username).await
+            && read.uid == identity.uid
+            && read.group_ids == identity.group_ids
+        {
+            identity.details = read.details;
+        }
+        Some(identity)
     }
 
     /// The identity of a request Java just authenticated (`set_cookies`: what Java set while
@@ -245,6 +271,7 @@ mod tests {
             username: uid.to_lowercase(),
             uid: uid.into(),
             group_ids: vec![],
+            details: None,
         }
     }
 

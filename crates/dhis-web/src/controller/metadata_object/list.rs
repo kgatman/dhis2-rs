@@ -147,7 +147,16 @@ pub(crate) async fn object_list(
         if list.any {
             return Err(NotPorted("user parameters with rootJunction=OR"));
         }
-        let conditions = list.users.conditions(entity, &mut plan.params)?;
+        let mut users = list.users.clone();
+        if users.excludes_own_roles()
+            && dhis_db::settings::system_settings(db)
+                .await
+                .map_err(|_| NotPorted("system settings"))?
+                .system_bool("keyCanGrantOwnUserAuthorityGroups")
+        {
+            users.include_own_roles();
+        }
+        let conditions = users.conditions(entity, &mut plan.params)?;
         plan.where_sql = format!("({}){conditions}", plan.where_sql);
     }
 
