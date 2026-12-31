@@ -6,7 +6,7 @@
 //! | `hasAuthority` | `GET /api/me/{authorization,authorities}/{authority}` | ported |
 //! | `getSettings` | `GET /api/me/settings` | ported |
 //! | `getSetting` | `GET /api/me/settings/{key}` | ported |
-//! | `getCurrentUser` | `GET /api/me` | ported (field transformers go to Java) |
+//! | `getCurrentUser` | `GET /api/me` | ported |
 //! | the rest | | Java |
 //!
 //! Both the authorities and the user settings are per-session state in Java. They come from the

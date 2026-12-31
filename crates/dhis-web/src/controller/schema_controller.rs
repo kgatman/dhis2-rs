@@ -24,7 +24,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use dhis_query::field_filter::{Node, filter, include_paths};
+use dhis_query::field_filter::{Node, filter, select};
 use dhis_schema::CAPTURE_API_PATH;
 use serde_json::Value;
 
@@ -115,13 +115,17 @@ fn render(req: &Request, params: &Params, schemas: &[&Node], base: &str) -> Rend
         Ok(p) => p,
         Err(e) => return Rendered::Error(WebMessage::bad_request(e.0).into_response()),
     };
-    let Ok(includes) = include_paths(&paths, SCHEMA) else {
+    let Ok(selection) = select(&paths, SCHEMA) else {
         return Rendered::Error(fallback("field transformers"));
     };
     Rendered::Ok(
         schemas
             .iter()
-            .map(|s| with_links(filter(s, &includes), Some(base)))
+            .map(|s| {
+                let mut node = with_links(filter(s, &selection.includes), Some(base));
+                selection.transforms.apply(&mut node);
+                node
+            })
             .collect(),
     )
 }

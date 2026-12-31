@@ -21,7 +21,7 @@ use dhis_core_model::java::time::{
     format_iso_millis, now_millis, pretty_interval, system_tz_id, tz_display_name,
 };
 use dhis_core_model::settings::Settings;
-use dhis_query::field_filter::{Node, filter, include_paths};
+use dhis_query::field_filter::{Node, filter, select};
 use http::{HeaderMap, HeaderValue, header};
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -235,8 +235,10 @@ enum RenderError {
 
 fn render(node: &Node, fields: &str) -> Result<String, RenderError> {
     let paths = dhis_query::fields::parse(fields).map_err(|e| RenderError::Parse(e.0))?;
-    let includes = include_paths(&paths, SYSTEM_INFO).map_err(|_| RenderError::Unsupported)?;
-    Ok(filter(node, &includes).to_json_string())
+    let selection = select(&paths, SYSTEM_INFO).map_err(|_| RenderError::Unsupported)?;
+    let mut out = filter(node, &selection.includes);
+    selection.transforms.apply(&mut out);
+    Ok(out.to_json_string())
 }
 
 #[allow(clippy::too_many_arguments)]

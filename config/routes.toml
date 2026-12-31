@@ -42,7 +42,7 @@ note = "SystemController#getUuid (JSON; XML falls back)"
 
 # SystemController#getSystemInfo. diffcheck corpus/phase2/system-info.jsonl: 48/48 (superuser and
 # non-superuser, fields=/presets/exclusions/errors); shadow: 43 matched, 0 mismatched. JVM/build
-# values are mirrored from Java (ADR 0005). Field transformers, JSONP/XML and non-PostgreSQL
+# values are mirrored from Java (ADR 0005). JSONP/XML and non-PostgreSQL
 # analytics fall back to Java.
 [[route]]
 methods = ["GET", "HEAD"]
@@ -101,7 +101,7 @@ note = "MeController#getSetting"
 # pinned build (ADR 0007). diffcheck corpus/phase2/schemas.jsonl: 333/333 against a Java restarted
 # after the capture (schema/references/properties order compared as sets, rules.toml); shadow:
 # 1216 matched, 0 mismatched. The three move together: Java keeps the last generated links in
-# shared objects and getSchemaProperty shows them. XML, field transformers fall back.
+# shared objects and getSchemaProperty shows them. XML falls back.
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/schemas"

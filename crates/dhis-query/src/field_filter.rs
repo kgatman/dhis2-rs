@@ -7,16 +7,22 @@
 //! schemas. Here, handlers render a typed [`Node`] tree in Jackson's property order; [`filter`]
 //! then keeps what Jackson would keep and [`Node::write_json`] writes it out in that order.
 //!
-//! Not ported yet (callers must fall back to Java): field transformers (`rename`, `size`,
-//! `isEmpty`, `isNotEmpty`, `pluck`, `keyBy`), `access`/sharing display names and attribute
+//! Field transformers (`~size`, `~rename(x)`, ...) come with the selection ([`Transforms`]) and are
+//! applied to the filtered tree.
+//!
+//! Not ported yet (callers must fall back to Java): `access`/sharing display names and attribute
 //! values for identifiable objects.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use dhis_schema::{Property, PropertyType, Schema};
 
-use crate::fields::FieldPath;
+use crate::fields::{FieldPath, FieldPathTransformer};
 use crate::property_path::PropertyPath;
+
+mod transform;
+
+pub use transform::Transforms;
 
 /// A rendered value, as Jackson sees it.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +37,9 @@ pub enum Node {
     Map(Vec<(String, Node)>),
     Array(Vec<Node>),
     Scalar(serde_json::Value),
+    /// JSON text a Java serializer writes with `writeRawValue`: neither the field filter nor the
+    /// transformers (but `rename`) see into it.
+    Raw(String),
 }
 
 impl Node {
@@ -60,6 +69,7 @@ impl Node {
                 out.push(']');
             }
             Node::Scalar(v) => out.push_str(&dhis_core_model::java::json::to_string(v)),
+            Node::Raw(json) => out.push_str(json),
         }
     }
 
@@ -120,7 +130,7 @@ const NAMEABLE: &[&str] = &[
 struct Inclusion {
     path: PropertyPath,
     property: Option<&'static Property>,
-    transformers: bool,
+    transformers: Vec<FieldPathTransformer>,
 }
 
 /// `FieldPathHelper#getSchemaByPath`.
@@ -142,7 +152,7 @@ fn to_inclusion(parent: Option<&PropertyPath>, p: &'static Property) -> Option<I
     Some(Inclusion {
         path,
         property: Some(p),
-        transformers: false,
+        transformers: Vec::new(),
     })
 }
 
@@ -158,7 +168,7 @@ fn apply(paths: &[FieldPath], root: &'static Schema) -> BTreeMap<String, Inclusi
             Inclusion {
                 path: p.path.clone(),
                 property: None,
-                transformers: !p.transformers.is_empty(),
+                transformers: p.transformers.clone(),
             },
         );
     }
@@ -317,19 +327,29 @@ fn beneath_property_transformer(path: &PropertyPath, root: &'static Schema) -> b
     false
 }
 
-/// The include set of dotted property paths (exclude markers dropped), as handed to Jackson.
-pub fn include_paths(
-    paths: &[FieldPath],
-    root_klass: &str,
-) -> Result<BTreeSet<String>, Unsupported> {
+/// What a `fields=` expression selects from objects of a class.
+#[derive(Debug, Clone, Default)]
+pub struct Selection {
+    /// The dotted property paths to include (exclude markers dropped), as handed to Jackson.
+    pub includes: BTreeSet<String>,
+    /// Applied to the filtered object ([`Transforms::apply`]).
+    pub transforms: Transforms,
+}
+
+/// The effective selection of `paths` on objects of `root_klass`.
+pub fn select(paths: &[FieldPath], root_klass: &str) -> Result<Selection, Unsupported> {
     let Some(root) = dhis_schema::schema(root_klass) else {
-        return Ok(BTreeSet::new());
+        return Ok(Selection::default());
     };
     let inclusions = apply(paths, root);
-    if inclusions.values().any(|i| i.transformers) {
-        return Err(Unsupported::Transformers);
-    }
-    Ok(inclusions
+    let transforms = Transforms::new(
+        inclusions.len(),
+        inclusions
+            .values()
+            .filter(|i| !i.transformers.is_empty())
+            .map(|i| (&i.path, i.transformers.as_slice())),
+    )?;
+    let includes = inclusions
         .values()
         .map(|i| {
             i.path
@@ -339,7 +359,11 @@ pub fn include_paths(
                 .collect::<Vec<_>>()
                 .join(".")
         })
-        .collect())
+        .collect();
+    Ok(Selection {
+        includes,
+        transforms,
+    })
 }
 
 /// `FieldFilterService#toObjectNode`: keeps what Jackson + `FieldFilterSimpleBeanPropertyFilter`
@@ -383,7 +407,7 @@ fn filter_at(node: &Node, includes: &BTreeSet<String>, prefix: &str, expand: boo
                 .map(|v| filter_at(v, includes, prefix, expand))
                 .collect(),
         ),
-        Node::Scalar(v) => Node::Scalar(v.clone()),
+        Node::Scalar(_) | Node::Raw(_) => node.clone(),
     }
 }
 
@@ -395,7 +419,7 @@ mod tests {
     const SI: &str = "org.hisp.dhis.system.SystemInfo";
 
     fn inc(fields: &str) -> BTreeSet<String> {
-        include_paths(&parse(fields).unwrap(), SI).unwrap()
+        select(&parse(fields).unwrap(), SI).unwrap().includes
     }
 
     #[test]
@@ -427,11 +451,11 @@ mod tests {
     }
 
     #[test]
-    fn transformers_are_reported() {
-        assert_eq!(
-            include_paths(&parse("version::rename(v)").unwrap(), SI),
-            Err(Unsupported::Transformers)
-        );
+    fn transformers_are_selected() {
+        let of = |f: &str| select(&parse(f).unwrap(), SI).map(|s| s.transforms.is_empty());
+        assert_eq!(of("version::rename(v)"), Ok(false));
+        assert_eq!(of("version::nope,*~size"), Ok(true));
+        assert_eq!(of("version::rename"), Err(Unsupported::Transformers));
     }
 
     #[test]
