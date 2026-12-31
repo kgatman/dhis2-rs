@@ -1,6 +1,6 @@
 # ADR 0010: Telling Java about rows Rust has written
 
-- Status: proposed (one part not measured yet, see "Open")
+- Status: proposed
 - Date: 2026-12-31
 
 ## Context
@@ -29,17 +29,23 @@ Java has a mechanism for several servers on one database: with
 - With the setting on, Java sends `AUTH` even without `redis.password` and does not start if Redis
   has no password.
 
+With `default-query-results-region` expiring after 1 ms, set in a copy of `ehcache.xml` named by
+`cache.ehcache.config.file = file:///...`, the inserted object was found by uid at once (even without
+a message), and updates were again seen by the first read, in 30 of 30 tries.
+
 ## Decision (proposed)
 
 1. Rust publishes the same messages after each commit, before it answers.
 2. A write route is served by Rust only if the setting is on in `dhis.conf`; otherwise by Java.
 3. The default query region is made ineffective during the transition with a changed copy of
-   `ehcache.xml` (`cache.ehcache.config.file`), so that no result without a region outlives a write.
+   `ehcache.xml` (as measured above), so that no result without a region outlives a write.
 
 No Java code changes. When Java serves nothing any more, all three go.
 
 ## Open
 
-- Part 3 is not measured: whether it closes the gap, and what it costs in response times.
-- The publish is not acknowledged by Java. The 60 tries show no stale read, not that there is none.
+- Part 3 costs nothing measurable on a small database (medians of 100 requests on a session after
+  equal warm-up: constants 3.1 ms against 4.1 by default, a user 4.1/4.4, `/api/me` 5.1/4.9, a
+  validating import 5.5/6.2). Not measured on a large one, nor with many users.
+- The publish is not acknowledged by Java. The 90 tries show no stale read, not that there is none.
 - Other in-memory state of Java (settings, sessions of changed users, `PaginationCacheManager`).
