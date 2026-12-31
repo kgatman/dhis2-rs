@@ -12,6 +12,7 @@
 //! references, `displayName`/`displayShortName`/`displayDescription`/`displayFormName`, `user`,
 //! `access`, `href`. Anything else that the requested fields include goes to Java.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Router;
@@ -1442,13 +1443,20 @@ impl Prepared<'_> {
         Ok(())
     }
 
-    /// The row as the field filter writes it.
+    /// Whether the row is a default object to leave out.
+    fn is_default(&self, cells: &[Cell], defaults: Option<&HashSet<String>>) -> bool {
+        defaults.is_some_and(|d| text(cells, self.uid_index).is_some_and(|uid| d.contains(uid)))
+    }
+
+    /// The row as the field filter writes it. With `defaults` (`defaults=EXCLUDE`), references
+    /// to those objects lose their properties, and properties written as `{}` are left out.
     fn row_json(
         &self,
         schema: &'static RegisteredSchema,
         cells: &[Cell],
         api_path: &str,
         names: &std::collections::HashMap<String, Option<String>>,
+        defaults: Option<&HashSet<String>>,
     ) -> Result<String, NotPorted> {
         let href = format!(
             "{api_path}{}/{}",
@@ -1462,15 +1470,74 @@ impl Prepared<'_> {
             acl_user: self.acl_user.clone(),
             display_names: names,
         };
-        let node = render(
+        let mut node = render(
             &self.sources,
             cells,
             &ctx,
             self.sharing_col,
             self.translations_col,
         )?;
-        Ok(filter(&node, &self.includes).to_json_string())
+        if let Some(defaults) = defaults
+            && let Node::Bean { props, .. } = &mut node
+        {
+            for (_, v) in props {
+                match v {
+                    Node::Array(items) => items.iter_mut().for_each(|i| clear_default(i, defaults)),
+                    v => clear_default(v, defaults),
+                }
+            }
+        }
+        let mut node = filter(&node, &self.includes);
+        if defaults.is_some()
+            && let Node::Bean { props, .. } | Node::Map(props) = &mut node
+        {
+            // FieldFilterService#removeEmptyObjects
+            props.retain(|(_, v)| {
+                !matches!(v, Node::Bean { props, .. } | Node::Map(props) if props.is_empty())
+            });
+        }
+        Ok(node.to_json_string())
     }
+}
+
+/// `FieldFilterSimpleBeanPropertyFilter` with `excludeDefaults`: no property of a default object
+/// is written.
+fn clear_default(node: &mut Node, defaults: &HashSet<String>) {
+    // references are rendered as beans without a class, holding the id
+    if let Node::Bean { klass: "", props } = node
+        && props.iter().any(|(k, v)| {
+            k == "id" && matches!(v, Node::Scalar(Value::String(s)) if defaults.contains(s))
+        })
+    {
+        props.clear();
+    }
+}
+
+/// The uids of the default category objects (`SystemDefaultMetadataObject#isDefault`: named
+/// `default`).
+async fn default_objects(db: &sqlx::PgPool) -> Result<HashSet<String>, NotPorted> {
+    let mut parts = Vec::new();
+    for klass in DEFAULT_NAMED {
+        let entity = hibernate::entity(klass).ok_or(NotPorted("not mapped"))?;
+        let column = |f: &str| {
+            entity
+                .properties
+                .get(f)
+                .and_then(|m| m.column.as_deref())
+                .ok_or(NotPorted("default column"))
+        };
+        parts.push(format!(
+            "select {} from {} where {} = 'default'",
+            column("uid")?,
+            entity.table.as_deref().ok_or(NotPorted("table"))?,
+            column("name")?
+        ));
+    }
+    sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(parts.join(" union all ")))
+        .fetch_all(db)
+        .await
+        .map(|v| v.into_iter().collect())
+        .map_err(|_| NotPorted("default objects"))
 }
 
 async fn object(
@@ -1482,10 +1549,11 @@ async fn object(
 ) -> Result<Response, NotPorted> {
     let db = state.db.as_ref().ok_or(NotPorted("no database"))?;
     let params = Params::parse(req.query.as_deref());
-    match params.all("defaults").as_slice() {
-        [] | ["INCLUDE"] => {}
+    let defaults = match params.all("defaults").as_slice() {
+        [] | ["INCLUDE"] => None,
+        ["EXCLUDE"] => Some(default_objects(db).await?),
         _ => return Err(NotPorted("defaults parameter")),
-    }
+    };
     // getFieldsObject(): `*` unless given
     let fields = {
         let all = params.all("fields");
@@ -1535,6 +1603,9 @@ async fn object(
         .into_response());
     };
     let cells = prep.cells(&row)?;
+    if prep.is_default(&cells, defaults.as_ref()) {
+        return Err(NotPorted("excluded default object"));
+    }
     let mut names = std::collections::HashMap::new();
     prep.sharing_display_names(db, &cells, &mut names).await?;
     let json = prep.row_json(
@@ -1542,6 +1613,7 @@ async fn object(
         &cells,
         &api_path(&req.headers, &req.original_path),
         &names,
+        defaults.as_ref(),
     )?;
     let mut r = json_response(json);
     r.headers_mut().insert(

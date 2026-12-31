@@ -1789,7 +1789,7 @@ fn json_column(entity: &Entity, p: &Property) -> Option<(String, JsonKind)> {
 }
 
 /// How a persistent collection is stored.
-enum Join<'m> {
+pub(crate) enum Join<'m> {
     /// A join table (many-to-many, both sides): `key` points to the owner, `elem` to the item.
     Table {
         table: &'m str,
@@ -1804,7 +1804,7 @@ enum Join<'m> {
 }
 
 /// The mapping of a persistent collection property of `entity`.
-fn collection_join<'m>(entity: &'m Entity, p: &Property) -> Result<Join<'m>> {
+pub(crate) fn collection_join<'m>(entity: &'m Entity, p: &Property) -> Result<Join<'m>> {
     let field = p.field_name.as_deref().ok_or(Unsupported("no field"))?;
     let m = entity
         .properties

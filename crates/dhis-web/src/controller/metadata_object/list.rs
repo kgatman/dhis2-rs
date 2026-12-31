@@ -8,12 +8,13 @@ use std::collections::HashMap;
 use axum::response::Response;
 use dhis_auth::CurrentUser;
 use dhis_query::gist::plan::SqlParam;
+use dhis_query::metadata::memory::MemoryPlan;
 use dhis_query::metadata::{self, ListQuery};
 use dhis_schema::hibernate;
 use dhis_schema::registered::RegisteredSchema;
 use http::{HeaderValue, header};
 
-use super::{NotPorted, RequestParts, prepare};
+use super::{NotPorted, Prepared, RequestParts, default_objects, prepare};
 use crate::AppState;
 use crate::http::json_response;
 use crate::http::paths::api_path;
@@ -32,6 +33,8 @@ pub(crate) struct ListRequest {
     pub paging: bool,
     pub page: i32,
     pub page_size: i32,
+    /// `defaults=EXCLUDE`.
+    pub exclude_defaults: bool,
 }
 
 /// `Pager.DEFAULT_PAGE_SIZE`.
@@ -51,6 +54,58 @@ fn bind<'q>(
         };
     }
     q
+}
+
+/// `PagerUtils.pageCollection`: a page past the end holds the last object.
+fn page_of(ids: &[i64], offset: usize, limit: usize) -> &[i64] {
+    let offset = if offset >= ids.len() {
+        ids.len().saturating_sub(1)
+    } else {
+        offset
+    };
+    &ids[offset..offset.saturating_add(limit).min(ids.len())]
+}
+
+/// The ids of the rows the database part returns that pass the in-memory filters.
+async fn memory_matches(
+    db: &sqlx::PgPool,
+    prep: &Prepared<'_>,
+    plan: &metadata::Plan,
+    memory: &MemoryPlan,
+    id: &str,
+) -> Result<Vec<i64>, NotPorted> {
+    let columns: Vec<String> = memory
+        .columns
+        .iter()
+        .map(|c| format!(", {c}::text"))
+        .collect();
+    let sql = format!(
+        "select e.{id}::bigint{} from {} e{} where {} order by {}",
+        columns.concat(),
+        prep.table,
+        plan.join_sql,
+        plan.where_sql,
+        plan.order_sql
+    );
+    let rows = bind(sqlx::query(sqlx::AssertSqlSafe(sql)), &plan.params)
+        .fetch_all(db)
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "metadata filter query failed");
+            NotPorted("query failed")
+        })?;
+    let bad = NotPorted("filtered value not reproduced");
+    let mut ids = Vec::new();
+    for row in &rows {
+        let values = (1..=memory.columns.len())
+            .map(|i| sqlx::Row::try_get::<Option<String>, _>(row, i))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| bad)?;
+        if memory.matches(&values, &prep.locale).ok_or(bad)? {
+            ids.push(sqlx::Row::try_get::<i64, _>(row, 0).map_err(|_| bad)?);
+        }
+    }
+    Ok(ids)
 }
 
 pub(crate) async fn object_list(
@@ -99,29 +154,57 @@ pub(crate) async fn object_list(
     } else {
         None
     };
-    let mut sql = format!(
-        "select {} from {} e{} where {} order by {}",
-        prep.select_list(),
-        prep.table,
-        prep.sel.joins.concat(),
-        plan.where_sql,
-        plan.order_sql
-    );
-    if let Some((first, size)) = paging {
-        sql.push_str(&format!(" limit {size} offset {first}"));
-    }
+    let (sql, params, matches) = match &plan.memory {
+        None => {
+            let mut sql = format!(
+                "select {} from {} e{}{} where {} order by {}",
+                prep.select_list(),
+                prep.table,
+                prep.sel.joins.concat(),
+                plan.join_sql,
+                plan.where_sql,
+                plan.order_sql
+            );
+            if let Some((first, size)) = paging {
+                sql.push_str(&format!(" limit {size} offset {first}"));
+            }
+            (sql, &plan.params[..], None)
+        }
+        Some(memory) => {
+            // the ids that pass the in-memory filters, in order; then the rows of the page
+            let id = &entity.id.as_ref().ok_or(NotPorted("id"))?.column;
+            let ids = memory_matches(db, &prep, &plan, memory, id).await?;
+            let page = match paging {
+                Some((first, size)) => page_of(&ids, first as usize, size as usize),
+                None => &ids[..],
+            };
+            let list: Vec<String> = page.iter().map(i64::to_string).collect();
+            let array = format!("'{{{}}}'::bigint[]", list.join(","));
+            let sql = format!(
+                "select {} from {} e{} where e.{id} = any({array}) order by array_position({array}, e.{id}::bigint)",
+                prep.select_list(),
+                prep.table,
+                prep.sel.joins.concat(),
+            );
+            (sql, &[][..], Some(ids.len() as i64))
+        }
+    };
     // SQL from mapping identifiers and validated literals; values are bound
-    let rows = bind(sqlx::query(sqlx::AssertSqlSafe(sql)), &plan.params)
+    let rows = bind(sqlx::query(sqlx::AssertSqlSafe(sql)), params)
         .fetch_all(db)
         .await
         .map_err(|e| {
             tracing::warn!(error = %e, "metadata list query failed");
             NotPorted("query failed")
         })?;
-    let total = if paging.is_some() {
+    let total = if paging.is_none() {
+        None
+    } else if matches.is_some() {
+        matches
+    } else {
         let sql = format!(
-            "select count(*) from {} e where {}",
-            prep.table, plan.where_sql
+            "select count(*) from {} e{} where {}",
+            prep.table, plan.join_sql, plan.where_sql
         );
         let row = bind(sqlx::query(sqlx::AssertSqlSafe(sql)), &plan.params)
             .fetch_one(db)
@@ -131,6 +214,9 @@ pub(crate) async fn object_list(
                 NotPorted("count failed")
             })?;
         Some(sqlx::Row::try_get::<i64, _>(&row, 0).map_err(|_| NotPorted("count"))?)
+    };
+    let defaults = if list.exclude_defaults {
+        Some(default_objects(db).await?)
     } else {
         None
     };
@@ -140,8 +226,12 @@ pub(crate) async fn object_list(
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {
         let cells = prep.cells(row)?;
+        // DefaultQueryService#removeDefaultObject: after paging, so pages can be short
+        if prep.is_default(&cells, defaults.as_ref()) {
+            continue;
+        }
         prep.sharing_display_names(db, &cells, &mut names).await?;
-        items.push(prep.row_json(schema, &cells, &api, &names)?);
+        items.push(prep.row_json(schema, &cells, &api, &names, defaults.as_ref())?);
     }
 
     let mut out = String::from("{");
@@ -343,6 +433,15 @@ mod tests {
             pager_json(1, 0, 2, e, ""),
             "{\"page\":1,\"total\":0,\"pageSize\":2,\"pageCount\":0}"
         );
+    }
+
+    #[test]
+    fn pages_like_pager_utils() {
+        let ids = [1, 2, 3];
+        assert_eq!(page_of(&ids, 0, 2), [1, 2]);
+        assert_eq!(page_of(&ids, 2, 2), [3]);
+        assert_eq!(page_of(&ids, 50, 2), [3]);
+        assert!(page_of(&[], 50, 2).is_empty());
     }
 
     #[test]
