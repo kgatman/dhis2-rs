@@ -111,6 +111,11 @@ impl RustSide {
         if head.headers.contains_key(header::ORIGIN) {
             return self.fallback(head, "request with an origin");
         }
+        if dhis_auth::sessions::basic_username(&head.headers)
+            .is_some_and(|u| dhis_auth::sessions::has_edge_whitespace(&u))
+        {
+            return self.fallback(head, "username with whitespace");
+        }
         let (normalized, extension) = routes::normalize(head.uri.path());
         let probe = dhis_web::auth_probe(&normalized);
         let normalized_path = normalized.clone();

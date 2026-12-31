@@ -258,15 +258,11 @@ pub fn translations(column: &str) -> Option<Vec<Translation>> {
     Some(order.into_iter().map(|i| set[i].clone()).collect())
 }
 
-/// Translations as a plain `ObjectMapper` writes them: a `Set` as an array of
-/// `{"locale":..,"property":..,"value":..}`, or (JPA entities, `TranslationProperty`) wrapped
-/// in `{"translations":[...]}`.
-pub fn translations_json(column: &str, wrapped: bool) -> Option<String> {
+/// Translations as a plain `ObjectMapper` writes them: an array of
+/// `{"locale":..,"property":..,"value":..}` (`TranslationProperty` of JPA entities included).
+pub fn translations_json(column: &str) -> Option<String> {
     let set = translations(column)?;
     let mut out = String::new();
-    if wrapped {
-        out.push_str("{\"translations\":");
-    }
     out.push('[');
     for (i, t) in set.iter().enumerate() {
         if i > 0 {
@@ -282,9 +278,6 @@ pub fn translations_json(column: &str, wrapped: bool) -> Option<String> {
         out.push('}');
     }
     out.push(']');
-    if wrapped {
-        out.push('}');
-    }
     Some(out)
 }
 
@@ -345,8 +338,7 @@ mod tests {
             let (kind, input, want) = (cols[0], cols[1], cols[2]);
             let got = match kind {
                 "sharing" => sharing_json(input),
-                "translations" => translations_json(input, false),
-                "translationProperty" => translations_json(input, true),
+                "translations" | "translationProperty" => translations_json(input),
                 "attributeValues" => attribute_values(input).map(|av| {
                     let mut o = String::from("{\"v\":{");
                     for (i, (k, v)) in av.iter().enumerate() {

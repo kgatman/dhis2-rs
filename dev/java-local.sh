@@ -9,10 +9,8 @@
 #   dev/java-local.sh psql [args]
 #
 # Environment:
-#   JAVA_APP    the Jib app layout to run (default: target/java/app), copied from the image
-#               built at ci/dhis2-core.ref:  cid=$(docker create dhis2/core-dev:local);
-#               docker cp $cid:/app target/java/app; docker rm $cid
-#               It is run like the image does: java -cp @jib-classpath-file <jib-main-class>.
+#   JAVA_APP    where tools/java-app.sh put the server (default: target/java/app); it is run like
+#               the image built at ci/dhis2-core.ref does: java -jar dhis.war.
 #   DHIS2_JAVA_HOME  a JDK 17 (the image itself runs Java 21; use 21 when measuring JVM-sensitive output) (default: Homebrew openjdk@17; the shell's JAVA_HOME is ignored
 #               because it is often an older JDK)
 #   DB_DUMP     optional .sql.gz to load into a fresh DB (e.g. the Sierra Leone demo dump)
@@ -59,7 +57,7 @@ CONF
 
 case "${1:-}" in
   start)
-    [[ -f "$app/jib-classpath-file" ]] || { echo "no Jib layout in $app (see JAVA_APP)" >&2; exit 2; }
+    [[ -f "$app/dhis.war" ]] || { echo "no dhis.war in $app (see JAVA_APP)" >&2; exit 2; }
     mkdir -p "$run"
     start_db
     write_conf
@@ -67,9 +65,8 @@ case "${1:-}" in
       echo "already running (pid $(cat "$run/java.pid"))"
       exit 0
     fi
-    classpath=$(sed "s#/app/#$app/#g; s#/app:#$app:#g" "$app/jib-classpath-file")
     DHIS2_HOME="$home" SERVER_PORT="$java_port" nohup "$JAVA_HOME/bin/java" -Xmx3g \
-      -cp "$classpath" "$(cat "$app/jib-main-class-file")" > "$run/java.log" 2>&1 &
+      -jar "$app/dhis.war" > "$run/java.log" 2>&1 &
     echo $! > "$run/java.pid"
     echo -n "waiting for Java on :$java_port "
     until curl -sf -u admin:district -o /dev/null "http://localhost:$java_port/api/system/ping"; do

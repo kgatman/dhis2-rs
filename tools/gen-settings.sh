@@ -11,6 +11,7 @@ jdk=${DHIS2_JAVA_HOME:-/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents
 cp=$(ls "$app"/libs/*.jar | tr '\n' ':')$app/classes
 mkdir -p "$repo/crates/dhis-core-model/data"
 "$jdk/bin/jshell" -q --class-path "$cp" "$repo/tools/jshell/settings.jsh" \
+  | sed -n '/^{/,$p' \
   > "$repo/crates/dhis-core-model/data/settings.json"
 python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print({k: len(v) for k, v in d.items()})" \
   "$repo/crates/dhis-core-model/data/settings.json"

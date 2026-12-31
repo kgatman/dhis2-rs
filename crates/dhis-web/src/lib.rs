@@ -19,6 +19,9 @@ use axum::extract::FromRequestParts;
 use axum::response::Response;
 use dhis_auth::CurrentUser;
 use dhis_config::DhisConfigurationProvider;
+use dhis_core_model::java::json;
+use dhis_core_model::locale::Locale;
+use dhis_core_model::settings::user_definitions;
 
 pub use crate::http::security_headers::CorsWhitelistSource;
 
@@ -92,6 +95,40 @@ pub fn needs_identity(normalized_path: &str) -> bool {
 /// goes back to Java.
 pub struct Authenticated(pub CurrentUser);
 
+/// `UserContextInterceptor`: a `locale` parameter replaces the user's `keyDbLocale` for the
+/// request, unless `translate=false`.
+fn with_request_locale(mut user: CurrentUser, query: Option<&str>) -> CurrentUser {
+    let params = params::Params::parse(query);
+    let Some(locale) = params.first("locale").filter(|l| !l.is_empty()) else {
+        return user;
+    };
+    if params
+        .first("translate")
+        .is_some_and(|t| t.eq_ignore_ascii_case("false"))
+    {
+        return user;
+    }
+    if let Some(settings) = &mut user.settings {
+        // asLocale: the raw value parsed, the default locale if it does not parse.
+        let locale = Locale::parse(locale).map_or_else(
+            |_| {
+                user_definitions()
+                    .get("keyDbLocale")
+                    .and_then(|d| d.default.as_str())
+                    .unwrap_or("en")
+                    .to_string()
+            },
+            |l| l.to_string(),
+        );
+        let value = json::string_literal(&locale);
+        match settings.0.iter_mut().find(|(k, _)| k == "keyDbLocale") {
+            Some((_, v)) => *v = value,
+            None => settings.0.push(("keyDbLocale".into(), value)),
+        }
+    }
+    user
+}
+
 impl<S: Send + Sync> FromRequestParts<S> for Authenticated {
     type Rejection = Response;
 
@@ -103,7 +140,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Authenticated {
             .extensions
             .get::<CurrentUser>()
             .cloned()
-            .map(Authenticated)
+            .map(|user| Authenticated(with_request_locale(user, parts.uri.query())))
             .ok_or_else(|| crate::http::fallback("no authenticated user"))
     }
 }

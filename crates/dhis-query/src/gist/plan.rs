@@ -140,8 +140,6 @@ fn source(entity: &'static Entity, table: &str, owner: Option<&OwnerCollection>)
 #[derive(Debug, Clone)]
 pub struct Access {
     pub superuser: bool,
-    /// `isAuthorized("Test_skipSharingCheck")`: no sharing filter.
-    pub skip_sharing_check: bool,
     /// `aclService.canRead(user, elementType)` (the type's `READ` authorities).
     pub can_read_type: bool,
     /// The session's user id and sorted group ids; needed for the sharing filter.
@@ -154,7 +152,6 @@ impl Access {
     pub fn superuser() -> Self {
         Self {
             superuser: true,
-            skip_sharing_check: true,
             can_read_type: true,
             user: None,
             authorities: Vec::new(),
@@ -193,9 +190,8 @@ pub enum ColumnType {
 pub enum JsonKind {
     /// `jsbObjectSharing`: `Sharing`, written by Jackson.
     Sharing,
-    /// `jblTranslations`: a `Set<Translation>` (hbm) or a `TranslationProperty` (JPA embedded,
-    /// written wrapped as `{"translations":[...]}`), written by Jackson.
-    Translations { wrapped: bool },
+    /// `jblTranslations`: a `Set<Translation>`, written by Jackson.
+    Translations,
     /// `jsbAttributeValues`: `AttributeValues`, written by itself (json-tree).
     AttributeValues,
     /// `jbObjectStyle`: `ObjectStyle`, written by Jackson.
@@ -1114,7 +1110,13 @@ fn filter_sql(
     }
     if p.collection {
         // createJsonCollectionFilterHQL: collections stored as JSONB
-        let Some((col, JsonKind::Translations { wrapped: false })) = json_column(entity, p) else {
+        let embedded = p
+            .field_name
+            .as_ref()
+            .and_then(|f| entity.properties.get(f))
+            .is_some_and(|m| m.embedded);
+        let Some((col, JsonKind::Translations)) = json_column(entity, p).filter(|_| !embedded)
+        else {
             return Err(Unsupported("collection filter"));
         };
         return match f.op {
@@ -1800,9 +1802,7 @@ fn json_column(entity: &Entity, p: &Property) -> Option<(String, JsonKind)> {
     }
     let kind = match m.hibernate_type.as_deref()? {
         "jsbObjectSharing" => JsonKind::Sharing,
-        "jblTranslations" => JsonKind::Translations {
-            wrapped: m.embedded,
-        },
+        "jblTranslations" => JsonKind::Translations,
         "jsbAttributeValues" => JsonKind::AttributeValues,
         "jbObjectStyle" => JsonKind::Style,
         "jbSet" => JsonKind::StringSet,
@@ -2112,7 +2112,6 @@ pub fn sharing_condition(
 ) -> Option<String> {
     let access = Access {
         superuser: false,
-        skip_sharing_check: false,
         can_read_type: true,
         user: Some((uid.to_string(), group_ids.to_vec())),
         authorities: Vec::new(),
@@ -2155,7 +2154,7 @@ pub fn data_read_condition(
 }
 
 fn sharing_filter_on(entity: &Entity, access: &Access, alias: &str) -> Result<String> {
-    if access.skip_sharing_check {
+    if access.superuser {
         return Ok("1=1".into());
     }
     let (uid, groups) = access
@@ -2444,7 +2443,6 @@ mod tests {
         assert!(plan_list(constant(), &q, sup()).is_err());
         let user = |id: Option<(String, Vec<String>)>, readable| Access {
             superuser: false,
-            skip_sharing_check: false,
             can_read_type: readable,
             user: id,
             authorities: vec![],
@@ -2464,7 +2462,6 @@ mod tests {
     fn sharing_filter_for_users() {
         let a = Access {
             superuser: false,
-            skip_sharing_check: false,
             can_read_type: true,
             user: Some((
                 "Crp0User001".into(),
@@ -2486,7 +2483,7 @@ mod tests {
         let p = plan_list(constant(), &params("id"), no_groups).unwrap();
         assert!(!p.fetch_sql.contains("group"));
         let skip = Access {
-            skip_sharing_check: true,
+            superuser: true,
             user: None,
             ..a
         };
@@ -2494,7 +2491,6 @@ mod tests {
         assert!(p.fetch_sql.contains("where (1=1) and (1=1)"));
         let bad = Access {
             superuser: false,
-            skip_sharing_check: false,
             can_read_type: true,
             user: Some(("x'y".into(), vec![])),
             authorities: vec![],

@@ -290,7 +290,6 @@ fn access(user: &CurrentUser, schema: &RegisteredSchema) -> Result<Access, JavaF
     let read = schema.authorities_by_type("READ");
     Ok(Access {
         superuser,
-        skip_sharing_check: user.is_authorized("Test_skipSharingCheck") == Some(true),
         can_read_type: superuser
             || read.is_empty()
             || read.iter().any(|a| authorities.iter().any(|u| u == a)),
@@ -481,7 +480,7 @@ async fn owner_readable(
     if access.superuser {
         return Ok(true);
     }
-    if access.skip_sharing_check || !access.can_read_type {
+    if !access.can_read_type {
         return Ok(false);
     }
     let db = state.db.as_ref().ok_or_else(|| fb("no database"))?;
@@ -605,13 +604,15 @@ async fn get_object_list(
 /// The parameters of `GetObjectListParams` (and its subclasses' defaults) this port binds; any
 /// other parameter (`OrganisationUnitController`'s `level`, `UserRoleController`'s `canIssue`,
 /// ...) goes to Java.
-const METADATA_LIST_PARAMS: [&str; 10] = [
+const METADATA_LIST_PARAMS: [&str; 12] = [
     "fields",
     "filter",
     "order",
     "page",
     "pageSize",
     "paging",
+    "translate",
+    "locale",
     "rootJunction",
     "query",
     "gist",
@@ -946,7 +947,7 @@ fn json_value(text: &str, kind: JsonKind) -> Option<String> {
     use dhis_core_model::jsonb;
     match kind {
         JsonKind::Sharing => jsonb::sharing_json(text),
-        JsonKind::Translations { wrapped } => jsonb::translations_json(text, wrapped),
+        JsonKind::Translations => jsonb::translations_json(text),
         JsonKind::Style => jsonb::style_json(text),
         JsonKind::StringSet => {
             use dhis_core_model::java::hash::{Construction, hash_set_order};

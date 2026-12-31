@@ -297,7 +297,7 @@ fn close(o: Open, classes: &mut [Class]) {
 
 use crate::eval::Eval;
 use crate::java::{Annotation, Expr, JavaIndex, TypeDecl};
-use crate::tables::{ann, has, nested};
+use crate::tables::{ann, class_overrides, has, nested};
 
 /// Adds the `@Entity` classes, in the same shape as the hbm ones. Columns follow JPA defaults
 /// where no `@Column`/`@JoinColumn` name is given (field name; `{field}_id` for joins), folded to
@@ -484,6 +484,14 @@ impl<'a> JpaEntities<'a> {
                     p.insert("getter".into(), json!(true));
                     properties.entry(name).or_insert(Value::Object(p));
                 }
+            }
+        }
+        for (name, column) in class_overrides(&t.annotations) {
+            if let Ok(name) = self.ev.string(name, t, 0)
+                && let Some(c) = self.col(column, "name", t)
+                && let Some(p) = properties.get_mut(&name)
+            {
+                p["column"] = json!(c);
             }
         }
         record.insert("properties".into(), json!(properties));

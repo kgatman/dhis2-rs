@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn definitions_are_complete() {
-        assert_eq!(system_definitions().len(), 157);
+        assert_eq!(system_definitions().len(), 159);
         let title = &system_definitions()["applicationTitle"];
         assert_eq!(title.default, "DHIS 2");
         assert!(title.translatable);

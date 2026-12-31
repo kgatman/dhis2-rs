@@ -29,7 +29,7 @@ use dhis_config::ConfigurationKey;
 use dhis_core_model::java::hash::{Construction, hash_set_order};
 use dhis_core_model::java::json;
 use dhis_core_model::locale::Locale;
-use dhis_core_model::settings::{is_confidential, user_definitions};
+use dhis_core_model::settings::is_confidential;
 use http::{HeaderValue, header};
 
 use super::metadata_object::NotPorted;
@@ -108,42 +108,15 @@ async fn has_authority(
     json_response(body.into(), Some("no-store"))
 }
 
-/// The current user's settings for this request: the session snapshot, with the per-request
-/// `keyDbLocale` override of `UserContextInterceptor` (`translate=true&locale=...`).
+/// The current user's settings for this request (`with_request_locale` applied).
 struct CurrentSettings<'a> {
     snapshot: &'a JsonMembers,
-    db_locale_override: Option<String>,
 }
 
-impl<'a> CurrentSettings<'a> {
-    fn of(snapshot: &'a JsonMembers, params: &Params) -> Self {
-        let db_locale_override = match (params.first("translate"), params.first("locale")) {
-            (Some("true"), Some(locale)) if !locale.is_empty() => {
-                // asLocale: the raw value parsed, the default locale if it does not parse.
-                let default = user_definitions()
-                    .get("keyDbLocale")
-                    .and_then(|d| d.default.as_str())
-                    .unwrap_or("en");
-                let rendered =
-                    Locale::parse(locale).map_or_else(|_| default.to_string(), |l| l.to_string());
-                Some(json::string_literal(&rendered))
-            }
-            _ => None,
-        };
-        Self {
-            snapshot,
-            db_locale_override,
-        }
-    }
-
+impl CurrentSettings<'_> {
     /// `asJson(key)` of a non-confidential key, as JSON text; `None` when that depends on raw
     /// values the snapshot does not show.
     fn value(&self, key: &str) -> Option<String> {
-        if key == "keyDbLocale"
-            && let Some(v) = &self.db_locale_override
-        {
-            return Some(v.clone());
-        }
         if let Some(v) = self.snapshot.get(key) {
             return Some(v.to_string());
         }
@@ -252,7 +225,7 @@ async fn get_current_user(
     let Some(snapshot) = &user.settings else {
         return fallback("no user settings snapshot");
     };
-    let current = CurrentSettings::of(snapshot, &params);
+    let current = CurrentSettings { snapshot };
     let settings = match settings_keys(&fields)
         .and_then(|keys| settings_members(&current, keys.as_deref(), keys.is_some()))
     {
@@ -314,7 +287,7 @@ async fn get_settings(
     let Some(snapshot) = &user.settings else {
         return fallback("no user settings snapshot");
     };
-    let settings = CurrentSettings::of(snapshot, &params);
+    let settings = CurrentSettings { snapshot };
     let keys = params.string_set("key").filter(|keys| !keys.is_empty());
     let members = match settings_members(&settings, keys.as_deref(), false) {
         Ok(m) => m,
@@ -339,7 +312,6 @@ async fn get_settings(
 async fn get_setting(
     Authenticated(user): Authenticated,
     key: Result<Path<String>, PathRejection>,
-    params: Params,
     req: Request,
 ) -> Response {
     if !json_only(&req) {
@@ -357,7 +329,7 @@ async fn get_setting(
     let body = if is_confidential(&key) {
         "null".to_string()
     } else {
-        match CurrentSettings::of(snapshot, &params).value(&key) {
+        match (CurrentSettings { snapshot }).value(&key) {
             Some(v) => v,
             None => return fallback("user setting value"),
         }

@@ -350,6 +350,28 @@ pub(crate) fn ann<'a>(anns: &'a [Annotation], name: &str) -> Option<&'a Annotati
     anns.iter().find(|a| a.name == name)
 }
 
+/// `@AttributeOverride`/`@AssociationOverride` (and their containers) on a class: the property
+/// inherited from a `@MappedSuperclass` and the `@Column`/`@JoinColumn` that replaces its own.
+pub(crate) fn class_overrides(anns: &[Annotation]) -> Vec<(&Expr, &Annotation)> {
+    let mut out = Vec::new();
+    for (single, many, column) in [
+        ("AttributeOverride", "AttributeOverrides", "column"),
+        ("AssociationOverride", "AssociationOverrides", "joinColumns"),
+    ] {
+        let list = anns.iter().filter(|a| a.name == single).chain(
+            anns.iter()
+                .filter(|a| a.name == many)
+                .flat_map(|a| nested(a.arg("value"))),
+        );
+        for o in list {
+            if let (Some(name), Some(c)) = (o.arg("name"), nested(o.arg(column)).first()) {
+                out.push((name, *c));
+            }
+        }
+    }
+    out
+}
+
 /// Nested annotations in an attribute (single or array).
 pub(crate) fn nested(e: Option<&Expr>) -> Vec<&Annotation> {
     match e {
@@ -438,9 +460,13 @@ impl<'a> Jpa<'a> {
             chain.push(sup);
             cur = sup;
         }
+        let overrides: Vec<(String, String)> = class_overrides(&t.annotations)
+            .into_iter()
+            .filter_map(|(name, c)| Some((self.ev.string(name, t, 0).ok()?, self.s(c, "name", t)?)))
+            .collect();
         for owner in chain {
             for f in &owner.fields {
-                self.field(owner, f, &table, &source, &[]);
+                self.field(owner, f, &table, &source, &overrides);
             }
         }
     }
