@@ -458,6 +458,33 @@ impl<'a> JpaEntities<'a> {
                     properties.entry(f.name.clone()).or_insert(p);
                 }
             }
+            // `@Access(AccessType.PROPERTY)` on a getter: the column is mapped there and the
+            // field is transient. Marked, as the getter may return something else than the column.
+            for m in &owner.methods {
+                let by_property = ann(&m.annotations, "Access")
+                    .and_then(|a| a.arg("value"))
+                    .is_some_and(|v| {
+                        matches!(v, Expr::Name(n) if n.last().map(String::as_str) == Some("PROPERTY"))
+                    });
+                if !by_property || !has(&m.annotations, "Column") {
+                    continue;
+                }
+                let Some(name) = m.name.strip_prefix("get").filter(|n| !n.is_empty()) else {
+                    continue;
+                };
+                let name = name[..1].to_lowercase() + &name[1..];
+                let getter = crate::java::Field {
+                    name: name.clone(),
+                    ty: String::new(),
+                    annotations: m.annotations.clone(),
+                    is_static: false,
+                    is_transient: false,
+                };
+                if let Some(Value::Object(mut p)) = self.field(owner, &getter) {
+                    p.insert("getter".into(), json!(true));
+                    properties.entry(name).or_insert(Value::Object(p));
+                }
+            }
         }
         record.insert("properties".into(), json!(properties));
         Value::Object(record)

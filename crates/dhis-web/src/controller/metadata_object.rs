@@ -176,7 +176,7 @@ impl Select {
 
 fn mapped_column(entity: &Entity, field: &str) -> Option<String> {
     let m = entity.properties.get(field)?;
-    (m.kind == "property" && !m.formula && m.column_table.is_none())
+    (m.kind == "property" && !m.formula && !m.getter && m.column_table.is_none())
         .then(|| m.column.clone())
         .flatten()
 }
@@ -187,7 +187,7 @@ fn column_type(p: &Property, entity: &Entity) -> Result<(String, ColumnType), No
         .properties
         .get(field)
         .ok_or(NotPorted("property not mapped"))?;
-    if m.kind != "property" || m.formula || m.column_table.is_some() {
+    if m.kind != "property" || m.formula || m.getter || m.column_table.is_some() {
         return Err(NotPorted("mapping kind"));
     }
     let col = m.column.clone().ok_or(NotPorted("no column"))?;
@@ -983,7 +983,7 @@ fn sharing_node(text: &str, ctx: &RenderCtx<'_>, with_names: bool) -> Option<Nod
     })
 }
 
-fn acl_sharing(text: Option<&str>) -> Option<dhis_acl::Sharing> {
+pub(crate) fn acl_sharing(text: Option<&str>) -> Option<dhis_acl::Sharing> {
     let Some(text) = text else {
         return Some(dhis_acl::Sharing::default());
     };

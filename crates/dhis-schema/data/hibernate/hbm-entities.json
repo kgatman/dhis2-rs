@@ -534,6 +534,12 @@
         "column": "lastupdatedby",
         "kind": "many-to-one"
       },
+      "name": {
+        "column": "name",
+        "getter": true,
+        "kind": "property",
+        "type": "text"
+      },
       "translations": {
         "column": "translations",
         "embedded": true,
@@ -11993,6 +11999,12 @@
       "updatedBy": {
         "column": "updatedby",
         "kind": "property"
+      },
+      "value": {
+        "column": "value",
+        "getter": true,
+        "kind": "property",
+        "notNull": true
       }
     },
     "table": "trackedentityattributevalue"
