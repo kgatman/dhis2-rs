@@ -572,10 +572,34 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Evidence: `corpus/phase2/planning-types-{objects,lists,gist}.jsonl` (2030 cases, four users) and
   all other corpora, `ci/e2e/compare-java.sh`.
 
+## Users (session 4)
+
+- `users` is in `GIST_TYPES` (now 41): 5 new routes. `/api/users/{uid}/{property}`, two-factor,
+  invites, replicas and all writes stay in Java.
+- `metadata_object/users.rs`: the parameters of `GetUserObjectListParams`. `query` searches first and
+  last name, email and username, not name, code and id as for other types. `inactiveMonths` counts
+  from midnight.
+- Goes to Java, because it depends on roles, managed groups and organisation units as they were at
+  login (the session identity of ADR 0009 does not hold them): for users who are not superusers
+  `query`, `canManage`, `authSubset`, `manage`, `includeChildren`, `invitationStatus=EXPIRED`; for
+  everyone `userOrgUnits`, `orgUnitBoundary` and `ou`.
+- Java bug found by measuring: `ou=X` does not select the users of X.
+  `UserService#handleUserQueryParams` replaces X with the units of the current user (none: no
+  restriction at all).
+- Computed: `displayName` (the name; users are not translatable), `emailVerified`.
+- `invitationStatus=EXPIRED` has no fixture (the API cannot create an expired invitation); compared
+  by hand with a row changed in the database.
+- Also goes to Java: requests of users without `F_USER_VIEW` past Gist (403 there), Gist
+  `displayName`, `emailVerified` and unknown properties (errors there).
+- Known difference: the order of the nested `users` of units and roles (a `HashSet` in Java, whose
+  order was stable when measured; Rust writes the database's order).
+- Evidence: `corpus/phase2/users-{objects,lists,gist}.jsonl` (1427 cases, four users).
+
 ## Next tasks (session 4)
 
 1. The remaining generic metadata types.
-2. `users`, a slice of its own (query logic, sensitive fields).
+2. `users` relative to the current user: add roles, managed groups and organisation units to the
+   session identity.
 
 ## Earlier next-tasks (session 3, done)
 

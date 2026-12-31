@@ -45,6 +45,7 @@ use crate::{AppState, Authenticated};
 pub(crate) mod list;
 pub(crate) mod me;
 mod nested;
+pub(crate) mod users;
 
 use nested::Child;
 
@@ -905,6 +906,25 @@ fn class_override(
         }
         // transient: set only while the approval service resolves levels
         ("DataApprovalLevel", "orgUnitLevelName") => None,
+        // User is not translatable: the display name is the name
+        ("User", "displayName") => Some(Source::Column(sel.add(
+            format!(
+                "e.{}",
+                mapped_column(entity, "name").ok_or(NotPorted("name"))?
+            ),
+            ColumnType::Text,
+        ))),
+        ("User", "emailVerified") => {
+            let col = |f: &str| mapped_column(entity, f).ok_or(NotPorted("email"));
+            Some(Source::Bool(sel.add(
+                format!(
+                    "(e.{0} is not null and e.{0} is not distinct from e.{1})",
+                    col("email")?,
+                    col("verifiedEmail")?
+                ),
+                ColumnType::Bool,
+            )))
+        }
         // CategoryOption: no aggregation type unless query modifiers (never set here)
         ("CategoryOption", "aggregationType" | "totalAggregationType") => None,
         ("CategoryOption", "hasAggregationType") => {
