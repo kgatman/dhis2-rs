@@ -172,9 +172,10 @@ async fn main() -> Result<()> {
         .with_context(|| format!("binding {}", args.listen))?;
     info!(listen = %args.listen, java = %args.java_upstream, "gateway started");
     tokio::select! {
-        r = gw.serve(listener) => r.context("accept loop failed")?,
+        r = gw.clone().serve(listener) => r.context("accept loop failed")?,
         _ = shutdown_signal() => info!("shutting down"),
     }
+    gw.log_route_counts();
     Ok(())
 }
 

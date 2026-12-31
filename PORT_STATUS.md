@@ -361,7 +361,11 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 
 ## Next three tasks (end of session 2)
 
-1. **CI e2e with the Gist, object and list routes on Rust**, then mark those rows `rust`.
+1. **CI e2e with the Gist, object and list routes on Rust**, then mark those rows `rust`. The run
+   at `e24ae23` was green, but most requests to these routes fell back (basic auth sent together
+   with a session cookie; fixed on `fix/basic-auth-with-session`, ADR 0009 amendment, not yet
+   confirmed against Java). Only flip rows whose `route summary` line in the e2e `gateway.log`
+   has `rust` above 0.
 2. Gist extras: nested filters/orders, collection item fields, enum filters, `access`,
    single-object `/api/{type}/{uid}/gist`, more types. Metadata-list extras: date values
    (`DateUtils.parseDate`), nested and collection filters, `defaults=EXCLUDE`.

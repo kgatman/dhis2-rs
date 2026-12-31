@@ -25,9 +25,10 @@ pub mod rust_side;
 mod shadow;
 pub mod tomcat;
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -40,7 +41,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::net::TcpListener;
-use tracing::{debug, error, warn};
+use tracing::{debug, error, info, warn};
 
 pub use routes::{Backend, RouteTable};
 pub use rust_side::{RequestHead, RustOutcome, RustSide};
@@ -73,6 +74,15 @@ pub struct Gateway {
     client: Client<HttpConnector, Body>,
     rust: Arc<RustSide>,
     shadow: Arc<shadow::Shadow>,
+    route_counts: Mutex<BTreeMap<String, RouteCounts>>,
+}
+
+/// Who answered the requests of a route whose backend is `rust`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RouteCounts {
+    pub rust: u64,
+    /// Handed back to Java (not ported, or not authenticated).
+    pub java: u64,
 }
 
 impl Gateway {
@@ -93,6 +103,7 @@ impl Gateway {
             routes: RwLock::new(Arc::new(routes)),
             client,
             shadow,
+            route_counts: Mutex::default(),
         }
     }
 
@@ -102,8 +113,24 @@ impl Gateway {
     }
 
     /// Requests the Rust side handed back to Java, by reason.
-    pub fn fallback_counts(&self) -> std::collections::BTreeMap<&'static str, u64> {
+    pub fn fallback_counts(&self) -> BTreeMap<&'static str, u64> {
         self.rust.fallback_counts()
+    }
+
+    /// Requests to `rust` routes so far, by method and route pattern. This is what shows that a
+    /// test run exercised the Rust handlers and not Java behind a fallback.
+    pub fn route_counts(&self) -> BTreeMap<String, RouteCounts> {
+        self.route_counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Logs [`Self::route_counts`], one line per route.
+    pub fn log_route_counts(&self) {
+        for (route, n) in self.route_counts() {
+            info!(%route, rust = n.rust, java = n.java, "route summary");
+        }
     }
 
     pub fn shadow_stats(&self) -> ShadowStats {
@@ -145,7 +172,8 @@ impl Gateway {
         let start = Instant::now();
         let method = req.method().clone();
         let path = req.uri().path().to_string();
-        let (mut backend, _) = self.routes().route(&method, &path);
+        let routes = self.routes();
+        let (mut backend, rule) = routes.route(&method, &path);
         // Requests Tomcat or Spring Security's firewall reject (400) never reach a controller;
         // let Java answer them.
         let target = req.uri().path_and_query().map_or("/", |p| p.as_str());
@@ -164,7 +192,21 @@ impl Gateway {
             .map(|t| t.observe(&path, req.headers()));
         let resp = match backend {
             Backend::Java => self.to_java(req.map(box_incoming), peer).await,
-            Backend::Rust => self.to_rust(req, peer).await,
+            Backend::Rust => {
+                let (resp, by_rust) = self.to_rust(req, peer).await;
+                if let (Some(rule), Some(by_rust)) = (rule, by_rust) {
+                    let mut counts = self.route_counts.lock().unwrap_or_else(|e| e.into_inner());
+                    let n = counts
+                        .entry(format!("{method} {}", rule.pattern))
+                        .or_default();
+                    if by_rust {
+                        n.rust += 1;
+                    } else {
+                        n.java += 1;
+                    }
+                }
+                resp
+            }
             Backend::Shadow => self.to_shadow(req, peer).await,
         };
         if let (Some(t), Some(o)) = (&self.config.identity, observed) {
@@ -237,14 +279,19 @@ impl Gateway {
         }
     }
 
-    async fn to_rust(&self, req: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
+    /// The response, and whether Rust (`true`) or Java (`false`) gave it; `None` for neither.
+    async fn to_rust(
+        &self,
+        req: Request<Incoming>,
+        peer: SocketAddr,
+    ) -> (Response<Body>, Option<bool>) {
         let (parts, body) = req.into_parts();
         // Buffered so the request can be replayed to Java on fallback.
         let body = match body.collect().await {
             Ok(b) => b.to_bytes(),
             Err(e) => {
                 debug!("client body read failed: {e}");
-                return status_only(StatusCode::BAD_REQUEST);
+                return (status_only(StatusCode::BAD_REQUEST), None);
             }
         };
         let head = RequestHead::from_parts(&parts);
@@ -253,14 +300,16 @@ impl Gateway {
                 // Tomcat writes no reason phrase ("HTTP/1.1 200 "); match it.
                 r.extensions_mut()
                     .insert(hyper::ext::ReasonPhrase::from_static(b""));
-                r.map(|b| b.map_err(Into::into).boxed_unsync())
+                (r.map(|b| b.map_err(Into::into).boxed_unsync()), Some(true))
             }
             RustOutcome::Fallback(_) | RustOutcome::NotAuthenticated => {
                 // `parts` keeps the original extensions (header-case map) for Java.
-                self.to_java(Request::from_parts(parts, full(body)), peer)
-                    .await
+                let resp = self
+                    .to_java(Request::from_parts(parts, full(body)), peer)
+                    .await;
+                (resp, Some(false))
             }
-            RustOutcome::Unavailable => status_only(StatusCode::BAD_GATEWAY),
+            RustOutcome::Unavailable => (status_only(StatusCode::BAD_GATEWAY), None),
         }
     }
 

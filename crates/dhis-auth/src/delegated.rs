@@ -54,7 +54,9 @@ const SESSION_COOKIE: &str = "JSESSIONID";
 
 /// Headers for a follow-up call on the session of the first call: the client's headers with the
 /// cookies Java just set (as a browser would apply them) and without credentials when a new
-/// session was created. `None` when there is no session to use.
+/// session was created. Basic auth on an existing session keeps both: Java answers the second
+/// call exactly as the first, and does not check the password again (Spring only authenticates
+/// when the session's user is another one). `None` when there is no session to use.
 fn follow_up_headers(client: &HeaderMap, set_cookies: &[HeaderValue]) -> Option<HeaderMap> {
     let new: Vec<(String, String)> = set_cookies
         .iter()
@@ -65,6 +67,12 @@ fn follow_up_headers(client: &HeaderMap, set_cookies: &[HeaderValue]) -> Option<
         .collect();
     let new_session = new.iter().any(|(n, _)| n == SESSION_COOKIE);
     let has_credentials = client.contains_key(header::AUTHORIZATION);
+    if !new_session
+        && crate::sessions::basic_username(client).is_some()
+        && !crate::sessions::request_session_ids(client).is_empty()
+    {
+        return Some(client.clone());
+    }
     if !new_session && has_credentials {
         // stateless credentials (a token): another call would authenticate again
         return None;
@@ -264,9 +272,10 @@ impl JavaAuthenticator {
     /// equals the session's own snapshot, see `crate::sessions`).
     pub async fn fetch_identity(&self, headers: &HeaderMap) -> Option<Identity> {
         let me = self
-            .fetch_json("/api/me?fields=id,userGroups%5Bid%5D", headers)
+            .fetch_json("/api/me?fields=id,username,userGroups%5Bid%5D", headers)
             .await?;
         let uid = me.get("id")?.as_str()?.to_string();
+        let username = me.get("username")?.as_str()?.to_string();
         let mut group_ids: Vec<String> = me
             .get("userGroups")?
             .as_array()?
@@ -275,7 +284,11 @@ impl JavaAuthenticator {
             .collect::<Option<_>>()?;
         group_ids.sort();
         group_ids.dedup();
-        Some(Identity { uid, group_ids })
+        Some(Identity {
+            username,
+            uid,
+            group_ids,
+        })
     }
 
     async fn fetch_settings(&self, headers: &HeaderMap) -> Option<JsonMembers> {
@@ -322,6 +335,24 @@ mod tests {
     }
 
     #[test]
+    fn follow_up_on_basic_auth_with_a_session() {
+        let both = h(&[
+            ("authorization", "Basic YWRtaW46ZGlzdHJpY3Q="),
+            ("cookie", "JSESSIONID=OLD"),
+        ]);
+        // the session is still valid: the same request again
+        assert_eq!(follow_up_headers(&both, &[]).unwrap(), both);
+        // it was not, Java created another: ride on that one
+        let set = [HeaderValue::from_static("JSESSIONID=NEW; Path=/")];
+        let f = follow_up_headers(&both, &set).unwrap();
+        assert!(!f.contains_key(header::AUTHORIZATION));
+        assert_eq!(f.get(header::COOKIE).unwrap(), "JSESSIONID=NEW");
+        // basic auth without a session and without a new one
+        let basic = h(&[("authorization", "Basic YWRtaW46ZGlzdHJpY3Q=")]);
+        assert!(follow_up_headers(&basic, &[]).is_none());
+    }
+
+    #[test]
     fn follow_up_on_existing_session_or_none() {
         let cookie = h(&[("cookie", "JSESSIONID=OLD")]);
         assert_eq!(
@@ -333,6 +364,12 @@ mod tests {
         );
         // a token without a session: another call would authenticate again
         assert!(follow_up_headers(&h(&[("authorization", "ApiToken d2p_x")]), &[]).is_none());
+        // a token next to a session: Java does not use the session
+        let token = h(&[
+            ("authorization", "ApiToken d2p_x"),
+            ("cookie", "JSESSIONID=OLD"),
+        ]);
+        assert!(follow_up_headers(&token, &[]).is_none());
         // no credentials, no session
         assert!(follow_up_headers(&h(&[]), &[]).is_none());
     }
