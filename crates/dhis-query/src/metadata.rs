@@ -847,6 +847,12 @@ fn root_filter(
             .as_deref()
             .filter(|_| json && !m.formula && m.column_table.is_none())
             .ok_or(Unsupported("filter on a JSON value"))?;
+        if m.hibernate_type.as_deref() == Some("jblTranslations")
+            && matches!(f.op, Op::Empty | Op::NotEmpty)
+        {
+            // Hibernate cannot cast this type to a string: a 400 at the pinned ref (fixed since)
+            return Err(Unsupported("emptiness of translations"));
+        }
         return emptiness_sql(&format!("e.{col}"), f.op).map(Some);
     }
     if p.collection {
@@ -1611,6 +1617,20 @@ mod tests {
             "created:like:2020",
         ] {
             assert!(planned("constant", &[bad], false).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn emptiness_of_json_values() {
+        for (filter, ok) in [
+            ("attributeValues:empty", true),
+            ("attributeValues:!empty", true),
+            ("translations:null", true),
+            ("translations:empty", false),
+            ("translations:!empty", false),
+        ] {
+            let planned = planned("dataElement", &[filter], false);
+            assert_eq!(planned.is_ok(), ok, "{filter}");
         }
     }
 

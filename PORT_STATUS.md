@@ -408,6 +408,8 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   are still answered by Java:
   - `!eq`/`!in` on the ids of collection items: the pinned source runs them as `eq`/`in`, the
     newer image as real negations (check at the next re-pin);
+  - `translations:empty`/`:!empty`: a 400 at the pin (Hibernate cannot cast the type), answered by
+    the newer image (found by CI; check at the next re-pin);
   - names of users and of category option combos, `legends.*`, `userRoles` `users.*`,
     `displayFormName`, `access.*`, `sharing.*`;
   - dates with a zone or without leading zeros, enum and number properties in memory;
