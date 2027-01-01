@@ -101,7 +101,8 @@ jobs:
 
       - name: Compare writes with Java
         if: matrix.mode == 'gateway' && !cancelled()
-        timeout-minutes: 20
+        # about half a second for each of 1,074 scenarios, after starting a stack
+        timeout-minutes: 40
         env:
           DHIS2_CORE_DIR: ${{ github.workspace }}/dhis2-core
           SKIP_GATEWAY_BUILD: "1"
