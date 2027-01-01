@@ -1663,7 +1663,13 @@ async fn write(
         std::mem::take(&mut w.old_legends),
         std::mem::take(&mut w.new_legends),
     );
-    let option_combos = std::mem::take(&mut w.option_combos);
+    let mut option_combos = std::mem::take(&mut w.option_combos);
+    // as Hibernate writes them
+    option_combos.sort_by_key(|combo| match combo.change {
+        Change::Insert => 0,
+        Change::Update => 1,
+        Change::Delete => 2,
+    });
     let mut audits = Vec::new();
     for entry in &audited {
         let sinks = if entry.audit_type == operation.audit_type() {
@@ -1690,26 +1696,26 @@ async fn write(
         audit.insert(sinks, &mut tx).await.map_err(db)?;
         audits.push((audit, sinks));
     }
-    let create_sinks = match option_combos.is_empty() {
-        true => None,
-        false => Sinks::of(&state.config, AuditType::Create).map_err(NotPorted)?,
-    };
-    if let Some(sinks) = &create_sinks {
-        for combo in &option_combos {
-            let audit = Audit {
-                audit_type: AuditType::Create,
-                created_by: &identity.username,
-                klass: CATEGORY_OPTION_COMBO,
-                uid: &combo.uid,
-                code: None,
-                attributes: &[],
-                attribute_values: "{}",
-                references: &[],
-                data: combo.audit_data(&uid, acl_user.uid),
-            };
-            audit.insert(sinks, &mut tx).await.map_err(db)?;
-            audits.push((audit, sinks));
-        }
+    let mut combo_sinks = Vec::new();
+    for combo in &option_combos {
+        let audit_type = combo.audit_type();
+        combo_sinks.push(Sinks::of(&state.config, audit_type).map_err(NotPorted)?);
+    }
+    for (combo, sinks) in option_combos.iter().zip(&combo_sinks) {
+        let Some(sinks) = sinks else { continue };
+        let audit = Audit {
+            audit_type: combo.audit_type(),
+            created_by: &identity.username,
+            klass: CATEGORY_OPTION_COMBO,
+            uid: &combo.uid,
+            code: None,
+            attributes: &[],
+            attribute_values: "{}",
+            references: &[],
+            data: combo.audit_data(&uid),
+        };
+        audit.insert(sinks, &mut tx).await.map_err(db)?;
+        audits.push((audit, sinks));
     }
     tx.commit().await.map_err(db)?;
     for (audit, sinks) in &audits {
@@ -1736,7 +1742,7 @@ async fn write(
         (invalidation.publish_collection(&schema.klass, "optionCombos", &[id])).await;
         (invalidation.publish_collection(CATEGORY_OPTION, "categoryOptionCombos", &options)).await;
         for combo in &option_combos {
-            (invalidation.publish(Change::Insert, CATEGORY_OPTION_COMBO, combo.id)).await;
+            (invalidation.publish(combo.change, CATEGORY_OPTION_COMBO, combo.id)).await;
         }
     }
     for id in option_sets {
@@ -2014,27 +2020,69 @@ fn next_version(stored: i32, given: i32) -> Option<i32> {
     }
 }
 
-/// A new option combo.
+/// An option combo of the category combo that is written.
+struct StoredOptionCombo {
+    id: i64,
+    uid: String,
+    name: String,
+    created: String,
+    last_updated: String,
+    last_updated_by: Option<String>,
+    /// Without a code, translations or attribute values.
+    plain: bool,
+    option_ids: Vec<i64>,
+    option_uids: Vec<String>,
+}
+
+impl sqlx::FromRow<'_, sqlx::postgres::PgRow> for StoredOptionCombo {
+    fn from_row(row: &sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+        Ok(Self {
+            id: row.try_get("id")?,
+            uid: row.try_get("uid")?,
+            name: row.try_get("name")?,
+            created: row.try_get("created")?,
+            last_updated: row.try_get("last_updated")?,
+            last_updated_by: row.try_get("last_updated_by")?,
+            plain: row.try_get("plain")?,
+            option_ids: row.try_get("option_ids")?,
+            option_uids: row.try_get("option_uids")?,
+        })
+    }
+}
+
+/// An option combo that is made, renamed or deleted.
 struct OptionCombo {
+    change: Change,
     id: i64,
     uid: String,
     name: String,
     /// Its options, by id and uid.
     options: Vec<(i64, String)>,
-    /// `created` and `lastUpdated`.
-    time: String,
+    created: String,
+    last_updated: String,
+    /// A user's uid.
+    last_updated_by: String,
 }
 
 impl OptionCombo {
-    fn audit_data(&self, category_combo: &str, user: &str) -> BTreeMap<String, String> {
+    fn audit_type(&self) -> AuditType {
+        match self.change {
+            Change::Insert => AuditType::Create,
+            Change::Update => AuditType::Update,
+            Change::Delete => AuditType::Delete,
+        }
+    }
+
+    fn audit_data(&self, category_combo: &str) -> BTreeMap<String, String> {
         let options: Vec<&String> = self.options.iter().map(|(_, uid)| uid).collect();
         let text = json::string_literal;
         [
             ("uid", text(&self.uid)),
             ("name", text(&self.name)),
-            ("created", text(&self.time)),
-            ("lastUpdated", text(&self.time)),
-            ("lastUpdatedBy", text(user)),
+            ("created", text(&self.created)),
+            ("lastUpdated", text(&self.last_updated)),
+            ("lastUpdatedBy", text(&self.last_updated_by)),
             ("categoryCombo", text(category_combo)),
             ("categoryOptions", serde_json::json!(options).to_string()),
             ("ignoreApproval", "false".into()),
@@ -2134,7 +2182,7 @@ struct Writer<'a> {
     old_legends: Vec<i64>,
     new_legends: Vec<i64>,
     option_combo_limits: Option<OptionComboLimits>,
-    /// Those made for a category combo.
+    /// Those of a category combo that changed.
     option_combos: Vec<OptionCombo>,
 }
 
@@ -2851,8 +2899,7 @@ impl Writer<'_> {
             .ok_or(NotPorted("other elements or positions"))
     }
 
-    /// `CategoryOptionComboGenerateService#addAndPruneOptionCombos`, for a category combo that has
-    /// none yet or all it needs. Renaming and deleting them is Java's. A PATCH leaves them as they
+    /// `CategoryOptionComboGenerateService#addAndPruneOptionCombos`. A PATCH leaves them as they
     /// are, whatever it does to the categories: `CategoryComboController` has no `postPatchEntity`.
     async fn generate_option_combos(
         &mut self,
@@ -2906,37 +2953,8 @@ impl Writer<'_> {
         }
         let wanted = combinations(&categories, limits.combinations)?;
 
-        let stored: Vec<(Option<String>, Vec<i64>)> = sqlx::query_as(
-            "select o.name, array(select categoryoptionid from categoryoptioncombos_categoryoptions c \
-             where c.categoryoptioncomboid = o.categoryoptioncomboid order by 1) \
-             from categorycombos_optioncombos m join categoryoptioncombo o \
-             on o.categoryoptioncomboid = m.categoryoptioncomboid where m.categorycomboid = $1",
-        )
-        .bind(id)
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(db)?;
-        if !stored.is_empty() {
-            // there may be data for them
-            if !self.changed_members.is_empty() {
-                return Err(NotPorted("other categories"));
-            }
-            let mut stored: Vec<(Vec<i64>, String)> = (stored.into_iter())
-                .map(|(name, options)| (options, name.unwrap_or_default()))
-                .collect();
-            let mut wanted: Vec<(Vec<i64>, String)> = (wanted.into_iter())
-                .map(|(name, options)| {
-                    let mut ids: Vec<i64> = options.iter().map(|(id, ..)| *id).collect();
-                    ids.sort_unstable();
-                    (ids, name)
-                })
-                .collect();
-            stored.sort_unstable();
-            wanted.sort_unstable();
-            return (stored == wanted)
-                .then_some(())
-                .ok_or(NotPorted("option combos change"));
-        }
+        self.check_no_data(id).await?;
+        let wanted = self.align_option_combos(id, wanted).await?;
         let time = time::format_iso_millis(now);
         for (name, options) in wanted {
             let uid = generate_uid();
@@ -2970,13 +2988,121 @@ impl Writer<'_> {
             .await
             .map_err(db)?;
             self.option_combos.push(OptionCombo {
+                change: Change::Insert,
                 id: new,
                 uid,
                 name,
                 options,
-                time: time.clone(),
+                created: time.clone(),
+                last_updated: time.clone(),
+                last_updated_by: self.user.uid.to_string(),
             });
         }
+        Ok(())
+    }
+
+    /// Renames and deletes the option combos that a category combo has, and returns those it lacks.
+    async fn align_option_combos<'o>(
+        &mut self,
+        id: i64,
+        mut wanted: Vec<(String, Vec<&'o CategoryOption>)>,
+    ) -> Result<Vec<(String, Vec<&'o CategoryOption>)>, NotPorted> {
+        let stored: Vec<StoredOptionCombo> = sqlx::query_as(
+            "select o.categoryoptioncomboid as id, o.uid, coalesce(o.name, '') as name, \
+             to_char(o.created, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS') as created, \
+             to_char(o.lastupdated, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS') as last_updated, \
+             u.uid as last_updated_by, \
+             o.code is null and o.ignoreapproval is false and o.translations = '[]' \
+             and coalesce(o.attributevalues, '{}') = '{}' and o.name is not null and u.uid is not null as plain, \
+             array(select c.categoryoptionid from categoryoptioncombos_categoryoptions c \
+             where c.categoryoptioncomboid = o.categoryoptioncomboid order by 1) as option_ids, \
+             array(select p.uid::text from categoryoptioncombos_categoryoptions c \
+             join categoryoption p on p.categoryoptionid = c.categoryoptionid \
+             where c.categoryoptioncomboid = o.categoryoptioncomboid order by c.categoryoptionid) \
+             as option_uids \
+             from categorycombos_optioncombos m join categoryoptioncombo o \
+             on o.categoryoptioncomboid = m.categoryoptioncomboid \
+             left join userinfo u on u.userinfoid = o.lastupdatedby \
+             where m.categorycomboid = $1 order by o.categoryoptioncomboid",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        let ids = |options: &[&CategoryOption]| {
+            let mut ids: Vec<i64> = options.iter().map(|(id, ..)| *id).collect();
+            ids.sort_unstable();
+            ids
+        };
+        let mut seen = std::collections::HashSet::new();
+        for combo in stored {
+            if !seen.insert(combo.option_ids.clone()) {
+                return Err(NotPorted("option combos with the same options"));
+            }
+            let found = wanted.iter().position(|(_, o)| ids(o) == combo.option_ids);
+            let name = found.map(|i| wanted.remove(i).0);
+            let change = match &name {
+                Some(name) if *name == combo.name => continue,
+                Some(_) => Change::Update,
+                None => Change::Delete,
+            };
+            // its audit would show more than is read here
+            if !combo.plain {
+                return Err(NotPorted("option combo with values of its own"));
+            }
+            if let Some(name) = &name {
+                sqlx::query(
+                    "update categoryoptioncombo set name = $2 where categoryoptioncomboid = $1",
+                )
+                .bind(combo.id)
+                .bind(name)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            } else {
+                self.delete_option_combo(&combo).await?;
+            }
+            self.option_combos.push(OptionCombo {
+                change,
+                id: combo.id,
+                uid: combo.uid,
+                name: name.unwrap_or(combo.name),
+                options: std::iter::zip(combo.option_ids, combo.option_uids).collect(),
+                created: combo.created,
+                last_updated: combo.last_updated,
+                last_updated_by: combo.last_updated_by.unwrap_or_default(),
+            });
+        }
+        Ok(wanted)
+    }
+
+    /// What Java's `DeletionHandler`s look for, all refers to the option combo by foreign key: then
+    /// the deletion fails here, and Java decides.
+    async fn delete_option_combo(&mut self, combo: &StoredOptionCombo) -> Result<(), NotPorted> {
+        for sql in [
+            "delete from categoryoptioncombos_categoryoptions where categoryoptioncomboid = $1",
+            "delete from categorycombos_optioncombos where categoryoptioncomboid = $1",
+            "delete from categoryoptioncombo where categoryoptioncomboid = $1",
+        ] {
+            (sqlx::query(sql).bind(combo.id).execute(&mut *self.tx).await).map_err(|e| match e
+                .as_database_error()
+                .is_some_and(|e| e.is_foreign_key_violation())
+            {
+                true => NotPorted("option combo in use"),
+                false => db(e),
+            })?;
+        }
+        sqlx::query(
+            "insert into deletedobject (deletedobjectid, klass, uid, deleted_at, deleted_by) values \
+             (nextval('deletedobject_sequence'), 'CategoryOptionCombo', $1, $2::timestamp, $3) \
+             on conflict do nothing",
+        )
+        .bind(&combo.uid)
+        .bind(time::format_iso_millis(time::now_millis()))
+        .bind(self.username)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(db)?;
         Ok(())
     }
 
