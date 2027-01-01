@@ -237,6 +237,8 @@ def run(s, send):
         for path, body in s.get("after", []) if s.get("used") else []:
             status, _, text = request(java, "DELETE", f"{path}/{body['id']}")
             assert status in (200, 404), (s["name"], body["id"], status, text[:300])
+    for statement in s.get("sql afterwards", []):  # of a run that was interrupted
+        sql(statement)
     delete_users()
     request(java, "DELETE", f"/api/{s['type']}/{uid}")
     # objects around it, which the write may change too
