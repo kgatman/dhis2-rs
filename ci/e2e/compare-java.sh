@@ -35,7 +35,35 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# `compose up` and `restart` pick a new host port.
+java_ready() {
+  java="http://127.0.0.1:$("${compose[@]}" port web 8080 | sed 's/.*://')"
+  echo "waiting for Java at $java"
+  for _ in $(seq 200); do
+    curl -sf -m 5 -u admin:district -o /dev/null "$java/api/me" && return
+    sleep 3
+  done
+  echo "Java did not start" >&2; exit 1
+}
+# The type Java gives CategoryOption.aggregationType. `BOOLEAN` in some starts, `CONSTANT` in the
+# others: two getters share the name and the JVM's method order decides (see PORT_STATUS.md).
+aggregation_type() {
+  curl -sf -m 60 -u admin:district "$java/api/schemas/categoryOption" | python3 -c '
+import json, sys
+print(next(p["propertyType"] for p in json.load(sys.stdin)["properties"] if p["name"] == "aggregationType"))'
+}
+
 "${compose[@]}" up -d web
+java_ready
+# Rust writes `CONSTANT`. The type stays for the life of the JVM, so take another one; any other
+# difference still fails below, and so does this one if five starts in a row have it.
+for start in 1 2 3 4 5; do
+  type=$(aggregation_type)
+  [[ $type == BOOLEAN && $start != 5 ]] || break
+  echo "Java describes CategoryOption.aggregationType as BOOLEAN; restarting it"
+  "${compose[@]}" restart web
+  java_ready
+done
 web=$("${compose[@]}" ps -q web)
 network=$(docker inspect -f '{{range $k, $_ := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$web" | head -1)
 # The address dhis.conf allows to impersonate, and Java's DHIS2_HOME: both show in responses.
@@ -44,14 +72,7 @@ docker run -d --name "$gw" --network "$network" --ip 172.30.0.10 -p 127.0.0.1::8
   -v "$e2e/config/dhis2_home/dhis.conf:/opt/dhis2/dhis.conf:ro" \
   -v "$repo/config/routes.toml:/etc/dhis2-rust/routes.toml:ro" "$image" > /dev/null
 
-java="http://127.0.0.1:$("${compose[@]}" port web 8080 | sed 's/.*://')"
 gateway="http://127.0.0.1:$(docker port "$gw" 8080 | head -1 | sed 's/.*://')"
-echo "waiting for Java at $java"
-for _ in $(seq 200); do
-  curl -sf -m 5 -u admin:district -o /dev/null "$java/api/me" && break
-  sleep 3
-done
-curl -sf -m 5 -u admin:district -o /dev/null "$java/api/me" || { echo "Java did not start" >&2; exit 1; }
 
 "$repo/corpus/phase2/setup.sh" "$java" > /dev/null
 status=0
