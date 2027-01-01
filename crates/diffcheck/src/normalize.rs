@@ -268,6 +268,7 @@ mod tests {
             headers: Default::default(),
             body: None,
             tags: vec![],
+            live: false,
         }
     }
 

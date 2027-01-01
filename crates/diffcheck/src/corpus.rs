@@ -28,6 +28,11 @@ pub struct Case {
     /// Free-form labels (controller name, "negative", ...), usable with `--tag`.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The answer changes on its own while the server runs (e.g. job messages): Java is asked again
+    /// after Rust, and the case is repeated until Java answered the same before and after. Only for
+    /// GET.
+    #[serde(default)]
+    pub live: bool,
 }
 
 fn get() -> String {
@@ -45,6 +50,9 @@ pub fn parse(text: &str) -> Result<Vec<Case>> {
             serde_json::from_str(l).with_context(|| format!("corpus line {}", i + 1))?;
         if !case.path.starts_with('/') {
             bail!("corpus line {}: path must start with '/'", i + 1);
+        }
+        if case.live && case.method != "GET" {
+            bail!("corpus line {}: only GET can be live", i + 1);
         }
         out.push(case);
     }
@@ -72,6 +80,9 @@ mod tests {
         assert_eq!(cases[0].method, "GET");
         assert_eq!(cases[1].body.as_deref(), Some("{}"));
         assert!(parse("{\"name\":\"a\",\"path\":\"api\"}").is_err());
+        let live = "{\"name\":\"a\",\"path\":\"/a\",\"live\":true";
+        assert!(parse(&format!("{live}}}")).unwrap()[0].live);
+        assert!(parse(&format!("{live},\"method\":\"POST\"}}")).is_err());
         assert!(parse("{\"name\":\"a\",\"path\":\"/a\",\"bogus\":1}").is_err());
     }
 }
