@@ -99,6 +99,14 @@ jobs:
           SKIP_GATEWAY_BUILD: "1"
         run: ci/e2e/compare-java.sh
 
+      - name: Compare writes with Java
+        if: matrix.mode == 'gateway' && !cancelled()
+        timeout-minutes: 20
+        env:
+          DHIS2_CORE_DIR: ${{ github.workspace }}/dhis2-core
+          SKIP_GATEWAY_BUILD: "1"
+        run: ci/e2e/compare-writes.sh
+
       - name: Run e2e directly against Java (baseline)
         if: matrix.mode == 'direct'
         working-directory: dhis2-core/dhis-2/dhis-test-e2e

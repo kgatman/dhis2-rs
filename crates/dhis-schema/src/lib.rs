@@ -131,6 +131,16 @@ pub struct Property {
     #[serde(default)]
     pub required: bool,
     #[serde(default)]
+    pub writable: bool,
+    /// The column's length.
+    #[serde(default)]
+    pub length: Option<u64>,
+    /// Bounds of a number's value or of a string's or collection's length.
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
     pub one_to_one: bool,
     #[serde(default)]
     pub many_to_one: bool,

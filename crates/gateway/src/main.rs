@@ -86,12 +86,15 @@ fn rust_setup(args: &Args) -> RustSetup {
     let java = Arc::new(dhis_auth::delegated::JavaAuthenticator::new(
         args.java_upstream.clone(),
     ));
+    let invalidation = dhis_web::cache_invalidation::CacheInvalidation::from_config(&config);
+    info!(rust = invalidation.is_some(), "metadata writes");
     let router = dhis_web::router(Arc::new(dhis_web::AppState {
         config: Arc::new(config),
         cors_whitelist: dhis_web::CorsWhitelistSource::Db(pool.clone()),
         db: Some(pool.clone()),
         java: Some(java),
         system_info: Default::default(),
+        invalidation,
     }));
     RustSetup {
         router,

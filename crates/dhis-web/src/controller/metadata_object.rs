@@ -47,6 +47,7 @@ pub(crate) mod list;
 pub(crate) mod me;
 mod nested;
 pub(crate) mod users;
+pub mod write;
 
 use nested::Child;
 

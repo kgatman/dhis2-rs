@@ -1936,3 +1936,20 @@ methods = ["GET", "HEAD"]
 path = "/api/dashboardItems/{uid}/{property}/gist"
 backend = "rust"
 note = "DashboardItemController#getObjectPropertyGist"
+
+# --- Creating, updating and deleting metadata (ADR 0010, 0011) -------------------------------
+# Rust only takes these with `redis.cache.invalidation.enabled = on` in dhis.conf, and only what
+# will succeed; everything else falls back to Java before anything is written.
+# ci/e2e/compare-writes.py with corpus/writes/.
+
+[[route]]
+methods = ["POST"]
+path = "/api/constants"
+backend = "rust"
+note = "ConstantController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "DELETE"]
+path = "/api/constants/{uid}"
+backend = "rust"
+note = "ConstantController#putJsonObject, #deleteObject"

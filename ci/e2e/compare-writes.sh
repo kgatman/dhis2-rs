@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Runs ci/e2e/compare-writes.py against a fresh Java server and a gateway in front of it, both
+# configured so that Rust may write: Java's cache invalidation is on, and its query region without a
+# name expires at once (docs/adr/0010-cache-coherence-of-writes.md).
+#
+# Same environment variables as compare-java.sh, and E2E_SUBNET (e.g. 10.231.79): the first three
+# numbers of the stack's network, where the default one is taken. Its own compose project.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+core="${DHIS2_CORE_DIR:-$repo/../dhis2-core}/dhis-2"
+e2e="$core/dhis-test-e2e"
+image=${GATEWAY_IMAGE:-dhis2-rust/gateway:local}
+project=dhis2rs-writes
+gw=$project-gateway
+logs="$repo/target/e2e"
+mkdir -p "$logs"
+config=$(mktemp -d)
+
+if [[ -z "${SKIP_GATEWAY_BUILD:-}" ]]; then
+  docker build -f "$repo/Dockerfile.gateway" -t "$image" "$repo"
+fi
+
+{
+  cat "$e2e/config/dhis2_home/dhis.conf"
+  printf '\n%s\n' 'redis.cache.invalidation.enabled = on' 'redis.password = writes' \
+    'cache.ehcache.config.file = file:///opt/dhis2/ehcache.xml'
+} > "$config/dhis.conf"
+python3 - "$core/dhis-support/dhis-support-hibernate/src/main/resources/ehcache.xml" > "$config/ehcache.xml" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+text, n = re.subn(r'(<cache\s+alias="default-query-results-region"[^>]*?)\s*(?:/>|>(?:\s*<!--.*?-->)?\s*</cache>)',
+                  r'\1><expiry><ttl unit="millis">1</ttl></expiry></cache>', text)
+if n != 1:
+    sys.exit("ehcache.xml: default-query-results-region not found as expected")
+print(text, end="")
+PY
+chmod -R a+rX "$config"
+{
+  cat <<YAML
+services:
+  web:
+    volumes:
+      - $config/dhis.conf:/opt/dhis2/dhis.conf:ro
+      - $config/ehcache.xml:/opt/dhis2/ehcache.xml:ro
+  redis:
+    command: ["redis-server", "--requirepass", "writes"]
+YAML
+  if [[ -n "${E2E_SUBNET:-}" ]]; then
+    printf 'networks:\n  default:\n    ipam: !override\n      config:\n        - subnet: %s.0/24\n' "$E2E_SUBNET"
+  fi
+} > "$config/compose.yml"
+
+compose=(docker compose -p "$project" --project-directory "$e2e" -f "$e2e/docker-compose.yml" -f "$config/compose.yml")
+cleanup() {
+  docker logs "$gw" > "$logs/writes-gateway.log" 2>&1 || true
+  "${compose[@]}" logs --no-color web > "$logs/writes-web.log" 2>&1 || true
+  docker rm -f "$gw" > /dev/null 2>&1 || true
+  "${compose[@]}" down --volumes > /dev/null 2>&1 || true
+  rm -rf "$config"
+}
+trap cleanup EXIT
+
+"${compose[@]}" up -d web
+web=$("${compose[@]}" ps -q web)
+network=$(docker inspect -f '{{range $k, $_ := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$web" | head -1)
+docker run -d --name "$gw" --network "$network" -p 127.0.0.1::8080 --user 0 \
+  -e DHIS2_HOME=/opt/dhis2 -e GATEWAY_JAVA_UPSTREAM=http://web:8080 -e RUST_LOG=info,dhis_web=debug \
+  -v "$config/dhis.conf:/opt/dhis2/dhis.conf:ro" \
+  -v "$repo/config/routes.toml:/etc/dhis2-rust/routes.toml:ro" "$image" > /dev/null
+
+java="http://127.0.0.1:$("${compose[@]}" port web 8080 | sed 's/.*://')"
+gateway="http://127.0.0.1:$(docker port "$gw" 8080 | head -1 | sed 's/.*://')"
+echo "waiting for Java at $java"
+for _ in $(seq 200); do
+  curl -sf -m 5 -u admin:district -o /dev/null "$java/api/me" && break
+  sleep 3
+done
+curl -sf -m 5 -u admin:district -o /dev/null "$java/api/me" || { echo "Java did not start" >&2; exit 1; }
+
+"$repo/corpus/phase2/setup.sh" "$java" > /dev/null
+db=$("${compose[@]}" ps -q db)
+python3 "$repo/ci/e2e/compare-writes.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-writes.log"
