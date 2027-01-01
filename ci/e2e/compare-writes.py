@@ -164,7 +164,7 @@ def run(s, send):
     deleted = request(java, "DELETE", f"/api/{s['type']}/{target}")[0] == 200
     if audit_log:
         last = "DELETE" if deleted or s["method"] == "DELETE" and out["row"] is None else None
-        if s["uid"] == "CrpWrite999" or status == 404:
+        if status == 404:
             last = None
         out["audits"] = audits(target, started, last)
     out = fresh(json.dumps(out, sort_keys=True, indent=1), started)
