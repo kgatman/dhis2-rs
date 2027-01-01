@@ -143,11 +143,71 @@ class Type:
             self.build_data_elements()
         if self.name == "categories":
             self.build_categories()
+        if self.name == "legendSets":
+            self.build_legend_sets()
         if self.name == "options":
             self.build_options()
         if self.name == "optionSets":
             self.build_option_sets()
         return self.scenarios
+
+    def build_legend_sets(self):
+        """Java writes all legends anew with each update of their set."""
+        columns = ["uid", "code", "name", "color", "image", "startvalue", "endvalue", "translations", "created", "lastupdated", "lastupdatedby"]
+        def add(name, method, body=None, given=None, ids=True, **more):
+            n = self.uid()[-3:]
+            legend = lambda i, **v: {k: x for k, x in ({"id": f"CrpWrLg{'abc'[i]}{n}", "name": f"Legend {i}", "startValue": i * 10,
+                                                        "endValue": i * 10 + 9.5, "color": f"#00000{i}"} | v).items() if x != "-"}
+            made = lambda v: v | {"legends": [legend(l) if isinstance(l, int) else legend(l[0], **l[1]) for l in v["legends"]]} \
+                if isinstance(v, dict) and isinstance(v.get("legends"), list) else v
+            if isinstance(body, list):
+                body = [o | {"value": legend(o["value"]) if isinstance(o["value"], int) else made({"legends": o["value"]})["legends"]}
+                        if o["path"].startswith("/legends") and "value" in o else
+                        o | {"id": legend(o["id"])["id"]} if "id" in o else o for o in body]
+            shown = ", ".join(f"'{c}', {c}" for c in (columns if ids else columns[1:]))
+            self.add(name, method, made(body), made(given), sets=["legends"],
+                     **{"members table": ["maplegend", "maplegendsetid", f"jsonb_build_object({shown})"]} | more)
+        few = {"legends": [0, 1]}
+        add("create with legends", "POST", few)
+        add("create with a full legend", "POST", {"legends": [(0, {"code": f"L {self.uid()}", "image": "x.png", "translations": TRANSLATIONS,
+                                                                "created": "2020-01-02T03:04:05.678", "lastUpdated": "2020-01-02T03:04:05.678",
+                                                                "access": {"read": True}, "displayName": "x", "attributeValues": [],
+                                                                "sharing": {"users": {}, "userGroups": {}}})]})
+        add("create with overlapping legends", "POST", {"legends": [(0, {"endValue": 15}), (1, {"endValue": 3})]})
+        add("create with a legend with little", "POST", {"legends": [(0, {"color": "-"})]})
+        for what, v in (("no name", {"name": "-"}), ("no end", {"endValue": "-"}), ("a null start", {"startValue": None}), ("a long name", {"name": "x" * 256}),
+                        ("a bad id", {"id": "x"}), ("a small start", {"startValue": -3e9}), ("the id of another", {"id": "Crp0Lgnd001"})):
+            add(f"create with a legend with {what}", "POST", {"legends": [(0, v)]}, by="java")
+        without = {"legends": [(0, {"id": "-"}), (1, {"id": "-"})]}
+        add("create with legends without ids", "POST", without, ids=False, **{"random ids": True})
+        add("replace, legends without ids", "PUT", without, few, ids=False, **{"random ids": True})
+        add("create with legends null", "POST", {"legends": None}, by="java")
+        add("create with a legend twice", "POST", {"legends": [0, 0]}, by="java")
+        add("replace, the same legends", "PUT", few, few, warm=True)
+        add("replace, legends with a creation", "PUT", {"legends": [(0, {"created": "2020-01-02T03:04:05.678"}), 1]}, few)
+        add("replace, a changed legend", "PUT", {"legends": [(0, {"name": "Changed", "endValue": 7.25}), 1]}, few, warm=True)
+        add("replace, other legends", "PUT", {"legends": [1, 2]}, few, warm=True)
+        add("replace, no legends", "PUT", None, few, warm=True)
+        add("replace, first legends", "PUT", few, warm=True)
+        add("replace as another user, with legends", "PUT", few, few, user="corpussuper")
+        add("patch something else, with legends", "PATCH", [put("name", f"Patched {self.uid()}")], few, warm=True)
+        add("patch nothing, with legends", "PATCH", [], few)
+        add("patch with translated legends", "PATCH", [], {"legends": [(0, {"translations": TRANSLATIONS, "code": f"L {self.uid()}"})]})
+        add("patch the legends", "PATCH", [put("legends", [2])], few, warm=True)
+        add("patch: append a legend", "PATCH", [{"op": "add", "path": "/legends/-", "value": 2}], few, warm=True)
+        add("patch: take a legend out", "PATCH", [{"op": "remove-by-id", "path": "/legends", "id": 0}], few, warm=True)
+        add("patch: remove the legends", "PATCH", [{"op": "remove", "path": "/legends"}], few)
+        add("set the sharing, with legends", "PUT", {"public": "r-------"}, few, sub="/sharing")
+        add("set the translations, with legends", "PUT", {"translations": TRANSLATIONS}, few, sub="/translations")
+        add("delete with legends", "DELETE", None, few, by="java")
+        everyone = {"sharing": {"public": "rw------", "users": {}, "userGroups": {}}}
+        add("replace without the authority to create", "PUT", few | everyone, everyone, user="corpusmanager", by="java")
+        # an update does not keep the owner
+        open_ = {"public": "r-------", "users": {}, "userGroups": {}}
+        for what, v in (("without an owner", open_), ("with an owner", open_ | {"owner": A}), ("empty", {}), ("null", None), ("only an owner", {"owner": A})):
+            add(f"replace, the sharing {what}", "PUT", {"sharing": v}, user="corpussuper")
+        add("patch: the sharing with an owner", "PATCH", [put("sharing", open_ | {"owner": A})], user="corpussuper")
+        add("patch: remove the sharing", "PATCH", [{"op": "remove", "path": "/sharing"}], user="corpussuper")
 
     def build_categories(self):
         add = self.add
@@ -421,6 +481,8 @@ TYPES = [
          handler=True, attribute="Crp0Attr004", has=("sharing", "attributes"), inverse=("indicators", "indicatorGroups"),
          members=("indicators", ["indicatorgroupmembers", "indicatorgroupid", "indicatorid"], "members",
                   ("Crp0Ind0000", "Crp0Ind0001", "Crp0Ind0002"))),
+    Type("legendSets", "maplegendset", "CrpWrLeS", {}, {"symbolizer": "circle"}, zero=("symbolizer",),
+         attribute="Crp0Attr089", never_deleted=True, has=("sharing", "attributes")),
     Type("categories", "category", "CrpWrCat", {"description": "about", "dataDimensionType": "DISAGGREGATION"},
          {"description": "else", "dataDimension": False, "dataDimensionType": "ATTRIBUTE"}, zero=("dataDimension",),
          invalid=(("dataDimensionType", "NOSUCH"), ("dataDimensionType", None), ("dataDimension", "x")),

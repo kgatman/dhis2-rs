@@ -89,6 +89,9 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .only_empty(&["fieldMask", "valueTypeOptions", "aggregationLevels"])
     .style_not_audited()
     .never_deleted(),
+    WriteType::new(LEGEND_SET, &[], &[])
+        .owner_replaced()
+        .never_deleted(),
     WriteType::new(CATEGORY, &["dataDimension"], &[])
         .true_if_absent(&["dataDimension"])
         .positions_from(1)
@@ -102,6 +105,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .never_deleted(),
 ];
 
+const LEGEND_SET: &str = "legendSet";
 const CATEGORY: &str = "category";
 const OPTION: &str = "option";
 const OPTION_SET: &str = "optionSet";
@@ -131,6 +135,8 @@ pub struct WriteType {
     style_not_audited: bool,
     /// The constructor sets `created`, and the column is updatable: replacing an object sets it anew.
     created_updatable: bool,
+    /// `setOwner` does nothing, so that an update does not keep the owner.
+    owner_replaced: bool,
     /// Properties that Rust does not write: an object that has one is Java's.
     only_empty: &'static [&'static str],
     /// No `DeletionHandler` updates the members when an object is deleted.
@@ -157,6 +163,7 @@ impl WriteType {
             references_loaded: false,
             style_not_audited: false,
             created_updatable: false,
+            owner_replaced: false,
             only_empty: &[],
             deleted_with_members: false,
             never_deleted: false,
@@ -195,6 +202,11 @@ impl WriteType {
 
     const fn style_not_audited(mut self) -> Self {
         self.style_not_audited = true;
+        self
+    }
+
+    const fn owner_replaced(mut self) -> Self {
+        self.owner_replaced = true;
         self
     }
 
@@ -510,6 +522,8 @@ const COMMON: &[&str] = &[
     "lastUpdatedBy",
     "sharing",
     "translation",
+    // of a legend set
+    "translations",
     "attributeValues",
 ];
 
@@ -556,6 +570,8 @@ struct Collection {
     element: Referenced,
     /// There is no join table: the elements refer to the object themselves (the options of a set).
     by_reference: bool,
+    /// The elements are written with the object (the legends of a set), see [`Legend`].
+    embedded: bool,
     /// The field of the element that is the other side of this collection.
     inverse: Option<&'static str>,
 }
@@ -569,6 +585,20 @@ impl Collection {
         let klass = mapped.element_class.as_deref()?;
         let field = p.field_name.as_deref()?;
         let element = Referenced::of(klass)?;
+        if mapped.table.is_none() && p.embedded_object {
+            return (klass == "org.hisp.dhis.legend.Legend").then_some(Self {
+                name: p.collection_name.as_deref()?,
+                field,
+                table: element.table,
+                key_column: mapped.key_column.as_deref()?,
+                element_column: element.id,
+                index_column: None,
+                element,
+                by_reference: true,
+                embedded: true,
+                inverse: None,
+            });
+        }
         if mapped.table.is_none() {
             let order = mapped.order_by.as_deref()?.split([' ', ',']).next()?;
             return Some(Self {
@@ -580,6 +610,7 @@ impl Collection {
                 index_column: Some(element.entity.properties.get(order)?.column.as_deref()?),
                 element,
                 by_reference: true,
+                embedded: false,
                 inverse: None,
             });
         }
@@ -598,6 +629,7 @@ impl Collection {
             index_column: mapped.index_column.as_deref(),
             element,
             by_reference: false,
+            embedded: false,
             inverse: (element.entity.properties.iter())
                 .find(|(_, m)| is_inverse(m))
                 .map(|(name, _)| name.as_str()),
@@ -789,7 +821,86 @@ struct Payload {
     translations: Vec<Value>,
     /// The uids in the collection.
     members: Vec<String>,
+    /// Those members, if they are written with the object.
+    legends: Vec<Legend>,
     attribute_values: AttributeValues,
+}
+
+/// A legend as part of its set. Java deletes all of them and writes new ones with every update.
+#[derive(Debug, Default, PartialEq)]
+struct Legend {
+    uid: String,
+    created: Option<i64>,
+    code: Option<String>,
+    name: Option<String>,
+    color: Option<String>,
+    image: Option<String>,
+    start: f64,
+    end: f64,
+    translations: Vec<Value>,
+}
+
+impl Legend {
+    fn read(raw: &RawValue) -> Result<Self, NotPorted> {
+        let bad = NotPorted("payload: legend");
+        let Members(members) = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        let mut out = Self::default();
+        let (mut start, mut end) = (None, None);
+        for (name, raw) in &members {
+            // `SchemaValidator`, with the lengths of the columns
+            let text = |max: usize| {
+                let s = string(raw)?;
+                match &s {
+                    Some(s) if s.encode_utf16().count() > max => Err(bad),
+                    _ => Ok(s),
+                }
+            };
+            let number = || {
+                number(raw).and_then(|n| (n >= f64::from(i32::MIN)).then_some(Some(n)).ok_or(bad))
+            };
+            match name.as_str() {
+                "id" => out.uid = string(raw)?.unwrap_or_default(),
+                "created" => out.created = date(raw)?,
+                "code" => out.code = text(50)?,
+                "name" => out.name = text(255)?,
+                "color" => out.color = text(255)?,
+                "image" => out.image = text(255)?,
+                "startValue" => start = number()?,
+                "endValue" => end = number()?,
+                "translations" => out.translations = translations(raw, true)?,
+                "lastUpdated" => {
+                    date(raw)?;
+                }
+                // what the API shows with a legend
+                "displayName" | "href" => {
+                    string(raw)?;
+                }
+                "attributeValues" if raw.get() == "[]" => {}
+                "access" | "sharing" if raw.get().starts_with('{') => {}
+                _ => return Err(bad),
+            }
+        }
+        if out.name.is_none() {
+            return Err(bad);
+        }
+        if out.uid.is_empty() {
+            out.uid = generate_uid();
+        }
+        if !is_valid_uid(&out.uid) {
+            return Err(bad);
+        }
+        (out.start, out.end) = (start.ok_or(bad)?, end.ok_or(bad)?);
+        Ok(out)
+    }
+}
+
+/// A JSON number: Java reads the same nearest double.
+fn number(raw: &RawValue) -> Result<f64, NotPorted> {
+    Some(raw.get())
+        .filter(|t| t.starts_with(|c: char| c == '-' || c.is_ascii_digit()))
+        .and_then(|t| t.parse().ok())
+        .filter(|n: &f64| n.is_finite())
+        .ok_or(NotPorted("payload: not a number"))
 }
 
 /// Values by the uid of the attribute (`LazyAttributeValues` sorts them so).
@@ -1127,15 +1238,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     serde_json::from_str(raw.get())
                         .map_err(|_| NotPorted("payload: not a boolean"))?,
                 ),
-                Column::Double => {
-                    // a JSON number: Java reads the same nearest double
-                    let n: f64 = Some(raw.get())
-                        .filter(|t| t.starts_with(|c: char| c == '-' || c.is_ascii_digit()))
-                        .and_then(|t| t.parse().ok())
-                        .filter(|n: &f64| n.is_finite())
-                        .ok_or(NotPorted("payload: not a number"))?;
-                    Stored::Double(n)
-                }
+                Column::Double => Stored::Double(number(raw)?),
             };
             out.values.insert(f.name, value);
             continue;
@@ -1145,6 +1248,19 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 continue;
             }
             return Err(NotPorted("payload: property"));
+        }
+        if (target.collection.as_ref()).is_some_and(|c| c.name == name && c.embedded) {
+            let bad = NotPorted("payload: collection");
+            let items: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+            out.legends = (items.iter())
+                .map(|raw| Legend::read(raw))
+                .collect::<Result<_, _>>()?;
+            out.members = out.legends.iter().map(|l| l.uid.clone()).collect();
+            let unique: std::collections::HashSet<_> = out.members.iter().collect();
+            if unique.len() < out.members.len() {
+                return Err(bad);
+            }
+            continue;
         }
         if target.collection.as_ref().is_some_and(|c| c.name == name) {
             out.members = references(raw)?;
@@ -1420,6 +1536,8 @@ async fn write_items(
         changed_members: Vec::new(),
         option_sets: Vec::new(),
         max_members: None,
+        old_legends: Vec::new(),
+        new_legends: Vec::new(),
     };
     let persisted = w.lock(uid).await?;
     w.can_update(&persisted)?;
@@ -1501,6 +1619,8 @@ async fn write(
         changed_members: Vec::new(),
         option_sets: Vec::new(),
         max_members: max_members(state, schema)?,
+        old_legends: Vec::new(),
+        new_legends: Vec::new(),
     };
     let (id, uid) = match (uid, given) {
         (None, Some(p)) => w.insert(p).await?,
@@ -1528,6 +1648,10 @@ async fn write(
     let changed_members = std::mem::take(&mut w.changed_members);
     let audited = std::mem::take(&mut w.audits);
     let option_sets = std::mem::take(&mut w.option_sets);
+    let (old_legends, new_legends) = (
+        std::mem::take(&mut w.old_legends),
+        std::mem::take(&mut w.new_legends),
+    );
     let mut audits = Vec::new();
     for entry in &audited {
         let sinks = if entry.audit_type == operation.audit_type() {
@@ -1563,6 +1687,13 @@ async fn write(
         .await;
     if let Some(c) = &target.collection {
         publish_members(invalidation, schema, c, id, &changed_members).await;
+        let element = &c.element.schema.klass;
+        for id in old_legends {
+            invalidation.publish(Change::Delete, element, id).await;
+        }
+        for id in new_legends {
+            invalidation.publish(Change::Insert, element, id).await;
+        }
     }
     for id in option_sets {
         (invalidation.publish(Change::Update, OPTION_SET_CLASS, id)).await;
@@ -1851,6 +1982,9 @@ struct Writer<'a> {
     /// The ids of the option sets an option was or is in: Java caches their options.
     option_sets: Vec<i64>,
     max_members: Option<usize>,
+    /// The ids of the legends that are gone and of those in their place.
+    old_legends: Vec<i64>,
+    new_legends: Vec<i64>,
 }
 
 impl Writer<'_> {
@@ -2058,6 +2192,8 @@ impl Writer<'_> {
             changed_members: Vec::new(),
             option_sets: Vec::new(),
             max_members: None,
+            old_legends: Vec::new(),
+            new_legends: Vec::new(),
         };
         let persisted = w.lock(set).await?;
         let state = w.state_with_attributes(&persisted).await?;
@@ -2139,8 +2275,10 @@ impl Writer<'_> {
             } else {
                 dhis_acl::DEFAULT
             };
+            let replaced = self.target.write_type.owner_replaced;
+            let current = || self.user.uid.to_string();
             dhis_acl::Sharing {
-                owner: given.owner,
+                owner: given.owner.or_else(|| replaced.then(current)),
                 public: Some(access.into()),
                 ..Default::default()
             }
@@ -2182,7 +2320,7 @@ impl Writer<'_> {
                 return Err(NotPorted("unknown user or group in sharing"));
             }
         }
-        if let Some(owner) = owner {
+        if let Some(owner) = owner.filter(|_| !self.target.write_type.owner_replaced) {
             sharing.owner = Some(owner.to_string());
         }
         Ok(sharing)
@@ -2299,7 +2437,7 @@ impl Writer<'_> {
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db)?;
-        self.set_members(id, &payload.members).await?;
+        self.store_members(id, &payload, now).await?;
         self.forget_deletion(id).await?;
         if let Some(mut set) = option_set {
             set.add(uid.clone());
@@ -2372,6 +2510,11 @@ impl Writer<'_> {
     ) -> Result<(), NotPorted> {
         let read = time::now_millis();
         self.can_update(persisted)?;
+        // `@RequiresAuthority` of `LegendSetController#putJsonObject`
+        let schema = self.target.schema;
+        if schema.singular == LEGEND_SET && !patch && !dhis_acl::can_create(self.user, schema) {
+            return Err(NotPorted("not allowed"));
+        }
         self.default_category_combo(&mut payload).await?;
         self.check_data_element(&payload, Some(persisted)).await?;
         self.check_option_set(&mut payload, Some(persisted)).await?;
@@ -2448,7 +2591,7 @@ impl Writer<'_> {
             a.add(self.target.column("created")?, created, "::timestamp")?;
         }
         self.execute_update(persisted, a).await?;
-        self.set_members(persisted.id, &payload.members).await?;
+        self.store_members(persisted.id, &payload, now).await?;
         match option_set {
             Some(set) if patch => self.raise_version(set).await,
             _ => Ok(()),
@@ -2547,11 +2690,57 @@ impl Writer<'_> {
             .ok_or(NotPorted("other elements or positions"))
     }
 
+    /// Writes the collection of a new or updated object.
+    async fn store_members(
+        &mut self,
+        id: i64,
+        payload: &Payload,
+        now: i64,
+    ) -> Result<(), NotPorted> {
+        if !self.target.collection.as_ref().is_some_and(|c| c.embedded) {
+            return self.set_members(id, &payload.members).await;
+        }
+        self.old_legends = sqlx::query_scalar(
+            "delete from maplegend where maplegendsetid = $1 returning maplegendid",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        for l in &payload.legends {
+            let new = sqlx::query_scalar(
+                "insert into maplegend (maplegendid, uid, created, lastupdated, code, name, color, \
+                 image, startvalue, endvalue, translations, maplegendsetid) values \
+                 (nextval('hibernate_sequence'), $1, $2::timestamp, $3::timestamp, $4, $5, $6, $7, \
+                 $8, $9, $10::jsonb, $11) returning maplegendid",
+            )
+            .bind(&l.uid)
+            .bind(time::format_iso_millis(l.created.unwrap_or(now)))
+            .bind(time::format_iso_millis(now))
+            .bind(&l.code)
+            .bind(&l.name)
+            .bind(&l.color)
+            .bind(&l.image)
+            .bind(l.start)
+            .bind(l.end)
+            .bind(Value::from(l.translations.clone()).to_string())
+            .bind(id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            self.new_legends.push(new);
+        }
+        Ok(())
+    }
+
     /// Makes `uids` the elements of the collection, in this order.
     async fn set_members(&mut self, id: i64, uids: &[String]) -> Result<(), NotPorted> {
         let Some(c) = &self.target.collection else {
             return Ok(());
         };
+        if c.embedded {
+            return Err(NotPorted("collection of embedded objects"));
+        }
         let new = self.resolve(c.element, uids).await?;
         if c.by_reference {
             return self.check_same_elements(c, id, &new).await;
@@ -2777,7 +2966,19 @@ impl Writer<'_> {
             })
             .collect();
         let mut object = object.join(", ");
-        if let Some(c) = &self.target.collection {
+        let collection = self.target.collection.as_ref();
+        if let Some(c) = collection.filter(|c| c.embedded) {
+            object.push_str(&format!(
+                ", '{}', (select coalesce(json_agg(json_strip_nulls(json_build_object(\
+                 'id', l.uid, 'created', to_char(l.created, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS'), \
+                 'code', l.code, 'name', l.name, 'color', l.color, 'image', l.image, \
+                 'startValue', l.startvalue, 'endValue', l.endvalue, 'translations', l.translations, \
+                 'lastUpdatedBy', l.lastupdatedby)) order by l.uid), '[]') \
+                 from maplegend l where l.maplegendsetid = e.{})",
+                c.name, self.target.id_column
+            ));
+        }
+        if let Some(c) = collection.filter(|c| !c.embedded) {
             let Referenced { table, id, uid, .. } = c.element;
             object.push_str(&format!(
                 ", '{}', (select coalesce(json_agg(json_build_object('id', x.{uid}) order by {}), '[]') \
@@ -3076,6 +3277,31 @@ mod tests {
             for f in ["uid", "created", "lastUpdated", "translations"] {
                 assert!(target.column(f).is_ok(), "{singular}: {f}");
             }
+        }
+    }
+
+    #[test]
+    fn legends() {
+        let read = |json: &str| Legend::read(&RawValue::from_string(json.into()).unwrap());
+        let l =
+            read(r#"{"id":"Crp0Lgnd001","name":"a","startValue":1,"endValue":2.5,"access":{}}"#);
+        let l = l.ok().unwrap();
+        assert_eq!((l.uid.as_str(), l.start, l.end), ("Crp0Lgnd001", 1.0, 2.5));
+        assert!(is_valid_uid(
+            &read(r#"{"name":"a","startValue":1,"endValue":2}"#)
+                .ok()
+                .unwrap()
+                .uid
+        ));
+        for bad in [
+            r#"{"startValue":1,"endValue":2}"#,
+            r#"{"name":"a","startValue":1}"#,
+            r#"{"name":"a","startValue":1,"endValue":null}"#,
+            r#"{"name":"a","startValue":-3e9,"endValue":1}"#,
+            r#"{"name":"a","startValue":1,"endValue":2,"legendSet":{"id":"Crp0LSet001"}}"#,
+            r#"{"name":"a","startValue":1,"endValue":2,"id":"x"}"#,
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
         }
     }
 

@@ -2649,3 +2649,27 @@ methods = ["POST", "DELETE"]
 path = "/api/categories/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "CategoryController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST"]
+path = "/api/legendSets"
+backend = "rust"
+note = "LegendSetController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/legendSets/{uid}"
+backend = "rust"
+note = "LegendSetController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/legendSets/{uid}/sharing"
+backend = "rust"
+note = "LegendSetController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/legendSets/{uid}/translations"
+backend = "rust"
+note = "LegendSetController#replaceTranslations"
