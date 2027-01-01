@@ -33,10 +33,10 @@ use crate::metadata_audit::{Audit, AuditType, Sinks};
 pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new("constant", &["value"], &["code", "attributeValues"]),
     WriteType::new("indicatorType", &["factor", "number"], &["code"]),
-    WriteType::new("indicatorGroup", &[], &["attributeValues"]),
-    WriteType::new("dataElementGroup", &[], &[]),
-    WriteType::new("validationRuleGroup", &[], &["code", "attributeValues"]),
-    WriteType::new("predictorGroup", &[], &["code", "attributeValues"]),
+    WriteType::new("indicatorGroup", &[], &["attributeValues"]).members_updated(),
+    WriteType::new("dataElementGroup", &[], &[]).members_updated(),
+    WriteType::new("validationRuleGroup", &[], &["code", "attributeValues"]).members_updated(),
+    WriteType::new("predictorGroup", &[], &["code", "attributeValues"]).members_updated(),
     WriteType::new("programIndicatorGroup", &[], &["code", "attributeValues"])
         .deleted_with_members(),
     WriteType::new("indicatorGroupSet", &[], &[])
@@ -143,6 +143,7 @@ const PROGRAM_INDICATOR: &str = "programIndicator";
 const BOUNDARIES: &str = "analyticsPeriodBoundaries";
 const BOUNDARY_CLASS: &str = "org.hisp.dhis.program.AnalyticsPeriodBoundary";
 const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
+const DATA_ELEMENT: &str = "dataElement";
 const PREDICTOR: &str = "predictor";
 const VALIDATION_RULE: &str = "validationRule";
 /// Of a validation rule: numbers, in a table of their own.
@@ -198,6 +199,8 @@ pub struct WriteType {
     only_empty: &'static [&'static str],
     /// No `DeletionHandler` updates the members when an object is deleted.
     deleted_with_members: bool,
+    /// A deletion handler of Java's updates each member when the object goes.
+    members_updated: bool,
     /// A `DeletionHandler` changes what no foreign key shows (`OrgUnitProfileDeletionHandler`).
     never_deleted: bool,
 }
@@ -224,6 +227,7 @@ impl WriteType {
             owner_replaced: false,
             only_empty: &[],
             deleted_with_members: false,
+            members_updated: false,
             never_deleted: false,
         }
     }
@@ -285,6 +289,11 @@ impl WriteType {
 
     const fn deleted_with_members(mut self) -> Self {
         self.deleted_with_members = true;
+        self
+    }
+
+    const fn members_updated(mut self) -> Self {
+        self.members_updated = true;
         self
     }
 
@@ -2210,6 +2219,12 @@ async fn write(
         .await;
     if let Some(c) = &target.collection {
         publish_members(invalidation, schema, c, id, &changed_members).await;
+        if operation == Operation::Delete && target.write_type.members_updated {
+            for member in &changed_members {
+                let element = &c.element.schema.klass;
+                (invalidation.publish(Change::Update, element, *member)).await;
+            }
+        }
         let element = &c.element.schema.klass;
         for id in old_legends {
             invalidation.publish(Change::Delete, element, id).await;
@@ -2388,6 +2403,8 @@ struct ObjectState {
     members: Option<Vec<String>>,
     /// Of the period boundaries, which Java loads together with the members.
     boundaries: Vec<String>,
+    /// Of the collections, Java has loaded the members only.
+    only_members: bool,
     /// How many organisation unit levels, loaded with the members too.
     levels: usize,
     /// When only the sharing changes, Java has the period type's id to show.
@@ -2439,7 +2456,7 @@ impl ObjectState {
         if target.has("sharing") {
             data.insert("sharing".into(), sharing_json(&self.sharing).to_string());
         }
-        if self.members.is_some() {
+        if self.members.is_some() && !self.only_members {
             // `clearEmbeddedObjects` has emptied them
             for name in &target.embedded {
                 data.insert(name.to_string(), "[]".into());
@@ -2708,6 +2725,27 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
+    /// A writer of another type in the same transaction.
+    fn of<'b>(&'b mut self, target: &'b Target) -> Writer<'b> {
+        Writer {
+            tx: &mut *self.tx,
+            target,
+            user: self.user,
+            username: self.username,
+            audited: self.audited,
+            audits: Vec::new(),
+            changed_members: Vec::new(),
+            option_sets: Vec::new(),
+            boundaries: Vec::new(),
+            programs: Vec::new(),
+            max_members: None,
+            option_combo_limits: None,
+            option_combos: Vec::new(),
+            old_legends: Vec::new(),
+            new_legends: Vec::new(),
+        }
+    }
+
     fn audit(&mut self, audit_type: AuditType, state: ObjectState) {
         let object = state.clone();
         self.audits.push(Entry::new(audit_type, state, &object));
@@ -2715,6 +2753,15 @@ impl Writer<'_> {
 
     /// `getEntity`: the object, if the user can read it; locked until the transaction ends.
     async fn lock(&mut self, uid: &str) -> Result<Persisted, NotPorted> {
+        let persisted = self.lock_unchecked(uid).await?;
+        if !dhis_acl::can_read(self.user, self.target.schema, &persisted.sharing) {
+            return Err(NotPorted("object not found"));
+        }
+        Ok(persisted)
+    }
+
+    /// [`Self::lock`], whoever may read the object.
+    async fn lock_unchecked(&mut self, uid: &str) -> Result<Persisted, NotPorted> {
         let optional = |field| match self.target.optional_column(field) {
             Some(column) => format!("e.{column}"),
             None => "null".into(),
@@ -2736,9 +2783,6 @@ impl Writer<'_> {
         let (id, sharing, creator) = row.ok_or(NotPorted("object not found"))?;
         self.check_only_empty(id).await?;
         let sharing = acl_sharing(sharing.as_deref()).ok_or(NotPorted("sharing"))?;
-        if !dhis_acl::can_read(self.user, self.target.schema, &sharing) {
-            return Err(NotPorted("object not found"));
-        }
         Ok(Persisted {
             id,
             sharing,
@@ -2822,7 +2866,7 @@ impl Writer<'_> {
         payload: &Payload,
         persisted: Option<&Persisted>,
     ) -> Result<(), NotPorted> {
-        if self.target.schema.singular != "dataElement" {
+        if self.target.schema.singular != DATA_ELEMENT {
             return Ok(());
         }
         let Some(Stored::Text(Some(value_type))) = payload.values.get("valueType") else {
@@ -2919,23 +2963,7 @@ impl Writer<'_> {
         };
         let schema = registered::by_singular(OPTION_SET).ok_or(NotPorted("type"))?;
         let target = Arc::new(Target::of(schema)?);
-        let mut w = Writer {
-            tx: &mut *self.tx,
-            target: &target,
-            user: self.user,
-            username: self.username,
-            audited: self.audited,
-            audits: Vec::new(),
-            changed_members: Vec::new(),
-            option_sets: Vec::new(),
-            boundaries: Vec::new(),
-            programs: Vec::new(),
-            max_members: None,
-            option_combo_limits: None,
-            option_combos: Vec::new(),
-            old_legends: Vec::new(),
-            new_legends: Vec::new(),
-        };
+        let mut w = self.of(&target);
         let persisted = w.lock(set).await?;
         let state = w.state_with_attributes(&persisted).await?;
         if state.values.get("valueType") == Some(&Stored::Text(Some("MULTI_TEXT".into()))) {
@@ -3145,6 +3173,7 @@ impl Writer<'_> {
         let created = time::format_iso_millis(payload.created.unwrap_or(created));
         if self.audited {
             let state = ObjectState {
+                only_members: false,
                 values: payload.values.clone(),
                 sharing: sharing.clone(),
                 translations: Vec::new(),
@@ -3301,6 +3330,7 @@ impl Writer<'_> {
         if self.audited {
             let mut before = self.state(persisted).await?;
             let after = ObjectState {
+                only_members: false,
                 values: payload.values.clone(),
                 sharing: sharing.clone(),
                 translations: payload.translations.clone(),
@@ -4072,7 +4102,10 @@ impl Writer<'_> {
                 .fetch_all(&mut *self.tx)
                 .await
                 .map_err(db)?;
-            if !self.changed_members.is_empty() && !self.target.write_type.deleted_with_members {
+            if self.changed_members.is_empty() || self.target.write_type.deleted_with_members {
+            } else if self.target.write_type.members_updated {
+                self.update_members(c).await?;
+            } else {
                 return Err(NotPorted("deletion: has members"));
             }
         }
@@ -4093,6 +4126,107 @@ impl Writer<'_> {
         );
         sqlx::query(AssertSqlSafe(sql))
             .bind(persisted.id)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        Ok(())
+    }
+
+    /// What the deletion handlers of Java do with the members of a group that goes: each has been
+    /// updated now and by the user, who has to be allowed to.
+    async fn update_members(&mut self, c: &Collection) -> Result<(), NotPorted> {
+        let target = Arc::new(Target::of(c.element.schema)?);
+        let data_element = target.schema.singular == DATA_ELEMENT;
+        let ids = self.changed_members.clone();
+        if target.has("sharing") {
+            // `HibernateIdentifiableObjectStore#update` refuses what the user may not update
+            let sql = format!(
+                "select {}::text from {} where {id} = any($1) order by {id} for update",
+                target.column("sharing")?,
+                target.table,
+                id = target.id_column
+            );
+            let all: Vec<Option<String>> = sqlx::query_scalar(AssertSqlSafe(sql))
+                .bind(&ids)
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            for sharing in all {
+                let sharing = acl_sharing(sharing.as_deref()).ok_or(NotPorted("sharing"))?;
+                if sharing.owner.is_none() {
+                    // it would get one
+                    return Err(NotPorted("deletion: member without an owner"));
+                }
+                if target.schema.shareable
+                    && !dhis_acl::can_update(self.user, target.schema, &sharing)
+                {
+                    return Err(NotPorted("not allowed"));
+                }
+            }
+        }
+        if data_element && self.audited {
+            let sql = "select exists(select from dataelement \
+                       where dataelementid = any($1) and optionsetid is not null)";
+            let option_set: bool = sqlx::query_scalar(sql)
+                .bind(&ids)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            if option_set {
+                // Java fails to audit the member, an error 500 after the deletion
+                return Err(NotPorted("deletion: member with an option set"));
+            }
+        }
+        let user_id = self.user_id().await?;
+        let now = time::format_iso_millis(time::now_millis());
+        let mut audits = Vec::new();
+        if self.audited {
+            let sql = format!(
+                "select {} from {} where {} = any($1) order by {}",
+                c.element.uid, c.element.table, c.element.id, c.element.id
+            );
+            let uids: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+                .bind(&ids)
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            let mut w = self.of(&target);
+            for uid in uids {
+                let persisted = w.lock_unchecked(&uid).await?;
+                let mut state = w.state_with_attributes(&persisted).await?;
+                state.last_updated = Some(now.clone());
+                state.last_updated_by = w.last_updated_by();
+                if (target.collection.as_ref()).is_none_or(|c| c.index_column.is_none()) {
+                    // the organisation unit levels are not loaded, unlike a list of legend sets
+                    state.members = None;
+                }
+                state.only_members = true;
+                if data_element {
+                    // of what it refers to, only the default category combo is loaded
+                    for f in target.fields.iter().filter(|f| f.reference.is_some()) {
+                        if !w.is_default(f.property, state.values.get(f.name)).await? {
+                            state.values.insert(f.name, Stored::Reference(None));
+                        }
+                    }
+                }
+                let object = state.clone();
+                let mut entry = Entry::new(AuditType::Update, state, &object);
+                entry.of = Some((target.clone(), uid));
+                audits.push(entry);
+            }
+        }
+        self.audits.append(&mut audits);
+        let sql = format!(
+            "update {} set {} = $2::timestamp, {} = $3 where {} = any($1)",
+            target.table,
+            target.column("lastUpdated")?,
+            target.column("lastUpdatedBy")?,
+            target.id_column
+        );
+        sqlx::query(AssertSqlSafe(sql))
+            .bind(&ids)
+            .bind(now)
+            .bind(user_id)
             .execute(&mut *self.tx)
             .await
             .map_err(db)?;
@@ -4153,6 +4287,7 @@ impl Writer<'_> {
         }
         let boundaries = stored.boundary_uids();
         Ok(ObjectState {
+            only_members: false,
             boundaries,
             levels: stored.levels.len(),
             period_type: None,

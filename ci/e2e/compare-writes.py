@@ -125,6 +125,9 @@ def row(s, uid):
             order += ", optionvalueid"
         r["members"] = json.loads(sql(
             f"select coalesce(json_agg({element} order by {order}), '[]') from {table} where {where}"))
+        if s.get("method") == "DELETE" and s.get("others"):  # created for this scenario, each time anew
+            other = s["others"][0]["table"]
+            r["members"] = [sql(f"select uid from {other} where {other}id = {m}") for m in r["members"]]
         if index:
             r["positions"] = sql(f"select string_agg({index[0]}::text, ',' order by {index[0]}) from {table} where {where}")
     return r
@@ -342,7 +345,7 @@ def run(s, send):
     deleted = cleanup == 200
     if audit_log:
         last = "DELETE" if deleted or s["method"] == "DELETE" and out["row"] is None else None
-        if status == 404:
+        if status == 404 or status == 500 and not deleted:  # Java fails to audit a deletion
             last = None
         out["audits"] = audits(s, target, started, last)
         if made_up:
@@ -486,7 +489,7 @@ assert scenarios, "no scenarios"
 assert len({s["uid"] for s in scenarios}) == len(scenarios), "a uid is used twice"
 copy_objects()
 create_attributes()
-create_editor({s["type"] for s in scenarios})
+create_editor({o["type"] for s in scenarios for o in [s, *s.get("others", [])]})
 failed = 0
 # those with the same `by turns` share something: one after the other, in one thread
 lanes = collections.defaultdict(list)
