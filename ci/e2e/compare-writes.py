@@ -24,7 +24,7 @@ Scenarios run side by side, so each needs a uid and names of its own.
 
 `warm` lets Java read (and cache) the object and the list before the write.
 """
-import base64, contextlib, datetime, difflib, glob, gzip, http.client, json, os, re, subprocess, sys, threading, time
+import base64, contextlib, datetime, difflib, glob, gzip, http.client, json, os, random, re, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
@@ -37,7 +37,18 @@ NEIGHBOURS = "Crp0Cnst001,Crp0Cnst002"
 IGNORED_HEADERS = {"date", "set-cookie", "transfer-encoding", "connection", "keep-alive"}
 
 
-def request(base, method, path, body=None, user="admin", headers=None):
+def request(*args):
+    """Scenarios running at the same time share members, which Java's deletions update one by one in
+    no particular order. What ends in a deadlock has changed nothing and can be sent again."""
+    for _ in range(10):
+        answer = send_request(*args)
+        if answer[0] != 409 or "deadlock detected" not in answer[2]:
+            break
+        time.sleep(random.uniform(0.1, 0.5))
+    return answer
+
+
+def send_request(base, method, path, body=None, user="admin", headers=None):
     c = http.client.HTTPConnection(base.hostname, base.port, timeout=60)
     login = base64.b64encode(f"{user}:{PASSWORDS.get(user, 'Corpus123!')}".encode()).decode()
     h = {"Host": "localhost", "Authorization": "Basic " + login, "Accept": "application/json"}
@@ -64,13 +75,15 @@ def fallbacks(since):
     return [m[1] for l in lines if (m := re.search(r'fallback to Java.*reason="?([^"]*)', l))]
 
 
-def fresh(text, started):
-    """Database ids and times of this run, replaced by what has to hold for them."""
+def fresh(text, prepared, started):
+    """Times of this run, replaced by what they belong to: creating the given object, or the write
+    that is compared. However long a slow machine takes for either."""
     def when(m):
         t = datetime.datetime.fromisoformat(m[0]).replace(tzinfo=datetime.timezone.utc).timestamp()
-        return "<now>" if started - 2 <= t <= time.time() + 2 else m[0]
-    text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d([.,]\d+)?", when, text)
-    return text
+        if t > time.time() + 2 or t < prepared - 0.01:
+            return m[0]
+        return "<now>" if t >= started - 0.002 else "<given>"
+    return re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d([.,]\d+)?", when, text)
 
 
 def row(s, uid):
@@ -124,6 +137,12 @@ def audits(s, uid, started, last):
         # a PUT's audit shows a `created` of its own
         entry["created = lastUpdated"] = entry["created"] == entry["lastUpdated"]
     return {"rows": rows, "lines": lines}
+
+
+def recorded_deletion(uid):
+    """What /api/deletedObjects lists."""
+    text = sql(f"select to_jsonb(d) - 'deletedobjectid' from deletedobject d where uid = '{uid}'")
+    return json.loads(text) if text else None
 
 
 def seen_by_java(s, uid):
@@ -185,14 +204,14 @@ def run(s, send):
         pass
     target = generated or uid
     out = {"status": status, "headers": headers, "body": text, "row": row(s, target),
-           "java": seen_by_java(s, target)}
+           "deletion": recorded_deletion(target), "java": seen_by_java(s, target)}
     deleted = request(java, "DELETE", f"/api/{s['type']}/{target}")[0] == 200
     if audit_log:
         last = "DELETE" if deleted or s["method"] == "DELETE" and out["row"] is None else None
         if status == 404:
             last = None
         out["audits"] = audits(s, target, started, last)
-    out = fresh(json.dumps(out, sort_keys=True, indent=1), started)
+    out = fresh(json.dumps(out, sort_keys=True, indent=1), prepared, started)
     return out.replace(target, "<uid>") if generated else out
 
 
