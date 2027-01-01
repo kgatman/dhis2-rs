@@ -31,6 +31,5 @@ announcement removed and the owner of an update left out, 15 of the 88 scenarios
 
 ## Consequences
 
-- Browsers send `Origin` with every write, and the gateway leaves requests with an origin to Java: for
-  now only other clients (scripts, integrations) get Rust's writes.
+- Browsers send `Origin` with every write; those from the server's own pages are served (ADR 0004).
 - With the default audit settings Rust needs write access to Java's log directory (ADR 0012).

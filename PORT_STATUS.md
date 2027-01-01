@@ -509,7 +509,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   or international entry in the CORS allowlist and `csp.enabled`, **every** request goes to Java
   (the public suffix list is not reproduced).
 - Java's new `CrossOriginRequestFilter` rejects origins that are not allowed; requests with an
-  `Origin` go to Java (ADR 0004). Its `Sec-Fetch-Site` rule and `CrossOriginGetGuard` concern
+  `Origin` other than the server's own go to Java (ADR 0004). Its `Sec-Fetch-Site` rule and `CrossOriginGetGuard` concern
   methods and handlers that Rust does not serve: check both when porting writes, `routes/run`,
   `maintenance` or two-factor endpoints.
 - The Java server is now an executable WAR, and its image is built from `docker/image` (e2e.yml,
@@ -666,10 +666,10 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - `POST`, `PUT`, `PATCH` (members of the object itself) and `DELETE` of one object, `PUT` of its
   `/sharing` and `/translations` (`metadata_object/write.rs`), driven by the captured schema;
   `WRITE_TYPES` lists the enabled types. Rust takes only what will succeed (ADR 0011).
-- Off unless `dhis.conf` has the settings of ADR 0010. Also Java's: requests with an `Origin` (all
-  browser writes), metadata audits Rust cannot write (ADR 0012), event hooks, import
-  parameters that change something, attribute values.
-- `ci/e2e/compare-writes.sh`: 145 scenarios (`corpus/writes/`), each once with Java and once through the
+- Off unless `dhis.conf` has the settings of ADR 0010. Also Java's: requests from another origin,
+  metadata audits Rust cannot write (ADR 0012), event hooks, import parameters that change something,
+  attribute values.
+- `ci/e2e/compare-writes.sh`: 162 scenarios (`corpus/writes/`), each once with Java and once through the
   gateway: answer, row, and what Java then returns.
 - Findings: `PUT` always makes the creator the owner, whatever the payload says; sharing without
   `public` is reset as a whole; an absent `value` is stored as 0; `/sharing`
@@ -679,8 +679,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 ## Next tasks (session 4)
 
 1. The remaining generic metadata types.
-2. Writing metadata: same-origin browser requests, then
-   further types.
+2. Writing metadata: further types, attribute values.
 
 ## Earlier next-tasks (session 3, done)
 
