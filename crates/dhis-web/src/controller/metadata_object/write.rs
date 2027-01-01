@@ -467,6 +467,12 @@ impl Target {
         (self.entity.properties.get(field)).and_then(|m| m.column.as_deref())
     }
 
+    /// Without the package, as `deletedobject` has it.
+    fn short_klass(&self) -> &'static str {
+        let klass = self.schema.klass.as_str();
+        klass.rsplit('.').next().unwrap_or(klass)
+    }
+
     fn has(&self, field: &str) -> bool {
         self.optional_column(field).is_some()
     }
@@ -1082,6 +1088,7 @@ async fn write(
         tx: &mut tx,
         target: &target,
         user: &acl_user,
+        username: &identity.username,
         audited: sinks.is_some() || update_sinks.is_some(),
         audits: Vec::new(),
         changed_members: Vec::new(),
@@ -1311,6 +1318,7 @@ struct Writer<'a> {
     tx: &'a mut PgConnection,
     target: &'a Target,
     user: &'a dhis_acl::User<'a>,
+    username: &'a str,
     /// Whether what is written has to be audited.
     audited: bool,
     /// What to audit, in this order.
@@ -1533,7 +1541,60 @@ impl Writer<'_> {
             .await
             .map_err(db)?;
         self.set_members(id, &payload.members).await?;
+        self.forget_deletion(id).await?;
         Ok((id, uid))
+    }
+
+    /// `DeletedObjectPostInsertEventListener`: what is there again is no longer listed by
+    /// `/api/deletedObjects`. It also looks for the uid among the codes if the object has a code.
+    async fn forget_deletion(&mut self, id: i64) -> Result<(), NotPorted> {
+        let by_code = match self.target.optional_column("code") {
+            Some(code) => format!(
+                " or (t.{code} <> '' and d.code = t.{})",
+                self.target.column("uid")?
+            ),
+            None => String::new(),
+        };
+        let sql = format!(
+            "delete from deletedobject d using {} t \
+             where t.{} = $1 and d.klass = $2 and (d.uid = t.{}{by_code})",
+            self.target.table,
+            self.target.id_column,
+            self.target.column("uid")?
+        );
+        sqlx::query(AssertSqlSafe(sql))
+            .bind(id)
+            .bind(self.target.short_klass())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        Ok(())
+    }
+
+    /// `DeletedObjectPostDeleteEventListener`, before the object goes. Java only logs it if the uid
+    /// is listed already.
+    async fn record_deletion(&mut self, id: i64) -> Result<(), NotPorted> {
+        let code = match self.target.optional_column("code") {
+            Some(code) => format!("nullif({code}, '')"),
+            None => "null".into(),
+        };
+        let sql = format!(
+            "insert into deletedobject (deletedobjectid, klass, uid, code, deleted_at, deleted_by) \
+             select nextval('deletedobject_sequence'), $2, {}, {code}, $3::timestamp, $4 \
+             from {} where {} = $1 on conflict do nothing",
+            self.target.column("uid")?,
+            self.target.table,
+            self.target.id_column
+        );
+        sqlx::query(AssertSqlSafe(sql))
+            .bind(id)
+            .bind(self.target.short_klass())
+            .bind(time::format_iso_millis(time::now_millis()))
+            .bind(self.username)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        Ok(())
     }
 
     /// `handleUpdates` with `IdentifiableObjectBundleHook#preUpdate` and `DefaultMetadataMergeService`:
@@ -1775,6 +1836,7 @@ impl Writer<'_> {
             }
             self.audit(AuditType::Delete, state);
         }
+        self.record_deletion(persisted.id).await?;
         let sql = format!(
             "delete from {} where {} = $1",
             self.target.table, self.target.id_column
