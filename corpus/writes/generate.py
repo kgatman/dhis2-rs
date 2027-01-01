@@ -105,7 +105,8 @@ class Type:
         add("create as corpusmanager", "POST", user="corpusmanager", by="rust" if self.free else "java")
         add("create without a name", "POST", {"name": "-"}, by="java")
         add("create with attribute values", "POST",
-            {"attributeValues": [{"attribute": {"id": "Crp0Attr001"}, "value": "v"}]}, by="java")
+            {"attributeValues": [{"attribute": {"id": "Crp0Attr001"}, "value": "v"}]},
+            by="rust" if self.name == "dataElements" else "java")
         add("replace", "PUT", self.others | {"name": f"Other {self.uid()}"} | code(), code(), warm=True)
         add("replace with the same", "PUT")
         add("replace with the same and translations", "PUT", {"translations": TRANSLATIONS})
@@ -137,7 +138,43 @@ class Type:
             self.build_members()
         if self.attribute:
             self.build_attributes()
+        if self.name == "dataElements":
+            self.build_data_elements()
         return self.scenarios
+
+    def build_data_elements(self):
+        add, options = self.add, {"valueType": "TEXT", "aggregationType": "NONE", "optionSet": {"id": "Crp0OSet001"}}
+        add("create with an option set", "POST", options | {"commentOptionSet": {"id": "Crp0OSet002"}})
+        add("create with an option set of another value type", "POST", options | {"valueType": "NUMBER"}, by="java")
+        add("create with several options", "POST", options | {"valueType": "MULTI_TEXT"}, by="java")
+        add("create for the tracker", "POST", {"domainType": "TRACKER", "categoryCombo": None})
+        for name, value in (("categoryCombo", {"id": "Crp0CCmb001"}), ("aggregationLevels", []), ("fieldMask", None),
+                            ("valueTypeOptions", None), ("dataSetElements", [])):
+            add(f"create with {name} {json.dumps(value)}", "POST", {name: value})
+        for name, value in (("aggregationLevels", [2]), ("fieldMask", "###"), ("categoryCombo", {"id": "Crp0Nosuch1"})):
+            add(f"create with {name} {json.dumps(value)}", "POST", {name: value}, by="java")
+            if name != "categoryCombo":
+                add(f"replace, {name} stored", "PUT", None, {name: value}, by="java")
+                add(f"patch the name, {name} stored", "PATCH", [put("name", f"Patched {self.uid()}")], {name: value}, by="java")
+                add(f"set the translations, {name} stored", "PUT", {"translations": TRANSLATIONS}, {name: value},
+                    sub="/translations", by="java")
+        add("replace, another value type", "PUT", {"valueType": "INTEGER"}, by="java")
+        add("patch the value type", "PATCH", [put("valueType", "INTEGER")], by="java")
+        add("replace with an option set", "PUT", options, options | {"optionSet": "-"}, warm=True)
+        add("replace without the option set", "PUT", options | {"optionSet": "-"}, options, warm=True)
+        add("replace with another option set", "PUT", options | {"optionSet": {"id": "Crp0OSet002"}}, options, warm=True)
+        add("replace without the category combo", "PUT", None, {"categoryCombo": {"id": "Crp0CCmb001"}}, warm=True)
+        add("patch the option set", "PATCH", [put("optionSet", {"id": "Crp0OSet002"})], options, warm=True)
+        add("patch removes the option set", "PATCH", [{"op": "remove", "path": "/optionSet"}], options, warm=True)
+        add("set the sharing, with an option set", "PUT", {"public": "r-------"}, options, sub="/sharing")
+        add("set the translations, with an option set", "PUT", {"translations": TRANSLATIONS}, options, sub="/translations")
+        # the data set is the same for all
+        in_data_set = lambda: {"by turns": True, "sql": [
+            "insert into datasetelement (datasetelementid, datasetid, dataelementid) select nextval('hibernate_sequence'), "
+            f"(select min(datasetid) from dataset), dataelementid from dataelement where uid = '{self.uid()}'"]}
+        add("replace, in a data set", "PUT", {"description": "else"}, **in_data_set())
+        add("patch, in a data set", "PATCH", [put("description", "else")], **in_data_set())
+        add("set the sharing, in a data set", "PUT", {"public": "r-------"}, sub="/sharing", **in_data_set())
 
     def build_attributes(self):
         add = self.add
@@ -268,6 +305,16 @@ TYPES = [
          handler=True, attribute="Crp0Attr004", has=("sharing", "attributes"), inverse=("indicators", "indicatorGroups"),
          members=("indicators", ["indicatorgroupmembers", "indicatorgroupid", "indicatorid"], "members",
                   ("Crp0Ind0000", "Crp0Ind0001", "Crp0Ind0002"))),
+    Type("dataElements", "dataelement", "CrpWrDaE",
+         {"domainType": "AGGREGATE", "valueType": "NUMBER", "aggregationType": "SUM"},
+         {"aggregationType": "AVERAGE_SUM_ORG_UNIT", "zeroIsSignificant": True, "url": "https://x/y", "formName": "form",
+          "description": "about", "style": {"color": "#fff"}, "domainType": "TRACKER"},
+         invalid=[("valueType", None), ("valueType", "NUMBERS"), ("domainType", "-"), ("aggregationType", "sum"),
+                  ("url", "ftp://x"), ("valueTypeOptions", {"versionNo": 1})],
+         zero=("zeroIsSignificant", "style", "url", "formName"), never_deleted=True, attribute="Crp0Attr097",
+         has=("sharing", "attributes", "shortName"),
+         members=("legendSets", ["dataelementlegendsets", "dataelementid", "legendsetid", "sort_order"], "legendSets",
+                  ("Crp0LSet001", "Crp0LSet002", "Crp0LSet003"))),
     Type("categoryOptions", "categoryoption", "CrpWrCaO", {"startDate": "2020-01-02T00:00:00.000"},
          {"startDate": "2019-12-31", "endDate": "2024-02-29T00:00:00.000", "formName": "form", "description": "about",
           "style": {"icon": "star"}},

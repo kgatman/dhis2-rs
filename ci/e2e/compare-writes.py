@@ -294,7 +294,8 @@ def create_attributes():
             ("Crp0Attr093", "BOOLEAN", False, "indicatorGroup", "rw------"),
             ("Crp0Attr094", "DATE", False, "indicatorGroup", "rw------"),
             ("Crp0Attr095", "TEXT", False, "indicator", "--------"),
-            ("Crp0Attr096", "TEXT", False, "categoryOption", "--------")):
+            ("Crp0Attr096", "TEXT", False, "categoryOption", "--------"),
+            ("Crp0Attr097", "TEXT", False, "dataElement", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,
             f"{of}Attribute": True, "sharing": {"public": public}})
