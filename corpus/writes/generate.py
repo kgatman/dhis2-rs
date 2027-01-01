@@ -199,6 +199,8 @@ class Type:
             add("replace, a style and the type", "PUT", other, style, by="java")
             add("patch the type", "PATCH", [put("indicatorType", other["indicatorType"])])
             add("patch the type, with a style", "PATCH", [put("indicatorType", other["indicatorType"])], style, by="java")
+        if self.name == "validationRules":
+            self.build_validation_rules()
         if self.name == "programIndicators":
             self.build_program_indicators()
         if self.name == "reports":
@@ -227,6 +229,41 @@ class Type:
         if self.name == "optionSets":
             self.build_option_sets()
         return self.scenarios
+
+    def build_validation_rules(self):
+        """Java writes both expressions anew with each update."""
+        levels = ["validationruleorganisationunitlevels", "validationruleid", "organisationunitlevel"]
+        add = lambda *args, **more: self.add(*args, **{"members table": levels} | more)
+        side = lambda e="2", **v: {"expression": e, "description": "d"} | v
+        french = [{"locale": "fr", "property": "DESCRIPTION", "value": "Gauche"}]
+        two = {"organisationUnitLevels": [1, 2]}
+        add("create with levels", "POST", two)
+        add("create with a level twice", "POST", {"organisationUnitLevels": [3, 1, 3]})
+        add("create with empty sides", "POST", {"leftSide": {}, "rightSide": {}})
+        add("create with equal sides", "POST", {"leftSide": side(), "rightSide": side()})
+        add("create with a full side", "POST", {"leftSide": side(slidingWindow=None, missingValueStrategy="NEVER_SKIP", translations=french,
+                                                                displayDescription="x")})
+        add("create with a short name", "POST", {"shortName": f"S {self.uid()}"})
+        add("create with a side with an id", "POST", {"leftSide": side(id=1)}, by="java")
+        add("replace, a side", "PUT", {"leftSide": side()}, warm=True)
+        add("replace, the same", "PUT", None, None, warm=True)
+        add("replace, the same levels", "PUT", two, two, warm=True)
+        add("replace, other levels", "PUT", {"organisationUnitLevels": [2, 4]}, two, warm=True)
+        add("replace, no levels", "PUT", None, two, warm=True)
+        add("replace, first levels", "PUT", two, warm=True)
+        add("replace with translations", "PUT", {"translations": TRANSLATIONS, "leftSide": side(translations=french)}, two)
+        add("patch the operator", "PATCH", [put("operator", "less_than")], two | {"leftSide": side(translations=french)}, warm=True)
+        add("patch nothing, with levels", "PATCH", [], two)
+        add("patch a side", "PATCH", [put("rightSide", side("3", slidingWindow=True))], warm=True)
+        add("patch the period type", "PATCH", [put("periodType", "Yearly")])
+        add("patch the levels", "PATCH", [put("organisationUnitLevels", [5])], two, warm=True)
+        add("patch: remove the levels", "PATCH", [{"op": "remove", "path": "/organisationUnitLevels"}], two)
+        add("set the sharing, with levels", "PUT", {"public": "r-------"}, two, sub="/sharing", warm=True)
+        add("set the same sharing, with levels", "PUT", {"public": "rw------"}, two, sub="/sharing")
+        add("set the translations, with levels", "PUT", {"translations": TRANSLATIONS}, two, sub="/translations", warm=True)
+        add("access control, with levels", "POST", {"object": {"publicAccess": "r-------"}}, two,
+            path=f"/api/sharing?type=validationRule&id={self.uid()}")
+        add("delete with levels", "DELETE", None, two, by="java")
 
     def build_program_indicators(self):
         """Java writes all period boundaries anew with each update, as it does with legends."""
@@ -722,6 +759,18 @@ TYPES = [
          has=("sharing", "attributes", "shortName"),
          members=("legendSets", ["programindicatorlegendsets", "programindicatorid", "legendsetid", "sort_order"], "legendSets",
                   ("Crp0LSet001", "Crp0LSet002", "Crp0LSet003"))),
+    Type("validationRules", "validationrule", "CrpWrVRu",
+         {"operator": "equal_to", "periodType": "Monthly", "leftSide": {"expression": "#{Crp0DEl0000}", "description": "Left"},
+          "rightSide": {"expression": "10", "description": "Right"}},
+         {"operator": "compulsory_pair", "periodType": "Weekly", "importance": "HIGH", "skipFormValidation": True,
+          "description": "about", "instruction": "do", "organisationUnitLevels": [3, 1],
+          "leftSide": {"expression": "#{nosuch", "description": "L", "slidingWindow": True, "missingValueStrategy": "NEVER_SKIP"},
+          "rightSide": {"expression": "1", "missingValueStrategy": "SKIP_IF_ANY_VALUE_MISSING"}},
+         invalid=[("operator", None), ("operator", "nosuch"), ("importance", "high"), ("periodType", None), ("periodType", "Nosuch"),
+                  ("leftSide", None), ("rightSide", "x"), ("leftSide", {"missingValueStrategy": None}), ("leftSide", {"slidingWindow": "x"}),
+                  ("rightSide", {"description": "x" * 256}), ("organisationUnitLevels", ["x"]), ("organisationUnitLevels", None)],
+         zero=("importance", "skipFormValidation", "instruction"), never_deleted=True, attribute="Crp0Attr086",
+         has=("sharing", "attributes")),
     Type("reports", "report", "CrpWrRep", {"type": "HTML", "designContent": "<b>a</b>", "cacheStrategy": "NO_CACHE",
           "reportParams": {"reportingPeriod": True, "organisationUnit": False}, "relativePeriods": {"thisYear": True, "last3Months": True}},
          {"designContent": "<i>b</i>", "cacheStrategy": "CACHE_1_HOUR", "visualization": {"id": "Crp0Visu001"},

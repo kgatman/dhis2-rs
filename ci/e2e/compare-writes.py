@@ -108,6 +108,9 @@ def row(s, uid):
         r["optionsetid"] = sql(f"select uid from optionset where optionsetid = {r['optionsetid']}")
     if isinstance(r.get("translations"), list):  # a set
         r["translations"].sort(key=json.dumps)
+    for side in ("leftexpressionid", "rightexpressionid"):  # an expression belongs to one rule
+        if side in r:
+            r[side] = json.loads(sql(f"select to_jsonb(e) - 'expressionid' from expression e where expressionid = {r[side]}"))
     if "members table" in s:  # [table, key column, element column, index column]
         table, key, element, *index = s["members table"]
         where = f"{key} = (select {s.get('id column', key)} from {s['table']} where uid = '{uid}')"
@@ -151,6 +154,10 @@ def audits(s, uid, started, last):
             # the members of `attributes` and `data` are in the order of a hash map
             lines.append({"members": list(entry), **entry})
     for entry in [r["data"] for r in rows] + [l["data"] for l in lines]:
+        for side, column in (("leftSide", "leftexpressionid"), ("rightSide", "rightexpressionid")):
+            if isinstance(entry.get(side), dict) and set(entry[side]) == {"id"}:
+                now = sql(f"select {column} from validationrule where uid = '{uid}'")
+                entry[side]["id"] = "its present row" if str(entry[side]["id"]) == now else "another row"
         entry.get("translations", []).sort(key=json.dumps)
         for name, value in entry.items():
             if name in s.get("sets", []):
@@ -195,6 +202,10 @@ def seen_by_java(s, uid, made_up=None):
                     legend_set["legends"].sort(key=lambda v: (v.get("name", ""), v["id"]))
                     if s.get("random ids"):
                         made_up.extend(v["id"] for v in legend_set["legends"] if v["id"] not in made_up)
+            for rule in (body, *body.get("validationRules", [])):
+                if all(isinstance(v, int) for v in rule.get("organisationUnitLevels", [])):
+                    # a set: Java lists 2, 4 when it has just read them and 4, 2 from its cache
+                    rule.get("organisationUnitLevels", []).sort()
             for indicator in (body, *body.get("programIndicators", [])):
                 boundaries = indicator.get("analyticsPeriodBoundaries", [])
                 time_of = ("boundaryTarget", "analyticsPeriodBoundaryType", "offsetPeriodType", "offsetPeriods")
@@ -305,6 +316,10 @@ def run(s, send):
     target = generated or uid
     made_up = []
     out = {"status": status, "headers": headers, "body": text, "row": row(s, target),
+           # of the types that have expressions: those that belong to nothing any more
+           "left over": s["type"] == "validationRules" and sql(
+               "select count(*) from expression where expressionid not in (select unnest(array[leftexpressionid, rightexpressionid]) "
+               "from validationrule union select unnest(array[generatorexpressionid, coalesce(skiptestexpressionid, 0)]) from predictor)"),
            "deletion": recorded_deletion(target), "java": seen_by_java(s, target, made_up)}
     if audit_log and others:
         audits(s, target, started, s.get("audited"))
@@ -431,6 +446,7 @@ def create_attributes():
             ("Crp0Attr090", "TEXT", False, "category", "--------"),
             ("Crp0Attr088", "TEXT", False, "sqlView", "--------"),
             ("Crp0Attr087", "TEXT", False, "programIndicator", "--------"),
+            ("Crp0Attr086", "TEXT", False, "validationRule", "--------"),
             ("Crp0Attr089", "TEXT", False, "legendSet", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,

@@ -82,6 +82,13 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .positions_from(0)
         .references_loaded()
         .never_deleted(),
+    WriteType::new(
+        VALIDATION_RULE,
+        &["skipFormValidation"],
+        &["code", "attributeValues"],
+    )
+    .text_if_absent(&[("importance", "MEDIUM")])
+    .never_deleted(),
     WriteType::new("categoryOption", &[], &["attributeValues"])
         .style_not_audited()
         .never_deleted(),
@@ -133,6 +140,11 @@ const PROGRAM_INDICATOR: &str = "programIndicator";
 const BOUNDARIES: &str = "analyticsPeriodBoundaries";
 const BOUNDARY_CLASS: &str = "org.hisp.dhis.program.AnalyticsPeriodBoundary";
 const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
+const VALIDATION_RULE: &str = "validationRule";
+/// Of a validation rule: numbers, in a table of their own.
+const LEVELS: &str = "organisationUnitLevels";
+const EXPRESSION_CLASS: &str = "org.hisp.dhis.expression.Expression";
+const PERIOD_TYPE_CLASS: &str = "org.hisp.dhis.period.PeriodType";
 const REPORT: &str = "report";
 /// Of a report, stored but neither audited nor a property Java lists: `Report#rawPeriods`.
 const RELATIVE_PERIODS_NAME: &str = "relativePeriods";
@@ -544,6 +556,10 @@ enum Column {
     ReportParams,
     /// A set of texts, only written when it is empty.
     EmptySet,
+    /// A row of `expression` that belongs to the object. Each update writes a new one.
+    Expression,
+    /// By name in the payload and by id in the column.
+    PeriodType,
 }
 
 impl Column {
@@ -557,6 +573,8 @@ impl Column {
             | Column::Style
             | Column::ReportParams
             | Column::EmptySet
+            | Column::Expression
+            | Column::PeriodType
             | Column::Date => Stored::Text(None),
             Column::Reference => Stored::Reference(None),
             Column::Double => Stored::Double(0.0),
@@ -737,7 +755,9 @@ impl Target {
                 continue;
             }
             let field_name = p.field_name.as_deref().unwrap_or(&p.name);
-            if field_name == BOUNDARIES {
+            if field_name == BOUNDARIES
+                || field_name == LEVELS && schema.singular == VALIDATION_RULE
+            {
                 continue;
             }
             let mapped = entity.properties.get(field_name);
@@ -767,6 +787,8 @@ impl Target {
                 .ok_or(NotPorted("property mapping"))?;
             let mut reference = None;
             let kind = match p.klass.as_deref() {
+                Some(EXPRESSION_CLASS) => Column::Expression,
+                Some(PERIOD_TYPE_CLASS) => Column::PeriodType,
                 Some(klass) if mapped.kind == "many-to-one" => {
                     let other = Referenced::of(klass).ok_or(NotPorted("reference mapping"))?;
                     // its other side would be in Java's cache as well
@@ -816,6 +838,8 @@ impl Target {
                         | Column::Style
                         | Column::ReportParams
                         | Column::EmptySet
+                        | Column::Expression
+                        | Column::PeriodType
                 );
             let (Some(column), true, true) =
                 (mapped.column.as_deref(), p.owner, simple && p.writable)
@@ -898,6 +922,8 @@ enum Stored {
     /// By uid.
     Reference(Option<String>),
     Json(Value),
+    /// The id of a stored [`Column::Expression`].
+    Row(i64),
     /// `yyyy-MM-dd`
     Date(String),
 }
@@ -917,6 +943,7 @@ struct Payload {
     /// Those members, if they are written with the object.
     legends: Vec<Legend>,
     boundaries: Vec<Boundary>,
+    levels: std::collections::BTreeSet<i32>,
     attribute_values: AttributeValues,
 }
 
@@ -1078,6 +1105,46 @@ impl Boundary {
         }
         Ok(out)
     }
+}
+
+/// An `Expression`, with everything that is stored of it. Java does not check what it says.
+fn expression(raw: &RawValue) -> Result<Value, NotPorted> {
+    let bad = NotPorted("payload: expression");
+    let Members(members) = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    let mut out = serde_json::json!({
+        "expression": null, "description": null, "slidingWindow": false,
+        "missingValueStrategy": "SKIP_IF_ALL_VALUES_MISSING", "translations": [],
+    });
+    for (name, raw) in &members {
+        out[name] = match name.as_str() {
+            "expression" => string(raw)?.into(),
+            "description" => {
+                let s = string(raw)?;
+                if s.as_ref().is_some_and(|s| s.encode_utf16().count() > 255) {
+                    return Err(bad);
+                }
+                s.into()
+            }
+            "slidingWindow" => {
+                let flag: Option<bool> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+                flag.into()
+            }
+            "missingValueStrategy" => match string(raw)?.as_deref() {
+                Some(
+                    s @ ("SKIP_IF_ALL_VALUES_MISSING" | "SKIP_IF_ANY_VALUE_MISSING" | "NEVER_SKIP"),
+                ) => s.into(),
+                _ => return Err(bad),
+            },
+            "translations" => translations(raw, true)?.into(),
+            // what the API shows with an expression
+            "displayDescription" => {
+                string(raw)?;
+                continue;
+            }
+            _ => return Err(bad),
+        };
+    }
+    Ok(out)
 }
 
 /// A JSON number: Java reads the same nearest double.
@@ -1473,6 +1540,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
                     || ["sharing", "translations"].contains(n)
                     || *n == RELATIVE_PERIODS_NAME && target.schema.singular == REPORT
                     || *n == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR
+                    || *n == LEVELS && target.schema.singular == VALIDATION_RULE
                     || *n == "attributeValues" && target.has(n)
                     || members == Some(n)
             })
@@ -1506,6 +1574,9 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     }
                     Stored::Text(value)
                 }
+                Column::Expression if is_null => Stored::Text(None),
+                Column::Expression => Stored::Json(expression(raw)?),
+                Column::PeriodType => Stored::Text(string(raw)?),
                 Column::Reference if is_null => Stored::Reference(None),
                 Column::Reference => Stored::Reference(Some(reference(raw)?)),
                 Column::Geometry if is_null => Stored::Text(None),
@@ -1562,6 +1633,11 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         }
         if name == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR {
             out.boundaries = Boundary::read_all(raw)?;
+            continue;
+        }
+        if name == LEVELS && target.schema.singular == VALIDATION_RULE {
+            out.levels = serde_json::from_str(raw.get())
+                .map_err(|_| NotPorted("payload: organisation unit levels"))?;
             continue;
         }
         if name == RELATIVE_PERIODS_NAME && target.schema.singular == REPORT {
@@ -1714,7 +1790,13 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     return Err(NotPorted("payload: invalid value"));
                 }
             }
-            Some(Stored::Bool(_) | Stored::Reference(_) | Stored::Json(_) | Stored::Date(_)) => {}
+            Some(
+                Stored::Bool(_)
+                | Stored::Reference(_)
+                | Stored::Json(_)
+                | Stored::Row(_)
+                | Stored::Date(_),
+            ) => {}
         }
     }
     Ok(out)
@@ -2130,6 +2212,10 @@ async fn write(
             (invalidation.publish(combo.change, CATEGORY_OPTION_COMBO, combo.id)).await;
         }
     }
+    if schema.singular == VALIDATION_RULE {
+        // the expressions are in Java's cache by id, and the old ids are not used again
+        (invalidation.publish_collection(&schema.klass, LEVELS, &[id])).await;
+    }
     if schema.singular == PROGRAM_INDICATOR && !programs.is_empty() {
         (invalidation.publish_collection(&schema.klass, BOUNDARIES, &[id])).await;
         for (change, id) in boundaries {
@@ -2285,6 +2371,10 @@ struct ObjectState {
     members: Option<Vec<String>>,
     /// Of the period boundaries, which Java loads together with the members.
     boundaries: Vec<String>,
+    /// How many organisation unit levels, loaded with the members too.
+    levels: usize,
+    /// When only the sharing changes, Java has the period type's id to show.
+    period_type: Option<i32>,
     /// `None`: null in the database, which is a change for every update.
     attribute_values: Option<AttributeValues>,
     created: Option<String>,
@@ -2346,6 +2436,10 @@ impl ObjectState {
             let uids = serde_json::json!(self.boundaries);
             data.insert(BOUNDARIES.into(), uids.to_string());
         }
+        if self.members.is_some() && target.schema.singular == VALIDATION_RULE {
+            let levels = vec!["{}"; self.levels].join(",");
+            data.insert(LEVELS.into(), format!("[{levels}]"));
+        }
         if let (Some(c), Some(members)) = (&target.collection, &self.members) {
             data.insert(c.field.into(), serde_json::json!(members).to_string());
         }
@@ -2361,6 +2455,10 @@ impl ObjectState {
         }
         for f in &target.fields {
             let value = match self.values.get(f.name) {
+                Some(Stored::Text(Some(_))) if f.kind == Column::PeriodType => {
+                    (self.period_type).map_or("{}".into(), |id| format!(r#"{{"id":{id}}}"#))
+                }
+                Some(Stored::Row(id)) => format!(r#"{{"id":{id}}}"#),
                 Some(Stored::Double(n)) => json::double_to_string(*n),
                 Some(Stored::Int(n)) => n.to_string(),
                 Some(Stored::Bool(b)) => b.to_string(),
@@ -2999,6 +3097,7 @@ impl Writer<'_> {
         self.check_category_combo(&payload, None)?;
         let user_id = self.prepare_write(&payload.attribute_values).await?;
         let mut sharing = self.new_sharing(payload.sharing.take(), None).await?;
+        self.store_expressions(&mut payload).await?;
         if self.target.has("sharing") {
             sharing
                 .owner
@@ -3017,6 +3116,8 @@ impl Writer<'_> {
                 translations: Vec::new(),
                 members: Some(payload.members.clone()),
                 boundaries: payload.boundary_uids(),
+                levels: payload.levels.len(),
+                period_type: None,
                 attribute_values: Some(payload.attribute_values.clone()),
                 created: Some(created.clone()),
                 created_by: (self.target.has("createdBy")).then(|| self.user.uid.to_string()),
@@ -3152,6 +3253,8 @@ impl Writer<'_> {
                 .map_err(db)?;
             self.programs.push(before);
         }
+        let old_expressions = self.expressions(persisted.id).await?;
+        self.store_expressions(&mut payload).await?;
         let updatable = self.target.write_type.created_updatable;
         if patch && updatable && payload.created.is_some() {
             return Err(NotPorted("patch: created"));
@@ -3169,6 +3272,8 @@ impl Writer<'_> {
                 translations: payload.translations.clone(),
                 members: Some(payload.members.clone()),
                 boundaries: payload.boundary_uids(),
+                levels: payload.levels.len(),
+                period_type: None,
                 attribute_values: Some(payload.attribute_values.clone()),
                 created: created.clone().or_else(|| before.created.clone()),
                 created_by: persisted.creator.clone(),
@@ -3181,10 +3286,14 @@ impl Writer<'_> {
             // the members are the new ones already
             before.members.clone_from(&after.members);
             before.boundaries.clone_from(&after.boundaries);
+            before.levels = after.levels;
             let styles: Vec<&'static str> = (self.target.fields.iter())
-                .filter(|f| f.kind == Column::Style)
+                .filter(|f| matches!(f.kind, Column::Style | Column::Expression))
                 .map(|f| f.name)
-                .filter(|name| matches!(before.values.get(name), Some(Stored::Json(_))))
+                .filter(|name| {
+                    let value = before.values.get(name);
+                    matches!(value, Some(Stored::Json(_) | Stored::Row(_)))
+                })
                 .collect();
             // Java audits the object without its style halfway through the merge: with some of the
             // new references and some of the old ones
@@ -3230,6 +3339,14 @@ impl Writer<'_> {
             a.add(self.target.column("created")?, created, "::timestamp")?;
         }
         self.execute_update(persisted, a).await?;
+        if !old_expressions.is_empty() {
+            let ids: Vec<i64> = old_expressions.into_values().collect();
+            sqlx::query("delete from expression where expressionid = any($1)")
+                .bind(ids)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(db)?;
+        }
         self.store_members(persisted.id, &payload, now).await?;
         self.generate_option_combos(persisted.id, user_id, now, patch)
             .await?;
@@ -3268,6 +3385,69 @@ impl Writer<'_> {
             .ok_or(NotPorted("payload: unknown reference"))
     }
 
+    /// The stored expressions of the object, by property.
+    async fn expressions(&mut self, id: i64) -> Result<BTreeMap<&'static str, i64>, NotPorted> {
+        let mut ids = BTreeMap::new();
+        let target = self.target;
+        for f in (target.fields.iter()).filter(|f| f.kind == Column::Expression) {
+            let sql = format!(
+                "select {} from {} where {} = $1",
+                f.column, target.table, target.id_column
+            );
+            let expression: Option<i64> = sqlx::query_scalar(AssertSqlSafe(sql))
+                .bind(id)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            ids.extend(expression.map(|e| (f.name, e)));
+        }
+        Ok(ids)
+    }
+
+    /// Writes the payload's expressions and puts their ids in their place.
+    async fn store_expressions(&mut self, payload: &mut Payload) -> Result<(), NotPorted> {
+        let target = self.target;
+        for f in (target.fields.iter()).filter(|f| f.kind == Column::Expression) {
+            let Some(Stored::Json(e)) = payload.values.get(f.name) else {
+                continue;
+            };
+            let id: i64 = sqlx::query_scalar(
+                "insert into expression (expressionid, expression, description, slidingwindow, \
+                 missingvaluestrategy, translations) values (nextval('hibernate_sequence'), \
+                 $1, $2, $3, $4, $5::jsonb) returning expressionid",
+            )
+            .bind(e["expression"].as_str())
+            .bind(e["description"].as_str())
+            .bind(e["slidingWindow"].as_bool())
+            .bind(e["missingValueStrategy"].as_str())
+            .bind(e["translations"].to_string())
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            payload.values.insert(f.name, Stored::Row(id));
+        }
+        Ok(())
+    }
+
+    async fn store_levels(&mut self, id: i64, payload: &Payload) -> Result<(), NotPorted> {
+        let levels: Vec<i32> = payload.levels.iter().copied().collect();
+        sqlx::query("delete from validationruleorganisationunitlevels where validationruleid = $1")
+            .bind(id)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        sqlx::query(
+            "insert into validationruleorganisationunitlevels \
+             (validationruleid, organisationunitlevel) select $1, unnest($2::int[])",
+        )
+        .bind(id)
+        .bind(&levels)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+
     /// The ids of the payload's single references, by property.
     async fn reference_ids(
         &mut self,
@@ -3281,6 +3461,18 @@ impl Writer<'_> {
             {
                 let found = self.resolve(to, std::slice::from_ref(uid)).await?;
                 ids.extend(found.first().map(|id| (f.name, *id)));
+            }
+            if let (Column::PeriodType, Some(Stored::Text(Some(name)))) =
+                (f.kind, values.get(f.name))
+            {
+                let id: Option<i32> =
+                    sqlx::query_scalar("select periodtypeid from periodtype where name = $1")
+                        .bind(name)
+                        .fetch_optional(&mut *self.tx)
+                        .await
+                        .map_err(db)?;
+                let id = id.ok_or(NotPorted("payload: period type"))?;
+                ids.insert(f.name, id.into());
             }
         }
         Ok(ids)
@@ -3604,6 +3796,9 @@ impl Writer<'_> {
         if self.target.schema.singular == PROGRAM_INDICATOR {
             self.store_boundaries(id, payload, now).await?;
         }
+        if self.target.schema.singular == VALIDATION_RULE {
+            self.store_levels(id, payload).await?;
+        }
         if !self.target.collection.as_ref().is_some_and(|c| c.embedded) {
             return self.set_members(id, &payload.members).await;
         }
@@ -3908,9 +4103,14 @@ impl Writer<'_> {
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db)?;
+        for (name, id) in self.expressions(persisted.id).await? {
+            stored.values.insert(name, Stored::Row(id));
+        }
         let boundaries = stored.boundary_uids();
         Ok(ObjectState {
             boundaries,
+            levels: stored.levels.len(),
+            period_type: None,
             values: stored.values,
             sharing: persisted.sharing.clone(),
             translations: stored.translations,
@@ -3943,6 +4143,9 @@ impl Writer<'_> {
             .filter(|f| f.kind == Column::SerializedEnum)
             .map(|f| f.name)
             .collect();
+        let of_kind = |name: &str, kind: Column| {
+            (self.target.fields.iter()).any(|f| f.name == name && f.kind == kind)
+        };
         let object: Vec<String> = (columns.iter())
             .map(|(name, column)| match references.get(name) {
                 Some(o) => format!(
@@ -3952,6 +4155,16 @@ impl Writer<'_> {
                 None if serialized.contains(name) => {
                     format!("'{name}', substring(encode(e.{column}, 'escape') from '[^A-Z_]([A-Z_]+)$')")
                 }
+                None if of_kind(name, Column::Expression) => format!(
+                    "'{name}', (select json_build_object('expression', x.expression, \
+                     'description', x.description, 'slidingWindow', x.slidingwindow, \
+                     'missingValueStrategy', x.missingvaluestrategy, \
+                     'translations', coalesce(x.translations, '[]')) \
+                     from expression x where x.expressionid = e.{column})"
+                ),
+                None if of_kind(name, Column::PeriodType) => format!(
+                    "'{name}', (select x.name from periodtype x where x.periodtypeid = e.{column})"
+                ),
                 None if *name == "reportParams" => {
                     let [(period, a), (unit, b)] = REPORT_PARAMS;
                     format!(
@@ -3964,6 +4177,13 @@ impl Writer<'_> {
             })
             .collect();
         let mut object = object.join(", ");
+        if self.target.schema.singular == VALIDATION_RULE {
+            object.push_str(&format!(
+                ", '{LEVELS}', (select coalesce(json_agg(l.organisationunitlevel), '[]') \
+                 from validationruleorganisationunitlevels l where l.validationruleid = e.{})",
+                self.target.id_column
+            ));
+        }
         let collection = self.target.collection.as_ref();
         if let Some(c) = collection.filter(|c| c.embedded) {
             object.push_str(&format!(
@@ -4211,6 +4431,9 @@ impl Writer<'_> {
     ) -> Result<(), NotPorted> {
         let user_id = self.user_id().await?;
         let now = time::now_millis();
+        let of_sharing = a
+            .columns
+            .contains(&self.target.column("sharing").unwrap_or_default());
         a.changed(self.target, user_id, now)?;
         if self.audited {
             let before = self.state_with_attributes(persisted).await?;
@@ -4220,6 +4443,14 @@ impl Writer<'_> {
             after.last_updated = Some(time::format_iso_millis(now));
             after.last_updated_by = self.last_updated_by();
             after.members = None;
+            if of_sharing && self.target.schema.singular == VALIDATION_RULE {
+                let id = "select periodtypeid from validationrule where validationruleid = $1";
+                after.period_type = sqlx::query_scalar(id)
+                    .bind(persisted.id)
+                    .fetch_one(&mut *self.tx)
+                    .await
+                    .map_err(db)?;
+            }
             // nor does it load what the object refers to
             let write_type = self.target.write_type;
             if !write_type.references_loaded {
@@ -4305,6 +4536,10 @@ impl Assignments {
         let mut a = Self::default();
         for f in &target.fields {
             match payload.values.get(f.name) {
+                Some(Stored::Row(id)) => a.add(f.column, *id, "")?,
+                Some(_) if f.kind == Column::PeriodType => {
+                    a.add(f.column, references.get(f.name).copied(), "")?;
+                }
                 Some(Stored::Double(n)) => a.add(f.column, *n, "")?,
                 Some(Stored::Int(n)) => a.add(f.column, *n, "")?,
                 Some(Stored::Bool(b)) => a.add(f.column, *b, "")?,
@@ -4894,5 +5129,26 @@ mod tests {
         assert!(read(r#"[{"offsetPeriods": "2"}]"#).is_err());
         assert!(read(r#"[{"name": "x"}]"#).is_err());
         assert!(read("null").is_err());
+    }
+
+    #[test]
+    fn expressions_have_defaults() {
+        let read = |s: &str| expression(&RawValue::from_string(s.to_string()).unwrap());
+        let e = read(r#"{"expression": "1", "displayDescription": "x"}"#).unwrap();
+        assert_eq!(
+            e,
+            serde_json::json!({
+                "expression": "1", "description": null, "slidingWindow": false,
+                "missingValueStrategy": "SKIP_IF_ALL_VALUES_MISSING", "translations": [],
+            })
+        );
+        assert_eq!(
+            read(r#"{"slidingWindow": null}"#).unwrap()["slidingWindow"],
+            Value::Null
+        );
+        assert!(read(r#"{"missingValueStrategy": null}"#).is_err());
+        assert!(read(r#"{"missingValueStrategy": "X"}"#).is_err());
+        assert!(read(&format!(r#"{{"description": "{}"}}"#, "x".repeat(256))).is_err());
+        assert!(read(r#"{"id": 1}"#).is_err());
     }
 }
