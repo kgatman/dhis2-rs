@@ -57,3 +57,9 @@ writes an update first; `/sharing` and `/translations` leave the members out. Wh
 Java's `data` names the attributes with a value but not the values (`[{"<uid>":{}}]`); `attributes` has
 them, where the class audits them. Its check for changes goes by the same form: an update that changes
 only a value is stored but not audited. Reproduced.
+
+## Amendment: styles
+
+An object with a `style` has it cleared first when it is updated, and that is audited as an update of
+its own, with the values from before (`EmbeddedObjectObjectBundleHook`). Java leaves the style of a
+category option out of its audits, except that of a deletion. Both reproduced.

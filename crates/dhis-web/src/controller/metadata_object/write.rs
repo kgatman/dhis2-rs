@@ -10,10 +10,12 @@
 use std::collections::BTreeMap;
 
 use axum::routing::{post, put};
+use dhis_auth::sessions::Identity;
 use dhis_config::ConfigurationKey as K;
 use dhis_core_model::java::{json, time};
 use dhis_core_model::uid::{generate_uid, is_valid_uid};
 use dhis_query::attribute_flags::{ATTRIBUTE, OBJECT_TYPES, flag_sql};
+use dhis_schema::PropertyType;
 use http::{HeaderMap, StatusCode};
 use http_body_util::BodyExt;
 use serde::de::{Deserializer, MapAccess, Visitor};
@@ -71,6 +73,13 @@ pub const WRITE_TYPES: &[WriteType] = &[
     )
     .true_if_absent(&["dataDimension"])
     .never_deleted(),
+    WriteType::new("indicator", &["annualized"], &["code", "attributeValues"])
+        .positions_from(0)
+        .references_loaded()
+        .never_deleted(),
+    WriteType::new("categoryOption", &[], &["attributeValues"])
+        .style_not_audited()
+        .never_deleted(),
 ];
 
 #[derive(Debug)]
@@ -92,6 +101,10 @@ pub struct WriteType {
     members_replaced: bool,
     /// The fields with `@AuditAttribute`, besides `uid`.
     audit_attributes: &'static [&'static str],
+    /// Java has the single references loaded whenever it has the object.
+    references_loaded: bool,
+    /// Java leaves the style out of the audits of creations and updates.
+    style_not_audited: bool,
     /// No `DeletionHandler` updates the members when an object is deleted.
     deleted_with_members: bool,
     /// A `DeletionHandler` changes what no foreign key shows (`OrgUnitProfileDeletionHandler`).
@@ -113,6 +126,8 @@ impl WriteType {
             unique_members: false,
             members_replaced: false,
             audit_attributes,
+            references_loaded: false,
+            style_not_audited: false,
             deleted_with_members: false,
             never_deleted: false,
         }
@@ -140,6 +155,16 @@ impl WriteType {
 
     const fn members_replaced(mut self) -> Self {
         self.members_replaced = true;
+        self
+    }
+
+    const fn references_loaded(mut self) -> Self {
+        self.references_loaded = true;
+        self
+    }
+
+    const fn style_not_audited(mut self) -> Self {
+        self.style_not_audited = true;
         self
     }
 
@@ -223,18 +248,170 @@ pub fn routes() -> Router<Arc<AppState>> {
                 &format!("/api{endpoint}/{{uid}}/translations"),
                 put(on_object(Operation::Translations)),
             );
+        let on_items = |change: ReadItems| {
+            move |state: State<Arc<AppState>>,
+                  user: Authenticated,
+                  Path((uid, property)): Path<(String, String)>,
+                  req: Request| async move {
+                handle_items(state, user, schema, (uid, property), req, Ok(change)).await
+            }
+        };
+        let on_item = |change: fn(String) -> ItemChange| {
+            move |state: State<Arc<AppState>>,
+                  user: Authenticated,
+                  Path((uid, property, item)): Path<(String, String, String)>,
+                  req: Request| async move {
+                handle_items(state, user, schema, (uid, property), req, Err(change(item))).await
+            }
+        };
+        r = r
+            .route(
+                &format!("/api{endpoint}/{{uid}}/{{property}}"),
+                post(on_items(merged_items))
+                    .put(on_items(replaced_items))
+                    .delete(on_items(deleted_items)),
+            )
+            .route(
+                &format!("/api{endpoint}/{{uid}}/{{property}}/{{item}}"),
+                post(on_item(|item| ItemChange::Merge {
+                    additions: vec![item],
+                    deletions: vec![],
+                }))
+                .delete(on_item(|item| ItemChange::Merge {
+                    additions: vec![],
+                    deletions: vec![item],
+                })),
+            );
     }
     r
 }
 
 /// Paths only this module serves, for which the gateway must know the session's user as it does
-/// for the object itself.
+/// for the object itself: `{uid}/sharing`, `{uid}/translations`, `{uid}/{property}` and `{uid}/{property}/{item}`.
 pub fn is_write_path(normalized_path: &str) -> bool {
-    ["/sharing", "/translations"].iter().any(|suffix| {
-        normalized_path
-            .strip_suffix(suffix)
-            .is_some_and(is_object_path)
+    let Some((parent, last)) = normalized_path.rsplit_once('/') else {
+        return false;
+    };
+    last != "gist"
+        && (is_object_path(parent)
+            || is_valid_uid(last)
+                && parent
+                    .rsplit_once('/')
+                    .is_some_and(|(o, _)| is_object_path(o)))
+}
+
+/// What a request to one of the collection endpoints asks for.
+#[derive(Debug, PartialEq)]
+enum ItemChange {
+    /// The deletions come first.
+    Merge {
+        additions: Vec<String>,
+        deletions: Vec<String>,
+    },
+    Replace(Vec<String>),
+}
+
+/// Reads a change from a body.
+type ReadItems = fn(&[u8]) -> Result<ItemChange, NotPorted>;
+
+/// `IdentifiableObjects`: the additions have two names.
+fn items(body: &[u8]) -> Result<(Vec<String>, Vec<String>), NotPorted> {
+    let (mut additions, mut deletions) = (None, None);
+    for (name, value) in members(body)?.0 {
+        let list = match name.as_str() {
+            "additions" | "identifiableObjects" => &mut additions,
+            "deletions" => &mut deletions,
+            _ => return Err(NotPorted("payload: items")),
+        };
+        if list.replace(references(&value)?).is_some() {
+            return Err(NotPorted("payload: items"));
+        }
+    }
+    Ok((additions.unwrap_or_default(), deletions.unwrap_or_default()))
+}
+
+/// `addCollectionItemsJson`
+fn merged_items(body: &[u8]) -> Result<ItemChange, NotPorted> {
+    let (additions, deletions) = items(body)?;
+    Ok(ItemChange::Merge {
+        additions,
+        deletions,
     })
+}
+
+/// `replaceCollectionItemsJson`, which does not look at the deletions.
+fn replaced_items(body: &[u8]) -> Result<ItemChange, NotPorted> {
+    Ok(ItemChange::Replace(items(body)?.0))
+}
+
+/// `deleteCollectionItemsJson`, which takes out the additions.
+fn deleted_items(body: &[u8]) -> Result<ItemChange, NotPorted> {
+    Ok(ItemChange::Merge {
+        additions: vec![],
+        deletions: items(body)?.0,
+    })
+}
+
+/// `Stats`
+#[derive(Debug, Default, PartialEq)]
+struct ItemStats {
+    updated: usize,
+    deleted: usize,
+    ignored: usize,
+}
+
+impl ItemChange {
+    /// `DefaultCollectionService`: the elements afterwards, and what was done.
+    fn apply(
+        self,
+        mut items: Vec<String>,
+        list: bool,
+    ) -> Result<(Vec<String>, ItemStats), NotPorted> {
+        let (additions, deletions) = match self {
+            ItemChange::Merge {
+                additions,
+                deletions,
+            } => (additions, deletions),
+            ItemChange::Replace(new) => {
+                let gone = items.iter().filter(|i| !new.contains(i)).cloned().collect();
+                let added = new.into_iter().filter(|i| !items.contains(i)).collect();
+                (added, gone)
+            }
+        };
+        // in the order the database returns them
+        if list && additions.len() > 1 {
+            return Err(NotPorted("list order of several additions"));
+        }
+        let mut stats = ItemStats::default();
+        for uid in deletions {
+            match items.iter().position(|i| *i == uid) {
+                Some(i) => {
+                    items.remove(i);
+                    stats.deleted += 1;
+                }
+                None => stats.ignored += 1,
+            }
+        }
+        for uid in additions {
+            if items.contains(&uid) {
+                stats.ignored += 1;
+            } else {
+                items.push(uid);
+                stats.updated += 1;
+            }
+        }
+        Ok((items, stats))
+    }
+
+    fn uids(&self) -> Vec<String> {
+        match self {
+            ItemChange::Merge {
+                additions,
+                deletions,
+            } => [&additions[..], &deletions[..]].concat(),
+            ItemChange::Replace(new) => new.clone(),
+        }
+    }
 }
 
 /// The column of a property that is written as it stands in the payload.
@@ -250,13 +427,19 @@ enum Column {
     Reference,
     /// Only written when it is empty.
     Geometry,
+    /// `ObjectStyle`
+    Style,
+    /// A day.
+    Date,
 }
 
 impl Column {
     /// What a primitive is when nothing is said about it.
     fn zero(self) -> Stored {
         match self {
-            Column::Text | Column::Enum | Column::Geometry => Stored::Text(None),
+            Column::Text | Column::Enum | Column::Geometry | Column::Style | Column::Date => {
+                Stored::Text(None)
+            }
             Column::Reference => Stored::Reference(None),
             Column::Double => Stored::Double(0.0),
             Column::Int => Stored::Int(0),
@@ -423,6 +606,8 @@ impl Target {
                 Some("java.lang.Integer") => Column::Int,
                 Some("java.lang.Boolean") => Column::Bool,
                 Some("org.locationtech.jts.geom.Geometry") => Column::Geometry,
+                Some("org.hisp.dhis.common.ObjectStyle") => Column::Style,
+                Some("java.util.Date") => Column::Date,
                 _ if mapped.hibernate_type.as_deref() == Some("enum-string")
                     && p.constants.is_some() =>
                 {
@@ -430,7 +615,8 @@ impl Target {
                 }
                 _ => return Err(NotPorted("property type")),
             };
-            let simple = p.simple || matches!(kind, Column::Reference | Column::Geometry);
+            let simple =
+                p.simple || matches!(kind, Column::Reference | Column::Geometry | Column::Style);
             let (Some(column), true, true) =
                 (mapped.column.as_deref(), p.owner, simple && p.writable)
             else {
@@ -509,6 +695,9 @@ enum Stored {
     Bool(bool),
     /// By uid.
     Reference(Option<String>),
+    Json(Value),
+    /// `yyyy-MM-dd`
+    Date(String),
 }
 
 /// What a payload says, as far as it is stored.
@@ -582,6 +771,41 @@ fn string(raw: &RawValue) -> Result<Option<String>, NotPorted> {
         return Err(NotPorted("payload: NUL character"));
     }
     Ok(s.filter(|s| !s.is_empty()))
+}
+
+/// A day, as the API writes it or without the time. Java would audit another time but not store it.
+fn day(raw: &RawValue) -> Result<String, NotPorted> {
+    let bad = NotPorted("payload: not a day");
+    let text = string(raw)?.ok_or(bad)?;
+    let day = text.strip_suffix("T00:00:00.000").unwrap_or(&text);
+    let midnight = format!("\"{day}T00:00:00.000\"");
+    let midnight: &RawValue = serde_json::from_str(&midnight).map_err(|_| bad)?;
+    match day.len() {
+        10 => date(midnight)?.map(|_| day.to_string()).ok_or(bad),
+        _ => Err(bad),
+    }
+}
+
+/// `ObjectStyle`: what is `null` is left out when it is stored and audited. Java audits an empty one
+/// differently before and after it is stored.
+fn style(raw: &RawValue) -> Result<Value, NotPorted> {
+    let bad = NotPorted("payload: style");
+    let v: BTreeMap<String, Value> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    let mut out = serde_json::Map::new();
+    for (name, value) in v {
+        match value {
+            _ if !matches!(name.as_str(), "color" | "icon") => return Err(bad),
+            Value::Null => {}
+            Value::String(s) if !s.is_empty() && !s.contains('\0') => {
+                out.insert(name, s.into());
+            }
+            _ => return Err(bad),
+        }
+    }
+    if out.is_empty() {
+        return Err(bad);
+    }
+    Ok(Value::Object(out))
 }
 
 /// The date format the API writes (`ParseDateStdDeserializer` reads more).
@@ -811,7 +1035,12 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 Column::Reference => Stored::Reference(Some(reference(raw)?)),
                 Column::Geometry if is_null => Stored::Text(None),
                 Column::Geometry => return Err(NotPorted("payload: geometry")),
+                Column::Date if is_null => Stored::Text(None),
+                Column::Date => Stored::Date(day(raw)?),
+                Column::Style if is_null => Stored::Text(None),
+                Column::Style => Stored::Json(style(raw)?),
                 kind if is_null && f.primitive => kind.zero(),
+                Column::Int if is_null => Stored::Text(None),
                 // Jackson takes text and fractions too
                 Column::Int => Stored::Int(
                     serde_json::from_str(raw.get())
@@ -914,7 +1143,16 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             Some(Stored::Text(Some(s))) => {
                 let length = s.encode_utf16().count() as f64;
                 let blank = p.required && s.chars().all(|c| c.is_whitespace() || c.is_control());
+                let is_url = s.starts_with("http://") || s.starts_with("https://");
+                // `SchemaValidator#validateString`
+                let invalid = match &p.property_type {
+                    PropertyType::Text | PropertyType::Identifier => false,
+                    PropertyType::Other(kind) if kind == "URL" => !is_url,
+                    PropertyType::Other(kind) if kind == "CONSTANT" => false,
+                    _ => return Err(NotPorted("payload: kind of text")),
+                };
                 if blank
+                    || invalid
                     || p.length.is_some_and(|max| length > max as f64)
                     || p.min.is_some_and(|min| length < min)
                     || p.max.is_some_and(|max| length > max)
@@ -933,7 +1171,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     return Err(NotPorted("payload: invalid value"));
                 }
             }
-            Some(Stored::Bool(_) | Stored::Reference(_)) => {}
+            Some(Stored::Bool(_) | Stored::Reference(_) | Stored::Json(_) | Stored::Date(_)) => {}
         }
     }
     Ok(out)
@@ -1032,6 +1270,96 @@ async fn handle(
     }
 }
 
+async fn handle_items(
+    State(state): State<Arc<AppState>>,
+    Authenticated(user): Authenticated,
+    schema: &'static RegisteredSchema,
+    (uid, property): (String, String),
+    req: Request,
+    change: Result<ReadItems, ItemChange>,
+) -> Response {
+    if !json_requested(&req) {
+        return fallback("content negotiation");
+    }
+    let parts = RequestParts::of(&req);
+    let Ok(body) = req.into_body().collect().await else {
+        return fallback("body");
+    };
+    let change = match change {
+        Ok(read) => check_request(Operation::Sharing, &parts.headers, parts.query.as_deref())
+            .and_then(|()| read(&body.to_bytes())),
+        Err(change) => check_request(Operation::Delete, &parts.headers, parts.query.as_deref())
+            .map(|()| change),
+    };
+    let result = match change {
+        Ok(change) => write_items(&state, &user, schema, &uid, &property, change).await,
+        Err(e) => Err(e),
+    };
+    result.unwrap_or_else(|NotPorted(reason)| fallback(reason))
+}
+
+/// Adds elements to an object's collection or takes them out. The object itself stays as it is, its
+/// `lastUpdated` too, and nothing is audited.
+async fn write_items(
+    state: &AppState,
+    user: &CurrentUser,
+    schema: &'static RegisteredSchema,
+    uid: &str,
+    property: &str,
+    change: ItemChange,
+) -> Result<Response, NotPorted> {
+    let invalidation = check_settings(state)?;
+    let target = Target::of(schema)?;
+    let collection = (target.collection.as_ref())
+        .filter(|c| c.name == property)
+        .ok_or(NotPorted("not the type's own collection"))?;
+    let named = change.uids();
+    if !is_valid_uid(uid) || !named.iter().all(|u| is_valid_uid(u)) {
+        return Err(NotPorted("not an object id"));
+    }
+    let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
+    let (acl_user, identity) = acl_user(user)?;
+    if !invalidation.has_listener().await {
+        return Err(NotPorted("no Java server listens for changes"));
+    }
+    let mut tx = pool.begin().await.map_err(db)?;
+    let mut w = Writer {
+        tx: &mut tx,
+        target: &target,
+        user: &acl_user,
+        username: &identity.username,
+        audited: false,
+        audits: Vec::new(),
+        changed_members: Vec::new(),
+    };
+    let persisted = w.lock(uid).await?;
+    w.can_update(&persisted)?;
+    // Java passes over what is not there or not readable
+    w.resolve(collection.element, &named).await?;
+    let old = w.member_uids(collection, persisted.id).await?;
+    let (new, stats) = change.apply(old, collection.index_column.is_some())?;
+    if stats.updated + stats.deleted > 0 {
+        w.set_members(persisted.id, &new).await?;
+        let changed_members = std::mem::take(&mut w.changed_members);
+        tx.commit().await.map_err(db)?;
+        publish_members(
+            invalidation,
+            schema,
+            collection,
+            persisted.id,
+            &changed_members,
+        )
+        .await;
+    }
+    Ok(json_response(format!(
+        r#"{{"httpStatus":"OK","httpStatusCode":200,"status":"OK","response":{{"stats":{{"created":0,"updated":{},"deleted":{},"ignored":{},"total":{}}},"objectReports":[],"status":"OK","responseType":"TypeReport"}}}}"#,
+        stats.updated,
+        stats.deleted,
+        stats.ignored,
+        stats.updated + stats.deleted + stats.ignored
+    )))
+}
+
 fn db(e: sqlx::Error) -> NotPorted {
     tracing::debug!("metadata write: {e}");
     NotPorted("database")
@@ -1060,19 +1388,7 @@ async fn write(
     }
     let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
     let target = Target::of(schema)?;
-    let identity = user
-        .identity
-        .as_ref()
-        .ok_or(NotPorted("session identity unknown"))?;
-    let acl_user = dhis_acl::User {
-        superuser: user.is_super() == Some(true),
-        uid: &identity.uid,
-        group_ids: &identity.group_ids,
-        authorities: user
-            .authorities
-            .as_ref()
-            .ok_or(NotPorted("no authorities"))?,
-    };
+    let (acl_user, identity) = acl_user(user)?;
     // before the database is touched, as most of what Java must judge shows here
     let given = match operation {
         Operation::Create | Operation::Replace => Some(payload(&target, &members(body)?)?),
@@ -1147,17 +1463,45 @@ async fn write(
         .publish(operation.change(), &schema.klass, id)
         .await;
     if let Some(c) = &target.collection {
-        (invalidation.publish_collection(&schema.klass, c.field, &[id])).await;
+        publish_members(invalidation, schema, c, id, &changed_members).await;
     }
-    if let (Some(c), [first, ..]) = (&target.collection, &changed_members[..]) {
+    Ok(answer(operation, schema, &uid, parts))
+}
+
+/// Tells Java about an object's collection, and the elements added to it or taken from it.
+async fn publish_members(
+    invalidation: &CacheInvalidation,
+    schema: &RegisteredSchema,
+    c: &Collection,
+    id: i64,
+    changed_members: &[i64],
+) {
+    (invalidation.publish_collection(&schema.klass, c.field, &[id])).await;
+    if let [first, ..] = changed_members {
         let element = &c.element.schema.klass;
         if let Some(inverse) = c.inverse {
-            (invalidation.publish_collection(element, inverse, &changed_members)).await;
+            (invalidation.publish_collection(element, inverse, changed_members)).await;
         }
         // for the cached queries of the class
         invalidation.publish(Change::Update, element, *first).await;
     }
-    Ok(answer(operation, schema, &uid, parts))
+}
+
+fn acl_user(user: &CurrentUser) -> Result<(dhis_acl::User<'_>, &Identity), NotPorted> {
+    let identity = user
+        .identity
+        .as_ref()
+        .ok_or(NotPorted("session identity unknown"))?;
+    let acl_user = dhis_acl::User {
+        superuser: user.is_super() == Some(true),
+        uid: &identity.uid,
+        group_ids: &identity.group_ids,
+        authorities: user
+            .authorities
+            .as_ref()
+            .ok_or(NotPorted("no authorities"))?,
+    };
+    Ok((acl_user, identity))
 }
 
 /// `postObject`/`objectReport`: the `ObjectReport` of an import without errors. Setting the
@@ -1277,6 +1621,9 @@ impl ObjectState {
                 Some(Stored::Double(n)) => json::double_to_string(*n),
                 Some(Stored::Int(n)) => n.to_string(),
                 Some(Stored::Bool(b)) => b.to_string(),
+                Some(Stored::Json(_)) if target.write_type.style_not_audited => continue,
+                Some(Stored::Json(v)) => v.to_string(),
+                Some(Stored::Date(day)) => format!(r#""{day}T00:00:00.000""#),
                 // TrimNameEventListener, and the trigger trg_trim_name for the row
                 Some(Stored::Text(Some(s))) if f.name == "name" => {
                     json::string_literal(s.trim_matches([' ', '\t', '\n', '\r', '\x0c', '\x0b']))
@@ -1637,14 +1984,31 @@ impl Writer<'_> {
                 || self.target.write_type.members_replaced
                 || has_members(&before)
                 || has_members(&after);
+            // the members are the new ones already
+            before.members.clone_from(&after.members);
+            let styles: Vec<&'static str> = (self.target.fields.iter())
+                .filter(|f| f.kind == Column::Style)
+                .map(|f| f.name)
+                .filter(|name| matches!(before.values.get(name), Some(Stored::Json(_))))
+                .collect();
             if patch && self.target.has_inverse {
-                // `resetNonOwnerProperties`, saved with the values from before; the members are
-                // the new ones already
-                before.members.clone_from(&after.members);
+                // `resetNonOwnerProperties`, saved with the values from before, but for a style
+                let mut first = before.clone();
+                for style in &styles {
+                    first.values.insert(style, after.values[style].clone());
+                }
+                self.audits
+                    .push(Entry::new(AuditType::Update, first, &after));
+            }
+            if !styles.is_empty() {
+                // `EmbeddedObjectObjectBundleHook#clearEmbeddedObjects`, saved as well
+                for style in &styles {
+                    before.values.insert(style, Stored::Text(None));
+                }
                 self.audits
                     .push(Entry::new(AuditType::Update, before, &after));
             }
-            if changed {
+            if changed || !styles.is_empty() {
                 self.audit(AuditType::Update, after);
             }
         }
@@ -1699,6 +2063,25 @@ impl Writer<'_> {
             }
         }
         Ok(ids)
+    }
+
+    /// The elements of the collection, a list's in order.
+    async fn member_uids(&mut self, c: &Collection, id: i64) -> Result<Vec<String>, NotPorted> {
+        let sql = format!(
+            "select x.{} from {} m join {} x on x.{} = m.{} where m.{} = $1 order by m.{}",
+            c.element.uid,
+            c.table,
+            c.element.table,
+            c.element.id,
+            c.element_column,
+            c.key_column,
+            c.index_column.unwrap_or(c.element_column)
+        );
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db)
     }
 
     /// Makes `uids` the elements of the collection, in this order.
@@ -2056,7 +2439,9 @@ impl Writer<'_> {
             after.last_updated_by = Some(self.user.uid.to_string());
             after.members = None;
             // nor does it load what the object refers to
-            (after.values).retain(|_, value| !matches!(value, Stored::Reference(_)));
+            if !self.target.write_type.references_loaded {
+                (after.values).retain(|_, value| !matches!(value, Stored::Reference(_)));
+            }
             if changed {
                 self.audit(AuditType::Update, after);
             }
@@ -2131,6 +2516,17 @@ impl Assignments {
                 Some(Stored::Text(s)) if f.kind == Column::Geometry => {
                     a.add(f.column, s.clone(), "::geometry")?;
                 }
+                Some(Stored::Text(None)) if f.kind == Column::Int => {
+                    a.add(f.column, None::<i32>, "")?
+                }
+                Some(Stored::Text(None)) if f.kind == Column::Style => {
+                    a.add(f.column, None::<String>, "::jsonb")?;
+                }
+                Some(Stored::Json(v)) => a.add(f.column, v.to_string(), "::jsonb")?,
+                Some(Stored::Text(None)) if f.kind == Column::Date => {
+                    a.add(f.column, None::<String>, "::date")?;
+                }
+                Some(Stored::Date(day)) => a.add(f.column, day.clone(), "::date")?,
                 Some(Stored::Text(s)) => a.add(f.column, s.clone(), "")?,
                 Some(Stored::Reference(_)) => {
                     a.add(f.column, references.get(f.name).copied(), "")?;
@@ -2355,6 +2751,116 @@ mod tests {
                 {"attribute":{"id":"Crp0Attr001"},"value":"1"}]"#,
         ] {
             assert!(read(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn collection_items() {
+        let uid = |n: u8| format!("Crp0Item00{n}");
+        let of = |items: &[u8]| items.iter().map(|n| uid(*n)).collect::<Vec<_>>();
+        let merge = |additions: &[u8], deletions: &[u8]| ItemChange::Merge {
+            additions: of(additions),
+            deletions: of(deletions),
+        };
+        let stats = |updated, deleted, ignored| ItemStats {
+            updated,
+            deleted,
+            ignored,
+        };
+        let apply = |c: ItemChange, list| c.apply(of(&[1, 2]), list).ok();
+        assert_eq!(
+            apply(merge(&[3], &[1]), true),
+            Some((of(&[2, 3]), stats(1, 1, 0)))
+        );
+        assert_eq!(
+            apply(merge(&[1], &[3]), true),
+            Some((of(&[1, 2]), stats(0, 0, 2)))
+        );
+        // deleted first, then added at the end
+        assert_eq!(
+            apply(merge(&[1], &[1]), true),
+            Some((of(&[2, 1]), stats(1, 1, 0)))
+        );
+        assert_eq!(apply(merge(&[3, 4], &[]), true), None);
+        assert_eq!(
+            apply(merge(&[3, 4], &[]), false),
+            Some((of(&[1, 2, 3, 4]), stats(2, 0, 0)))
+        );
+        let replace = |items: &[u8]| ItemChange::Replace(of(items));
+        assert_eq!(
+            apply(replace(&[2, 1]), true),
+            Some((of(&[1, 2]), stats(0, 0, 0)))
+        );
+        assert_eq!(
+            apply(replace(&[3, 2]), true),
+            Some((of(&[2, 3]), stats(1, 1, 0)))
+        );
+
+        let body = br#"{"additions":[{"id":"Crp0Item001"}],"deletions":[{"id":"Crp0Item002"}]}"#;
+        assert_eq!(merged_items(body).ok(), Some(merge(&[1], &[2])));
+        assert_eq!(replaced_items(body).ok(), Some(replace(&[1])));
+        assert_eq!(deleted_items(body).ok(), Some(merge(&[], &[1])));
+        for bad in [
+            r#"{"additions":[],"identifiableObjects":[]}"#,
+            r#"{"additions":null}"#,
+            r#"{"indicators":[]}"#,
+            "[]",
+        ] {
+            assert!(items(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn styles_and_days() {
+        let raw = |text: &str| RawValue::from_string(text.into()).unwrap();
+        let read = |text: &str| style(&raw(text)).ok().map(|v| v.to_string());
+        let both = r##"{"icon":"star","color":"#fff"}"##;
+        assert_eq!(
+            read(both).as_deref(),
+            Some(r##"{"color":"#fff","icon":"star"}"##)
+        );
+        let one = r#"{"icon":"star","color":null}"#;
+        assert_eq!(read(one).as_deref(), Some(r#"{"icon":"star"}"#));
+        for bad in [
+            "{}",
+            r#"{"icon":""}"#,
+            r#"{"icon":1}"#,
+            r#"{"colour":"x"}"#,
+            r#""x""#,
+        ] {
+            assert_eq!(read(bad), None, "{bad}");
+        }
+        let read = |text: &str| day(&raw(&format!("\"{text}\""))).ok();
+        assert_eq!(read("2020-02-29").as_deref(), Some("2020-02-29"));
+        assert_eq!(
+            read("2020-02-29T00:00:00.000").as_deref(),
+            Some("2020-02-29")
+        );
+        for bad in [
+            "2021-02-29",
+            "2020-02-29T10:00:00.000",
+            "2020-2-9",
+            "2020",
+            "",
+        ] {
+            assert_eq!(read(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn write_paths() {
+        for (path, yes) in [
+            ("/api/constants/Crp0Cnst001/sharing", true),
+            ("/api/indicatorGroups/Crp0InGr001/indicators", true),
+            (
+                "/api/indicatorGroups/Crp0InGr001/indicators/Crp0Ind0001",
+                true,
+            ),
+            ("/api/indicatorGroups/Crp0InGr001/gist", false),
+            ("/api/indicatorGroups/Crp0InGr001/indicators/gist", false),
+            ("/api/indicatorGroups/Crp0InGr001", false),
+        ] {
+            assert_eq!(is_write_path(path), yes, "{path}");
         }
     }
 
