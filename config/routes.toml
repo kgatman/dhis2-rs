@@ -1989,3 +1989,171 @@ methods = ["PUT"]
 path = "/api/indicatorTypes/{uid}/translations"
 backend = "rust"
 note = "IndicatorTypeController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/indicatorGroups"
+backend = "rust"
+note = "IndicatorGroupController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/indicatorGroups/{uid}"
+backend = "rust"
+note = "IndicatorGroupController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/indicatorGroups/{uid}/sharing"
+backend = "rust"
+note = "IndicatorGroupController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/indicatorGroups/{uid}/translations"
+backend = "rust"
+note = "IndicatorGroupController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/dataElementGroups"
+backend = "rust"
+note = "DataElementGroupController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/dataElementGroups/{uid}"
+backend = "rust"
+note = "DataElementGroupController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataElementGroups/{uid}/sharing"
+backend = "rust"
+note = "DataElementGroupController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataElementGroups/{uid}/translations"
+backend = "rust"
+note = "DataElementGroupController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/validationRuleGroups"
+backend = "rust"
+note = "ValidationRuleGroupController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/validationRuleGroups/{uid}"
+backend = "rust"
+note = "ValidationRuleGroupController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/validationRuleGroups/{uid}/sharing"
+backend = "rust"
+note = "ValidationRuleGroupController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/validationRuleGroups/{uid}/translations"
+backend = "rust"
+note = "ValidationRuleGroupController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/predictorGroups"
+backend = "rust"
+note = "PredictorGroupController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/predictorGroups/{uid}"
+backend = "rust"
+note = "PredictorGroupController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/predictorGroups/{uid}/sharing"
+backend = "rust"
+note = "PredictorGroupController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/predictorGroups/{uid}/translations"
+backend = "rust"
+note = "PredictorGroupController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/programIndicatorGroups"
+backend = "rust"
+note = "ProgramIndicatorGroupController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/programIndicatorGroups/{uid}"
+backend = "rust"
+note = "ProgramIndicatorGroupController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programIndicatorGroups/{uid}/sharing"
+backend = "rust"
+note = "ProgramIndicatorGroupController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programIndicatorGroups/{uid}/translations"
+backend = "rust"
+note = "ProgramIndicatorGroupController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/indicatorGroupSets"
+backend = "rust"
+note = "IndicatorGroupSetController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/indicatorGroupSets/{uid}"
+backend = "rust"
+note = "IndicatorGroupSetController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/indicatorGroupSets/{uid}/sharing"
+backend = "rust"
+note = "IndicatorGroupSetController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/indicatorGroupSets/{uid}/translations"
+backend = "rust"
+note = "IndicatorGroupSetController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/dataElementGroupSets"
+backend = "rust"
+note = "DataElementGroupSetController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/dataElementGroupSets/{uid}"
+backend = "rust"
+note = "DataElementGroupSetController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataElementGroupSets/{uid}/sharing"
+backend = "rust"
+note = "DataElementGroupSetController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataElementGroupSets/{uid}/translations"
+backend = "rust"
+note = "DataElementGroupSetController#replaceTranslations"

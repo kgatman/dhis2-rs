@@ -85,8 +85,8 @@ pub struct Audit<'a> {
     pub klass: &'a str,
     pub uid: &'a str,
     pub code: Option<&'a str>,
-    /// Whether objects of this type can have attribute values. (The audited one has none.)
-    pub attribute_values: bool,
+    /// The fields with `@AuditAttribute`, besides `uid`.
+    pub attributes: &'a [&'a str],
     /// By field name, as JSON.
     pub data: BTreeMap<String, String>,
 }
@@ -98,10 +98,10 @@ impl Audit<'_> {
             return "{}".into();
         }
         let mut members = BTreeMap::from([("uid".to_string(), json::string_literal(self.uid))]);
-        if self.attribute_values {
+        if self.attributes.contains(&"attributeValues") {
             members.insert("attributeValues".into(), r#""{}""#.into());
         }
-        if let Some(code) = self.code {
+        if let Some(code) = self.code.filter(|_| self.attributes.contains(&"code")) {
             members.insert("code".into(), json::string_literal(code));
         }
         object(&members)
@@ -236,7 +236,7 @@ mod tests {
             klass: "org.hisp.dhis.constant.Constant",
             uid: "AudMeas0001",
             code: Some("AC"),
-            attribute_values: true,
+            attributes: &["code", "attributeValues"],
             data: BTreeMap::from([
                 ("name".into(), r#""a""#.into()),
                 ("value".into(), "1.0E20".into()),
