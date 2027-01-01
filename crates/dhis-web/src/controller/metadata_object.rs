@@ -173,7 +173,7 @@ enum Source {
 }
 
 /// `RelativePeriods#setRelativePeriodsFromEnums`: each flag and its `RelativePeriodEnum`.
-const RELATIVE_PERIODS: [(&str, &str); 45] = [
+pub(crate) const RELATIVE_PERIODS: [(&str, &str); 45] = [
     ("thisDay", "TODAY"),
     ("yesterday", "YESTERDAY"),
     ("last3Days", "LAST_3_DAYS"),
