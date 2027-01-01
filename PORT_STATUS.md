@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2797 | 0 | 306 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2787 | 0 | 316 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -648,6 +648,18 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Interpretations are postponed: Java only creates them with random ids (the metadata import ignores
   them), which the corpora cannot name yet.
 - Evidence: `corpus/phase2/filters-{objects,lists,gist}.jsonl` (1084 cases, four users).
+
+## Dashboards (session 4)
+
+- 10 new routes: `dashboards` and `dashboardItems`. Search (`/search`, `/q`), `metadata` and cascade
+  sharing stay on Java; the first two also match the `{uid}` route, which sends them on.
+- Layout, item settings and the embedded dashboard are JSON value classes, described in
+  `criteria.rs`. `allowedFilters` and `favorites` are stored lists (`jbList`, `jbSet`), now read for
+  every type; `favorite` is whether the user is in `favorites`.
+- The type and the counts of an item are computed in SQL, in the order of Java's getters.
+- On Java until those types are ported: every property of a visualization, map or event report
+  nested in an item (`visualization[*]`); single properties work.
+- Evidence: `corpus/phase2/dashboards-{objects,lists,gist}.jsonl` (1667 cases, four users).
 
 ## Next tasks (session 4)
 

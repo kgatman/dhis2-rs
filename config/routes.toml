@@ -1876,3 +1876,63 @@ methods = ["GET", "HEAD"]
 path = "/api/programStageWorkingLists/{uid}/{property}/gist"
 backend = "rust"
 note = "ProgramStageWorkingListController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboards"
+backend = "rust"
+note = "DashboardController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboards/gist"
+backend = "rust"
+note = "DashboardController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboards/{uid}"
+backend = "rust"
+note = "DashboardController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboards/{uid}/gist"
+backend = "rust"
+note = "DashboardController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboards/{uid}/{property}/gist"
+backend = "rust"
+note = "DashboardController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboardItems"
+backend = "rust"
+note = "DashboardItemController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboardItems/gist"
+backend = "rust"
+note = "DashboardItemController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboardItems/{uid}"
+backend = "rust"
+note = "DashboardItemController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboardItems/{uid}/gist"
+backend = "rust"
+note = "DashboardItemController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboardItems/{uid}/{property}/gist"
+backend = "rust"
+note = "DashboardItemController#getObjectPropertyGist"

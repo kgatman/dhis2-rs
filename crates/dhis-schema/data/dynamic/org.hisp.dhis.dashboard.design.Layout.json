@@ -1,0 +1,34 @@
+{
+ "columns": {
+  "name": "column",
+  "fieldName": "columns",
+  "collectionName": "columns",
+  "klass": "java.util.List",
+  "itemKlass": "org.hisp.dhis.dashboard.design.Column",
+  "propertyType": "COLLECTION",
+  "itemPropertyType": "COMPLEX",
+  "collection": true,
+  "simple": false,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "spacing": {
+  "name": "spacing",
+  "fieldName": "spacing",
+  "klass": "org.hisp.dhis.dashboard.design.Spacing",
+  "propertyType": "COMPLEX",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": false,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ }
+}

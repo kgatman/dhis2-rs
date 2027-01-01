@@ -98,6 +98,8 @@ pub const GIST_TYPES: &[&str] = &[
     "eventFilter",
     "trackedEntityInstanceFilter",
     "programStageWorkingList",
+    "dashboard",
+    "dashboardItem",
 ];
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -1002,6 +1004,20 @@ fn json_value(text: &str, kind: JsonKind) -> Option<String> {
         JsonKind::Sharing => jsonb::sharing_json(text),
         JsonKind::Translations => jsonb::translations_json(text),
         JsonKind::Style => jsonb::style_json(text),
+        JsonKind::StringList => {
+            let mut out = String::from("[");
+            for (i, v) in super::metadata_object::string_list(text)?
+                .iter()
+                .enumerate()
+            {
+                if i > 0 {
+                    out.push(',');
+                }
+                output::write_string(&mut out, v);
+            }
+            out.push(']');
+            Some(out)
+        }
         JsonKind::StringSet => {
             use dhis_core_model::java::hash::{Construction, hash_set_order};
             let items: Vec<String> = serde_json::from_str(text).ok()?;

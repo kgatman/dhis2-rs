@@ -1,0 +1,32 @@
+{
+ "expanded": {
+  "name": "expanded",
+  "fieldName": "expanded",
+  "klass": "java.lang.Boolean",
+  "propertyType": "BOOLEAN",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "visible": {
+  "name": "visible",
+  "fieldName": "visible",
+  "klass": "java.lang.Boolean",
+  "propertyType": "BOOLEAN",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ }
+}

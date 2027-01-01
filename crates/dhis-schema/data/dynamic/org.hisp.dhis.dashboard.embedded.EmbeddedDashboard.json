@@ -1,0 +1,62 @@
+{
+ "id": {
+  "name": "id",
+  "fieldName": "id",
+  "klass": "java.lang.String",
+  "propertyType": "TEXT",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "options": {
+  "name": "options",
+  "fieldName": "options",
+  "klass": "org.hisp.dhis.dashboard.embedded.EmbeddedOptions",
+  "propertyType": "COMPLEX",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": false,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "provider": {
+  "name": "provider",
+  "fieldName": "provider",
+  "klass": "org.hisp.dhis.dashboard.embedded.EmbeddedProvider",
+  "propertyType": "CONSTANT",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "security": {
+  "name": "security",
+  "fieldName": "security",
+  "klass": "org.hisp.dhis.dashboard.embedded.EmbeddedSecurity",
+  "propertyType": "COMPLEX",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": false,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ }
+}
