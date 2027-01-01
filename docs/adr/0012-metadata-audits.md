@@ -43,3 +43,11 @@ broker. Without audits of its own, Rust could not write under the default config
 ## Evidence
 
 `ci/e2e/compare-writes.sh` runs with both audits on and compares rows and lines of every scenario.
+
+## Amendment: types with members
+
+Measured, and reproduced: an update that takes members out and in again is audited even if nothing
+changed; a `PATCH` of a type with an inverse collection (`groupSets`) writes two entries, the first with
+the values from before but the new members and code; a deletion by someone else than the last editor
+writes an update first; `/sharing` and `/translations` leave the members out. Which fields are in
+`attributes` depends on the class (`@AuditAttribute`) and is listed per type.

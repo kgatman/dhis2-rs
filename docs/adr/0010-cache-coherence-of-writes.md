@@ -53,3 +53,9 @@ No Java code changes. When Java serves nothing any more, all three go.
   validating import 5.5/6.2). Not measured on a large one, nor with many users.
 - The publish is not acknowledged by Java. The 90 tries show no stale read, not that there is none.
 - Other in-memory state of Java (settings, sessions of changed users, `PaginationCacheManager`).
+
+## Amendment: collections
+
+Java caches collections apart from the entities. When the members of a group change, Rust also sends
+`<server id>:collection:<class>:<class>.<field>:<owner id>` for the group's own collection and, for each
+member added or removed, for the other side (`Indicator.groups`), and an update of the members' class.

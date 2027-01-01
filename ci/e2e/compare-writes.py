@@ -82,10 +82,17 @@ def row(s, uid):
     r.pop(s["table"] + "id")
     if isinstance(r.get("translations"), list):  # a set
         r["translations"].sort(key=json.dumps)
+    if "members table" in s:  # [table, key column, element column, index column]
+        table, key, element, *index = s["members table"]
+        where = f"{key} = (select {s.get('id column', key)} from {s['table']} where uid = '{uid}')"
+        r["members"] = json.loads(sql(
+            f"select coalesce(json_agg({element} order by {index[0] if index else element}), '[]') from {table} where {where}"))
+        if index:
+            r["positions"] = sql(f"select string_agg({index[0]}::text, ',' order by {index[0]}) from {table} where {where}")
     return r
 
 
-def audits(uid, started, last):
+def audits(s, uid, started, last):
     """The audits since `started`, once the one of type `last` is there: Java writes them some time
     after its answer, in order."""
     since = datetime.datetime.fromtimestamp(started, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
@@ -111,6 +118,9 @@ def audits(uid, started, last):
             lines.append({"members": list(entry), **entry})
     for entry in [r["data"] for r in rows] + [l["data"] for l in lines]:
         entry["translations"].sort(key=json.dumps)
+        for name, value in entry.items():
+            if name in s.get("sets", []):
+                value.sort()
         # a PUT's audit shows a `created` of its own
         entry["created = lastUpdated"] = entry["created"] == entry["lastUpdated"]
     return {"rows": rows, "lines": lines}
@@ -118,13 +128,22 @@ def audits(uid, started, last):
 
 def seen_by_java(s, uid):
     out = []
-    for path in (f"/api/{s['type']}/{uid}?fields=:owner,access", f"/api/{s['type']}/{uid}",
+    # the other side of a collection, which Java caches with each element
+    inverse = [f"/api/{path}" for path in s.get("inverse", [])]
+    for path in (*inverse, f"/api/{s['type']}/{uid}?fields=:owner,access", f"/api/{s['type']}/{uid}",
                  f"/api/{s['type']}?filter=id:eq:{uid}&fields=:owner",
                  f"/api/{s['type']}?filter=id:in:[{uid},{NEIGHBOURS}]&fields=id,name&order=name:asc"):
         status, _, text = request(java, "GET", path)
         body = json.loads(text)
-        if isinstance(body.get("translations"), list):
+        if path not in inverse and isinstance(body.get("translations"), list):
             body["translations"].sort(key=json.dumps)
+        if path in inverse:
+            # others change the same elements meanwhile
+            body = json.dumps(body).count(f'"{uid}"')
+        else:
+            if s.get("sets"):
+                sort_references(body)
+                body.pop("aggregationType", None)  # of a group: that of its first member
         out.append((path.replace(uid, "<uid>"), status, body))
     return out
 
@@ -145,7 +164,7 @@ def run(s, send):
     if s.get("warm"):
         seen_by_java(s, uid)
     if audit_log and s.get("given") is not None:
-        audits(uid, prepared, "CREATE")
+        audits(s, uid, prepared, "CREATE")
     started = time.time()
     status, headers, text = send(s["method"], s["path"], s.get("body"),
                                  s.get("user", "admin"), s.get("headers"))
@@ -166,7 +185,7 @@ def run(s, send):
         last = "DELETE" if deleted or s["method"] == "DELETE" and out["row"] is None else None
         if status == 404:
             last = None
-        out["audits"] = audits(target, started, last)
+        out["audits"] = audits(s, target, started, last)
     out = fresh(json.dumps(out, sort_keys=True, indent=1), started)
     return out.replace(target, "<uid>") if generated else out
 
@@ -188,6 +207,13 @@ def through_gateway(s):
 
 
 def compare(s):
+    try:
+        return compared(s)
+    except (AssertionError, KeyError, ValueError) as e:  # the others are still worth running
+        return [f"stopped: {e!r}"[:600]], []
+
+
+def compared(s):
     expected = run(s, lambda *args: request(java, *args))
     actual, reasons = through_gateway(s)
     problems = []
@@ -199,12 +225,52 @@ def compare(s):
     return problems, reasons
 
 
+def sort_references(value):
+    """Java's sets have no order."""
+    for v in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        sort_references(v)
+    if isinstance(value, list) and value and all(isinstance(v, dict) and set(v) == {"id"} for v in value):
+        value.sort(key=json.dumps)
+
+
+def copy_objects():
+    """What the corpus lacks: a third predictor and program indicator, a public data element group."""
+    for path, source, uid in (("predictors", "Crp0Pred001", "Crp0Pred003"),
+                              ("programIndicators", "Crp0PInd001", "Crp0PInd003"),
+                              ("dataElementGroups", "Crp0DEGr001", "Crp0DEGr009")):
+        body = json.loads(request(java, "GET", f"/api/{path}/{source}?fields=:owner")[2])
+        body |= {"id": uid, "name": f"Copy {uid}", "shortName": f"Copy {uid}", "sharing": {"public": "r-------"}}
+        for name in ("code", "analyticsPeriodBoundaries"):  # with uids of their own
+            body.pop(name, None)
+        status, _, text = request(java, "POST", f"/api/{path}", body)
+        assert status == 201 or status == 409 and "E5000" in text, (status, text)
+
+
+def create_editor(types):
+    """`corpuseditor`, who may create and delete the types but is no superuser."""
+    authorities = set()
+    for schema in json.loads(request(java, "GET", "/api/schemas?fields=plural,authorities")[2])["schemas"]:
+        if schema["plural"] in types:
+            authorities.update(a for entry in schema["authorities"] for a in entry["authorities"])
+    role = {"id": "Crp0Role090", "name": "corpus editor role", "authorities": sorted(authorities - {"ALL"})}
+    status = request(java, "POST", "/api/userRoles", role)[0]
+    if status == 409:
+        status = request(java, "PUT", "/api/userRoles/Crp0Role090", role)[0]
+    assert status in (200, 201), status
+    status, _, text = request(java, "POST", "/api/users", {
+        "id": "Crp0User090", "username": "corpuseditor", "password": "Corpus123!", "firstName": "Corpus",
+        "surname": "Editor", "userRoles": [{"id": "Crp0Role090"}]})
+    assert status in (201, 409), (status, text)
+
+
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../corpus/writes")
 scenarios = [s for f in sorted(glob.glob(root + "/*.json")) for s in json.load(open(f))
              if os.environ.get("ONLY", "") in s["name"]]
 assert len({s["uid"] for s in scenarios}) == len(scenarios), "a uid is used twice"
+copy_objects()
+create_editor({s["type"] for s in scenarios})
 failed = 0
-with ThreadPoolExecutor(8) as pool:
+with ThreadPoolExecutor(12) as pool:
     for s, (problems, reasons) in zip(scenarios, pool.map(compare, scenarios)):
         failed += bool(problems)
         print("FAIL" if problems else "PASS", s["name"], f"({reasons[0]})" if reasons else "")

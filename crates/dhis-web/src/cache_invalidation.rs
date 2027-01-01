@@ -113,33 +113,43 @@ impl CacheInvalidation {
         }
     }
 
-    /// Announces a committed change. The row cannot be taken back at this point, so a failure is
-    /// retried and then only logged.
+    /// Announces a committed change.
     pub async fn publish(&self, change: Change, klass: &str, id: i64) {
         for operation in change.operations() {
-            let message = format!("{}:{operation}:{klass}:{id}", self.server_id);
-            let mut tries = 0;
-            loop {
-                let sent: RedisResult<u64> = redis::cmd("PUBLISH")
-                    .arg(CHANNEL)
-                    .arg(&message)
-                    .query_async(&mut self.connection.clone())
-                    .await;
-                tries += 1;
-                match sent {
-                    Ok(0) => error!("no Java server received the change {operation} {klass} {id}"),
-                    Ok(_) => {}
-                    Err(e) if tries < 5 => {
-                        warn!("change {operation} {klass} {id} not announced yet: {e}");
-                        tokio::time::sleep(Duration::from_millis(200)).await;
-                        continue;
-                    }
-                    Err(e) => error!(
-                        "Java was not told about {operation} {klass} {id} and may serve old data: {e}"
-                    ),
+            self.send(&format!("{operation}:{klass}:{id}")).await;
+        }
+    }
+
+    /// Announces that the collection `role` (`<class>.<property>`) of some objects has changed.
+    pub async fn publish_collection(&self, klass: &str, property: &str, owners: &[i64]) {
+        for owner in owners {
+            self.send(&format!("collection:{klass}:{klass}.{property}:{owner}"))
+                .await;
+        }
+    }
+
+    /// The rows cannot be taken back at this point, so a failure is retried and then only logged.
+    async fn send(&self, change: &str) {
+        let message = format!("{}:{change}", self.server_id);
+        let mut tries = 0;
+        loop {
+            let sent: RedisResult<u64> = redis::cmd("PUBLISH")
+                .arg(CHANNEL)
+                .arg(&message)
+                .query_async(&mut self.connection.clone())
+                .await;
+            tries += 1;
+            match sent {
+                Ok(0) => error!("no Java server received the change {change}"),
+                Ok(_) => {}
+                Err(e) if tries < 5 => {
+                    warn!("change {change} not announced yet: {e}");
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
                 }
-                break;
+                Err(e) => error!("Java was not told about {change} and may serve old data: {e}"),
             }
+            break;
         }
     }
 }

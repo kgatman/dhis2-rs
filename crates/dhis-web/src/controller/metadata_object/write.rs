@@ -28,10 +28,94 @@ use crate::metadata_audit::{Audit, AuditType, Sinks};
 /// The types Rust writes: no import hook, no deletion handler and no property beyond the kinds in
 /// [`Column`]. With each, the properties that are primitives in Java: absent or `null` in the
 /// payload they are 0, not missing.
-pub const WRITE_TYPES: &[(&str, &[&str])] = &[
-    ("constant", &["value"]),
-    ("indicatorType", &["factor", "number"]),
+pub const WRITE_TYPES: &[WriteType] = &[
+    WriteType::new("constant", &["value"], &["code", "attributeValues"]),
+    WriteType::new("indicatorType", &["factor", "number"], &["code"]),
+    WriteType::new("indicatorGroup", &[], &["attributeValues"]),
+    WriteType::new("dataElementGroup", &[], &[]),
+    WriteType::new("validationRuleGroup", &[], &["code", "attributeValues"]),
+    WriteType::new("predictorGroup", &[], &["code", "attributeValues"]),
+    WriteType::new("programIndicatorGroup", &[], &["code", "attributeValues"])
+        .deleted_with_members(),
+    WriteType::new("indicatorGroupSet", &[], &[])
+        .false_if_absent(&["compulsory"])
+        .positions_from(1)
+        .deleted_with_members(),
+    WriteType::new("dataElementGroupSet", &["dataDimension"], &[])
+        .true_if_absent(&["dataDimension"])
+        .false_if_absent(&["compulsory"])
+        .positions_from(1)
+        .members_replaced()
+        .deleted_with_members(),
 ];
+
+#[derive(Debug)]
+pub struct WriteType {
+    singular: &'static str,
+    primitives: &'static [&'static str],
+    /// Those of them that start as `true`.
+    true_if_absent: &'static [&'static str],
+    /// `Boolean`s that start as `false`. `null` is stored, but read as `false`: Java's to handle.
+    false_if_absent: &'static [&'static str],
+    /// `@ListIndexBase`: the position of a list's first element. From any other Java cannot load
+    /// the list.
+    first_position: Option<i32>,
+    /// A setter of the class puts a new collection in the place of the loaded one (`setItems`), so
+    /// that every update is one of the collection.
+    members_replaced: bool,
+    /// The fields with `@AuditAttribute`, besides `uid`.
+    audit_attributes: &'static [&'static str],
+    /// No `DeletionHandler` updates the members when an object is deleted.
+    deleted_with_members: bool,
+}
+
+impl WriteType {
+    const fn new(
+        singular: &'static str,
+        primitives: &'static [&'static str],
+        audit_attributes: &'static [&'static str],
+    ) -> Self {
+        Self {
+            singular,
+            primitives,
+            true_if_absent: &[],
+            false_if_absent: &[],
+            first_position: None,
+            members_replaced: false,
+            audit_attributes,
+            deleted_with_members: false,
+        }
+    }
+
+    const fn true_if_absent(mut self, properties: &'static [&'static str]) -> Self {
+        self.true_if_absent = properties;
+        self
+    }
+
+    const fn false_if_absent(mut self, properties: &'static [&'static str]) -> Self {
+        self.false_if_absent = properties;
+        self
+    }
+
+    const fn positions_from(mut self, first: i32) -> Self {
+        self.first_position = Some(first);
+        self
+    }
+
+    const fn members_replaced(mut self) -> Self {
+        self.members_replaced = true;
+        self
+    }
+
+    const fn deleted_with_members(mut self) -> Self {
+        self.deleted_with_members = true;
+        self
+    }
+
+    fn of(schema: &RegisteredSchema) -> Option<&'static Self> {
+        WRITE_TYPES.iter().find(|t| t.singular == schema.singular)
+    }
+}
 
 /// What a request asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +148,7 @@ impl Operation {
 
 pub fn routes() -> Router<Arc<AppState>> {
     let mut r = Router::new();
-    for (singular, _) in WRITE_TYPES {
+    for WriteType { singular, .. } in WRITE_TYPES {
         let schema = registered::by_singular(singular).expect("registered schema");
         let endpoint = schema.controller_path();
         let on_object = |operation: Operation| {
@@ -156,12 +240,66 @@ const COMMON: &[&str] = &[
     "attributeValues",
 ];
 
+/// The one collection of references an object of the type owns (the members of a group), in a join
+/// table.
+#[derive(Debug)]
+struct Collection {
+    /// The member of the payload.
+    name: &'static str,
+    /// The Java field: the collection's role and its name in audits.
+    field: &'static str,
+    table: &'static str,
+    key_column: &'static str,
+    element_column: &'static str,
+    /// The position, for a list.
+    index_column: Option<&'static str>,
+    element: &'static RegisteredSchema,
+    element_entity: &'static Entity,
+    /// The field of the element that is the other side of this collection.
+    inverse: Option<&'static str>,
+}
+
+impl Collection {
+    fn of(
+        schema: &RegisteredSchema,
+        p: &'static Property,
+        mapped: &'static hibernate::MappedProperty,
+    ) -> Option<Self> {
+        let klass = mapped.element_class.as_deref()?;
+        let field = p.field_name.as_deref()?;
+        let element_entity = hibernate::entity(klass).filter(|e| e.is_plain_class())?;
+        let table = mapped.table.as_deref()?;
+        let is_inverse = |m: &hibernate::MappedProperty| {
+            m.inverse
+                && m.element_class.as_deref() == Some(&schema.klass)
+                && (m.mapped_by.as_deref() == Some(field) || m.table.as_deref() == Some(table))
+        };
+        Some(Self {
+            name: p.collection_name.as_deref()?,
+            field,
+            table,
+            key_column: mapped.key_column.as_deref()?,
+            element_column: mapped.element_column.as_deref()?,
+            index_column: mapped.index_column.as_deref(),
+            element: registered::by_klass(klass)?,
+            element_entity,
+            inverse: (element_entity.properties.iter())
+                .find(|(_, m)| is_inverse(m))
+                .map(|(name, _)| name.as_str()),
+        })
+    }
+}
+
 struct Target {
+    write_type: &'static WriteType,
     schema: &'static RegisteredSchema,
     entity: &'static Entity,
     table: &'static str,
     id_column: &'static str,
     fields: Vec<Field>,
+    collection: Option<Collection>,
+    /// Whether it has collections the other side stores. A patch resets them, which Java audits.
+    has_inverse: bool,
 }
 
 impl Target {
@@ -169,19 +307,29 @@ impl Target {
         let entity = hibernate::entity(&schema.klass)
             .filter(|e| e.is_plain_class())
             .ok_or(NotPorted("mapping shape"))?;
-        let primitives = WRITE_TYPES
-            .iter()
-            .find(|(s, _)| *s == schema.singular)
-            .map_or(&[][..], |(_, p)| *p);
+        let write_type = WriteType::of(schema).ok_or(NotPorted("type"))?;
         let mut fields = Vec::new();
+        let mut collection = None;
+        let mut has_inverse = false;
         for p in schema.properties.iter().filter(|p| p.persisted) {
             if COMMON.contains(&p.name.as_str()) {
                 continue;
             }
             let field_name = p.field_name.as_deref().unwrap_or(&p.name);
-            let column = entity
-                .properties
-                .get(field_name)
+            let mapped = entity.properties.get(field_name);
+            if p.collection {
+                match mapped.ok_or(NotPorted("property mapping"))? {
+                    // the other side's to store
+                    m if m.inverse => has_inverse = true,
+                    m if collection.is_none() && p.owner && p.min.is_none_or(|min| min <= 0.0) => {
+                        let c = Collection::of(schema, p, m);
+                        collection = Some(c.ok_or(NotPorted("collection mapping"))?);
+                    }
+                    _ => return Err(NotPorted("collection mapping")),
+                }
+                continue;
+            }
+            let column = mapped
                 .filter(|m| m.kind == "property" && !m.formula && m.column_table.is_none())
                 .and_then(|m| m.column.as_deref());
             let kind = match p.klass.as_deref() {
@@ -199,15 +347,18 @@ impl Target {
                 name: &p.name,
                 column,
                 kind,
-                primitive: primitives.contains(&p.name.as_str()),
+                primitive: write_type.primitives.contains(&p.name.as_str()),
             });
         }
         Ok(Self {
+            write_type,
             schema,
             entity,
             table: entity.table.as_deref().ok_or(NotPorted("table"))?,
             id_column: &entity.id.as_ref().ok_or(NotPorted("id"))?.column,
             fields,
+            collection,
+            has_inverse,
         })
     }
 
@@ -267,6 +418,8 @@ struct Payload {
     sharing: Option<dhis_acl::Sharing>,
     /// `{"locale","property","value"}` each, without duplicates.
     translations: Vec<Value>,
+    /// The uids in the collection.
+    members: Vec<String>,
 }
 
 /// `EmptyStringToNullStdDeserializer`, for JSON strings and `null` only.
@@ -305,6 +458,24 @@ fn ignored_reference(raw: &RawValue) -> Result<(), NotPorted> {
         known.contains(&k.as_str()) && (v.is_null() || v.as_str().is_some_and(|s| !s.is_empty()))
     });
     plain.then_some(()).ok_or(NotPorted("payload: reference"))
+}
+
+/// A collection of references, by uid. `ReferencesCheck` refuses duplicates.
+fn references(raw: &RawValue) -> Result<Vec<String>, NotPorted> {
+    let bad = NotPorted("payload: collection");
+    let v: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(v.len());
+    for reference in v {
+        ignored_reference(&reference)?;
+        let v: BTreeMap<String, Value> = serde_json::from_str(reference.get()).map_err(|_| bad)?;
+        let uid = v.get("id").and_then(Value::as_str).ok_or(bad)?;
+        if !is_valid_uid(uid) || !seen.insert(uid.to_string()) {
+            return Err(bad);
+        }
+        out.push(uid.to_string());
+    }
+    Ok(out)
 }
 
 /// `Sharing`; `None` when it is `null`.
@@ -386,6 +557,8 @@ struct PatchOperation {
     path: String,
     #[serde(default, deserialize_with = "present")]
     value: Option<Box<RawValue>>,
+    /// Of `remove-by-id`.
+    id: Option<String>,
 }
 
 /// A member that is there, `null` included.
@@ -393,24 +566,60 @@ fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Box<RawValue>>, D::
     serde::Deserialize::deserialize(d).map(Some)
 }
 
+/// Appends to the collection (`/members/-`), or takes one reference out of it.
+fn patch_collection(
+    object: &mut Members,
+    name: &str,
+    path: &str,
+    o: PatchOperation,
+) -> Result<(), NotPorted> {
+    let bad = NotPorted("patch: collection");
+    let (_, raw) = (object.0.iter_mut())
+        .find(|(member, _)| member == name)
+        .ok_or(bad)?;
+    let mut items: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    match (o.op.as_str(), o.value, o.id) {
+        ("add", Some(value), None) => items.push(value),
+        ("remove-by-id", None, Some(id)) if path == name && is_valid_uid(&id) => {
+            let is = |item: &RawValue| {
+                serde_json::from_str::<Value>(item.get()).is_ok_and(|v| v["id"] == *id)
+            };
+            if let Some(i) = items.iter().position(|item| is(item)) {
+                items.remove(i);
+            }
+        }
+        _ => return Err(bad),
+    }
+    *raw = serde_json::value::to_raw_value(&items).map_err(|_| bad)?;
+    Ok(())
+}
+
 /// `JsonPatchManager#apply`, for operations on members of the object itself: `add` and `replace`
 /// set one, `remove` leaves it out.
 fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members, NotPorted> {
     let operations: Vec<PatchOperation> =
         serde_json::from_slice(body).map_err(|_| NotPorted("patch: not understood"))?;
+    let members = target.collection.as_ref().map(|c| c.name);
     for o in operations {
-        let name = o
-            .path
-            .strip_prefix('/')
+        let path = o.path.clone();
+        let path = path.strip_prefix('/').ok_or(NotPorted("patch: path"))?;
+        if let Some(name) = members
+            && (path.strip_suffix("/-") == Some(name) || o.op == "remove-by-id")
+        {
+            patch_collection(&mut object, name, path, o)?;
+            continue;
+        }
+        let name = Some(path)
             .filter(|n| {
                 target.fields.iter().any(|f| f.name == *n)
                     || ["sharing", "translations"].contains(n)
+                    || members == Some(n)
             })
             .ok_or(NotPorted("patch: path"))?;
         object.0.retain(|(member, _)| member != name);
-        match (o.op.as_str(), o.value) {
-            ("add" | "replace", Some(value)) => object.0.push((name.to_string(), value)),
-            ("remove", None) => {}
+        match (o.op.as_str(), o.value, o.id) {
+            ("add" | "replace", Some(value), None) => object.0.push((name.to_string(), value)),
+            ("remove", None, None) => {}
             _ => return Err(NotPorted("patch: operation")),
         }
     }
@@ -449,6 +658,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             out.values.insert(f.name, value);
             continue;
         }
+        if target.collection.as_ref().is_some_and(|c| c.name == name) {
+            out.members = references(raw)?;
+            continue;
+        }
         match name.as_str() {
             "id" => out.uid = string(raw)?,
             "created" => out.created = date(raw)?,
@@ -483,6 +696,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     || p.collection_name.as_deref() == Some(other)
                     || p.field_name.as_deref() == Some(other)
             }) {
+                // the other side's to store
+                Some(p) if p.collection && p.persisted && !p.owner => {
+                    references(raw)?;
+                }
                 // computed ones cannot be set
                 Some(p) if p.writable => return Err(NotPorted("payload: property")),
                 _ => {}
@@ -494,7 +711,14 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         let p = f.property;
         match out.values.get(f.name) {
             None if f.primitive => {
-                out.values.insert(f.name, f.kind.zero());
+                let value = match target.write_type.true_if_absent.contains(&f.name) {
+                    true => Stored::Bool(true),
+                    false => f.kind.zero(),
+                };
+                out.values.insert(f.name, value);
+            }
+            None if target.write_type.false_if_absent.contains(&f.name) => {
+                out.values.insert(f.name, Stored::Bool(false));
             }
             None | Some(Stored::Text(None)) if p.required => {
                 return Err(NotPorted("payload: required property missing"));
@@ -642,6 +866,11 @@ async fn write(
     check_request(operation, &parts.headers, parts.query.as_deref())?;
     // MetadataObject is @Auditable
     let sinks = Sinks::of(&state.config, operation.audit_type()).map_err(NotPorted)?;
+    // of what a deletion changes first
+    let update_sinks = match operation {
+        Operation::Delete => Sinks::of(&state.config, AuditType::Update).map_err(NotPorted)?,
+        _ => None,
+    };
     if uid.as_deref().is_some_and(|u| !is_valid_uid(u)) {
         return Err(NotPorted("not an object id"));
     }
@@ -675,9 +904,9 @@ async fn write(
         tx: &mut tx,
         target: &target,
         user: &acl_user,
-        audited: sinks.is_some(),
-        audit: None,
-        before: None,
+        audited: sinks.is_some() || update_sinks.is_some(),
+        audits: Vec::new(),
+        changed_members: Vec::new(),
     };
     let (id, uid) = match (uid, given) {
         (None, Some(p)) => w.insert(p).await?,
@@ -685,7 +914,7 @@ async fn write(
         (Some(uid), given) => {
             let persisted = w.lock(&uid).await?;
             match (operation, given) {
-                (_, Some(p)) => w.update(&persisted, p).await?,
+                (_, Some(p)) => w.update(&persisted, p, false).await?,
                 (Operation::Patch, _) => {
                     let (object, attribute_values) = w.members(&persisted).await?;
                     if attribute_values == Some(true) {
@@ -696,11 +925,7 @@ async fn write(
                         return Err(NotPorted("metadata audit: attribute values"));
                     }
                     let p = payload(&target, &patched(&target, object, body)?)?;
-                    w.update(&persisted, p).await?;
-                    // the patched object came with its own
-                    if let Some(after) = &mut w.audit {
-                        after.created = w.before.take().and_then(|before| before.created);
-                    }
+                    w.update(&persisted, p, true).await?;
                 }
                 (Operation::Delete, _) => w.delete(&persisted).await?,
                 (Operation::Sharing, _) => w.set_sharing(&persisted, body).await?,
@@ -709,29 +934,46 @@ async fn write(
             (persisted.id, uid)
         }
     };
-    let audited = w.audit.take();
-    let audit = audited.as_ref().zip(sinks.as_ref()).map(|(state, sinks)| {
+    let changed_members = std::mem::take(&mut w.changed_members);
+    let audited = std::mem::take(&mut w.audits);
+    let mut audits = Vec::new();
+    for (audit_type, state, code) in &audited {
+        let sinks = if *audit_type == operation.audit_type() {
+            &sinks
+        } else {
+            &update_sinks
+        };
+        let Some(sinks) = sinks else { continue };
         let audit = Audit {
-            audit_type: operation.audit_type(),
+            audit_type: *audit_type,
             created_by: &identity.username,
             klass: &schema.klass,
             uid: &uid,
-            code: state.code(),
-            attribute_values: target.has("attributeValues"),
+            code: code.as_deref(),
+            attributes: target.write_type.audit_attributes,
             data: state.audit_data(&target, &uid),
         };
-        (audit, sinks)
-    });
-    if let Some((audit, sinks)) = &audit {
         audit.insert(sinks, &mut tx).await.map_err(db)?;
+        audits.push((audit, sinks));
     }
     tx.commit().await.map_err(db)?;
-    if let Some((audit, sinks)) = &audit {
+    for (audit, sinks) in &audits {
         audit.log(sinks);
     }
     invalidation
         .publish(operation.change(), &schema.klass, id)
         .await;
+    if let Some(c) = &target.collection {
+        (invalidation.publish_collection(&schema.klass, c.field, &[id])).await;
+    }
+    if let (Some(c), [first, ..]) = (&target.collection, &changed_members[..]) {
+        let element = &c.element.klass;
+        if let Some(inverse) = c.inverse {
+            (invalidation.publish_collection(element, inverse, &changed_members)).await;
+        }
+        // for the cached queries of the class
+        invalidation.publish(Change::Update, element, *first).await;
+    }
     Ok(answer(operation, schema, &uid, parts))
 }
 
@@ -783,6 +1025,8 @@ struct ObjectState {
     values: BTreeMap<&'static str, Stored>,
     sharing: dhis_acl::Sharing,
     translations: Vec<Value>,
+    /// `None` when Java does not load them for the operation.
+    members: Option<Vec<String>>,
     /// Whether it has attribute values, or null in their place; what is written never has.
     attribute_values: bool,
     created: Option<String>,
@@ -823,6 +1067,9 @@ impl ObjectState {
         if target.has("sharing") {
             data.insert("sharing".into(), sharing_json(&self.sharing).to_string());
         }
+        if let (Some(c), Some(members)) = (&target.collection, &self.members) {
+            data.insert(c.field.into(), serde_json::json!(members).to_string());
+        }
         for (name, value) in [
             ("created", &self.created),
             ("createdBy", &self.created_by),
@@ -859,12 +1106,18 @@ struct Writer<'a> {
     user: &'a dhis_acl::User<'a>,
     /// Whether what is written has to be audited.
     audited: bool,
-    /// The state to audit, and for an update the one before.
-    audit: Option<ObjectState>,
-    before: Option<ObjectState>,
+    /// What to audit, in this order: the state and the object's code at the end.
+    audits: Vec<(AuditType, ObjectState, Option<String>)>,
+    /// The ids of the elements added to or taken from the collection.
+    changed_members: Vec<i64>,
 }
 
 impl Writer<'_> {
+    fn audit(&mut self, audit_type: AuditType, state: ObjectState) {
+        let code = state.code().map(str::to_string);
+        self.audits.push((audit_type, state, code));
+    }
+
     /// `getEntity`: the object, if the user can read it; locked until the transaction ends.
     async fn lock(&mut self, uid: &str) -> Result<Persisted, NotPorted> {
         let optional = |field| match self.target.optional_column(field) {
@@ -1018,16 +1271,18 @@ impl Writer<'_> {
         let now = time::now_millis();
         let created = time::format_iso_millis(payload.created.unwrap_or(now));
         if self.audited {
-            self.audit = Some(ObjectState {
+            let state = ObjectState {
                 values: payload.values.clone(),
                 sharing: sharing.clone(),
                 translations: Vec::new(),
+                members: Some(payload.members.clone()),
                 attribute_values: false,
                 created: Some(created.clone()),
                 created_by: (self.target.has("createdBy")).then(|| self.user.uid.to_string()),
                 last_updated: Some(time::format_iso_millis(now)),
                 last_updated_by: Some(self.user.uid.to_string()),
-            });
+            };
+            self.audit(AuditType::Create, state);
         }
         // the controller clears the translations of a new object
         let mut a = Assignments::payload(self.target, user_id, now, &sharing, &[], payload.values)?;
@@ -1049,13 +1304,19 @@ impl Writer<'_> {
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db)?;
+        self.set_members(id, &payload.members).await?;
         Ok((id, uid))
     }
 
     /// `handleUpdates` with `IdentifiableObjectBundleHook#preUpdate` and `DefaultMetadataMergeService`:
     /// everything is replaced but the id, the creation and the owner. (The merge ends with
     /// `setUser(createdBy)`, which makes the creator the owner whatever the payload says.)
-    async fn update(&mut self, persisted: &Persisted, payload: Payload) -> Result<(), NotPorted> {
+    async fn update(
+        &mut self,
+        persisted: &Persisted,
+        payload: Payload,
+        patch: bool,
+    ) -> Result<(), NotPorted> {
         self.can_update(persisted)?;
         let user_id = self.prepare_write().await?;
         let sharing = self
@@ -1063,20 +1324,40 @@ impl Writer<'_> {
             .await?;
         let now = time::now_millis();
         if self.audited {
-            let before = self.state(persisted).await?;
+            let mut before = self.state(persisted).await?;
             let after = ObjectState {
                 values: payload.values.clone(),
                 sharing: sharing.clone(),
                 translations: payload.translations.clone(),
+                members: Some(payload.members.clone()),
                 attribute_values: false,
-                // not stored, but this is what Java audits
-                created: Some(time::format_iso_millis(payload.created.unwrap_or(now))),
+                created: if patch {
+                    before.created.clone()
+                } else {
+                    // not stored, but this is what Java audits
+                    Some(time::format_iso_millis(payload.created.unwrap_or(now)))
+                },
                 created_by: persisted.creator.clone(),
                 last_updated: Some(time::format_iso_millis(now)),
                 last_updated_by: Some(self.user.uid.to_string()),
             };
-            self.audit = after.differs(&before).then_some(after);
-            self.before = Some(before);
+            // the members are always taken out and put in anew
+            let has_members = |state: &ObjectState| state.members.iter().any(|m| !m.is_empty());
+            let changed = after.differs(&before)
+                || self.target.has_inverse
+                || self.target.write_type.members_replaced
+                || has_members(&before)
+                || has_members(&after);
+            if patch && self.target.has_inverse {
+                // `resetNonOwnerProperties`, saved with the values from before; the members are
+                // the new ones already
+                before.members.clone_from(&after.members);
+                let code = after.code().map(str::to_string);
+                self.audits.push((AuditType::Update, before, code));
+            }
+            if changed {
+                self.audit(AuditType::Update, after);
+            }
         }
         let a = Assignments::payload(
             self.target,
@@ -1086,7 +1367,105 @@ impl Writer<'_> {
             &payload.translations,
             payload.values,
         )?;
-        self.execute_update(persisted, a).await
+        self.execute_update(persisted, a).await?;
+        self.set_members(persisted.id, &payload.members).await
+    }
+
+    /// Makes `uids` the elements of the collection, in this order. They must exist and be readable
+    /// for the user (`ReferencesCheck`).
+    async fn set_members(&mut self, id: i64, uids: &[String]) -> Result<(), NotPorted> {
+        let Some(c) = &self.target.collection else {
+            return Ok(());
+        };
+        let column = |field: &str| {
+            (c.element_entity.properties.get(field)).and_then(|m| m.column.as_deref())
+        };
+        let (table, element_id) = match (&c.element_entity.table, &c.element_entity.id) {
+            (Some(table), Some(id)) => (table, &id.column),
+            _ => return Err(NotPorted("collection mapping")),
+        };
+        let sql = format!(
+            "select e.{element_id}, e.{uid}, {sharing}::text from {table} e where e.{uid} = any($1)",
+            uid = column("uid").ok_or(NotPorted("collection mapping"))?,
+            sharing = column("sharing").map_or("null".into(), |c| format!("e.{c}")),
+        );
+        let found: Vec<(i64, String, Option<String>)> = sqlx::query_as(AssertSqlSafe(sql))
+            .bind(uids)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        let mut ids = BTreeMap::new();
+        for (id, uid, sharing) in found {
+            let sharing = acl_sharing(sharing.as_deref()).ok_or(NotPorted("sharing"))?;
+            if c.element.shareable && !dhis_acl::can_read(self.user, c.element, &sharing) {
+                return Err(NotPorted("payload: unreadable reference"));
+            }
+            ids.insert(uid, id);
+        }
+        let new: Vec<i64> = uids
+            .iter()
+            .filter_map(|uid| ids.get(uid).copied())
+            .collect();
+        if new.len() != uids.len() {
+            return Err(NotPorted("payload: unknown reference"));
+        }
+
+        let sql = format!(
+            "select {} from {} where {} = $1",
+            c.element_column, c.table, c.key_column
+        );
+        let old: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        let (new_set, old_set): (
+            std::collections::BTreeSet<i64>,
+            std::collections::BTreeSet<i64>,
+        ) = (new.iter().copied().collect(), old.iter().copied().collect());
+        self.changed_members = new_set.symmetric_difference(&old_set).copied().collect();
+        // a list is written anew, as positions may have changed
+        let (gone, added): (Vec<i64>, Vec<i64>) = if c.index_column.is_some() {
+            (old, new)
+        } else {
+            (
+                old_set.difference(&new_set).copied().collect(),
+                new_set.difference(&old_set).copied().collect(),
+            )
+        };
+        if !gone.is_empty() {
+            let sql = format!(
+                "delete from {} where {} = $1 and {} = any($2)",
+                c.table, c.key_column, c.element_column
+            );
+            sqlx::query(AssertSqlSafe(sql))
+                .bind(id)
+                .bind(gone)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(db)?;
+        }
+        if !added.is_empty() {
+            let (index, position) = match (c.index_column, self.target.write_type.first_position) {
+                (Some(column), Some(first)) => {
+                    (format!(", {column}"), format!(", (m.n - 1 + {first})::int"))
+                }
+                (None, _) => (String::new(), String::new()),
+                (Some(_), None) => return Err(NotPorted("list positions")),
+            };
+            let sql = format!(
+                "insert into {} ({}, {}{index}) select $1, m.id{position} \
+                 from unnest($2::bigint[]) with ordinality m(id, n)",
+                c.table, c.key_column, c.element_column
+            );
+            sqlx::query(AssertSqlSafe(sql))
+                .bind(id)
+                .bind(added)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(db)?;
+        }
+        Ok(())
     }
 
     async fn execute_update(
@@ -1118,11 +1497,35 @@ impl Writer<'_> {
         if !dhis_acl::can_delete(self.user, self.target.schema, &persisted.sharing) {
             return Err(NotPorted("not allowed"));
         }
-        if self.audited {
-            let mut state = self.state_without_attributes(persisted).await?;
+        // The deletion handlers also update each member; those of the sets this object is in have
+        // foreign keys.
+        let audited = match self.audited {
+            true => Some(self.state_without_attributes(persisted).await?),
+            false => None,
+        };
+        if let Some(c) = &self.target.collection {
+            let sql = format!(
+                "delete from {} where {} = $1 returning {}",
+                c.table, c.key_column, c.element_column
+            );
+            self.changed_members = sqlx::query_scalar(AssertSqlSafe(sql))
+                .bind(persisted.id)
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            if !self.changed_members.is_empty() && !self.target.write_type.deleted_with_members {
+                return Err(NotPorted("deletion: has members"));
+            }
+        }
+        if let Some(mut state) = audited {
             // set on the object before it goes
-            state.last_updated_by = Some(self.user.uid.to_string());
-            self.audit = Some(state);
+            let user = Some(self.user.uid.to_string());
+            let other_user = state.last_updated_by != user;
+            state.last_updated_by = user;
+            if other_user && self.target.collection.is_some() {
+                self.audit(AuditType::Update, state.clone());
+            }
+            self.audit(AuditType::Delete, state);
         }
         let sql = format!(
             "delete from {} where {} = $1",
@@ -1163,6 +1566,7 @@ impl Writer<'_> {
             values: stored.values,
             sharing: persisted.sharing.clone(),
             translations: stored.translations,
+            members: Some(stored.members),
             attribute_values: attribute_values != Some(false),
             created: created.as_deref().map(iso_millis),
             created_by: persisted.creator.clone(),
@@ -1200,9 +1604,32 @@ impl Writer<'_> {
         let object: Vec<String> = (columns.iter())
             .map(|(name, column)| format!("'{name}', e.{column}"))
             .collect();
+        let mut object = object.join(", ");
+        if let Some(c) = &self.target.collection {
+            let (table, id, uid) = match (&c.element_entity.table, &c.element_entity.id) {
+                (Some(table), Some(id)) => (
+                    table,
+                    &id.column,
+                    (c.element_entity.properties.get("uid"))
+                        .and_then(|m| m.column.as_deref())
+                        .ok_or(NotPorted("collection mapping"))?,
+                ),
+                _ => return Err(NotPorted("collection mapping")),
+            };
+            object.push_str(&format!(
+                ", '{}', (select coalesce(json_agg(json_build_object('id', x.{uid}) order by {}), '[]') \
+                 from {} m join {table} x on x.{id} = m.{} where m.{} = e.{})",
+                c.name,
+                c.index_column.map_or(format!("x.{uid}"), |i| format!("m.{i}")),
+                c.table,
+                c.element_column,
+                c.key_column,
+                self.target.id_column
+            ));
+        }
         let sql = format!(
             "select json_build_object({})::text, {} from {} e where e.{} = $1",
-            object.join(", "),
+            object,
             (self.target.optional_column("attributeValues"))
                 .map_or("false".into(), |column| format!("e.{column} <> '{{}}'")),
             self.target.table,
@@ -1311,7 +1738,10 @@ impl Writer<'_> {
             change(&mut after);
             after.last_updated = Some(time::format_iso_millis(now));
             after.last_updated_by = Some(self.user.uid.to_string());
-            self.audit = after.differs(&before).then_some(after);
+            after.members = None;
+            if after.differs(&before) {
+                self.audit(AuditType::Update, after);
+            }
         }
         self.execute_update(persisted, a).await
     }
@@ -1422,7 +1852,12 @@ mod tests {
 
     #[test]
     fn every_type_can_be_written() {
-        for (singular, primitives) in WRITE_TYPES {
+        for WriteType {
+            singular,
+            primitives,
+            ..
+        } in WRITE_TYPES
+        {
             let schema = registered::by_singular(singular).unwrap();
             let target = Target::of(schema).unwrap_or_else(|e| panic!("{singular}: {}", e.0));
             for p in *primitives {
