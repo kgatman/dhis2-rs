@@ -19,8 +19,8 @@ replayed to Java once a part of it is done.
 - So Rust only has to reproduce the successful answer and the rows.
 - A type is enabled in `WRITE_TYPES` after its hooks and deletion handlers were read, and only with
   properties `Target` can store. Its columns, lengths and bounds come from the captured schema.
-- Writes also go to Java when something in it listens to them: metadata audits (on by default:
-  `audit.logger`), event hooks, or no server on the invalidation channel (ADR 0010).
+- Writes also go to Java when something in it listens to them: metadata audits that
+  Rust cannot write (ADR 0012), event hooks, or no server on the invalidation channel (ADR 0010).
 
 ## Evidence
 
@@ -33,4 +33,4 @@ announcement removed and the owner of an update left out, 15 of the 88 scenarios
 
 - Browsers send `Origin` with every write, and the gateway leaves requests with an origin to Java: for
   now only other clients (scripts, integrations) get Rust's writes.
-- With the default audit settings Java still serves all metadata writes, until Rust writes audits.
+- With the default audit settings Rust needs write access to Java's log directory (ADR 0012).

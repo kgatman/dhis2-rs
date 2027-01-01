@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compares creating, replacing and deleting metadata through the gateway with Java.
 
-    compare-writes.py <java url> <gateway url> <db container> <gateway container>
+    compare-writes.py <java url> <gateway url> <db container> <gateway container> [<audit log>]
 
 Each scenario of corpus/writes/*.json runs twice on the same database: once with its request sent
 to Java, once to the gateway, everything else (preparing, cleaning up) with Java. Compared are the
@@ -15,16 +15,22 @@ gateway's log: an equal answer that Java gave proves nothing about Rust.
      "given": {payload created first} | null, "warm": true,
      "method": "PUT", "path": "/api/constants/...", "user": "admin", "headers": {}, "body": {...}}
 
+With the path of Java's `dhis-audit.log`, which is for a Java server with `audit.database` on, the
+audits of the write are compared as well: the rows in the table `audit` and the lines in the log.
+
 Scenarios run side by side, so each needs a uid and names of its own.
+
+`ONLY=<text>` runs those with the text in their name.
 
 `warm` lets Java read (and cache) the object and the list before the write.
 """
-import base64, datetime, difflib, glob, http.client, json, os, re, subprocess, sys, threading, time
+import base64, datetime, difflib, glob, gzip, http.client, json, os, re, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 java, gateway = urlsplit(sys.argv[1]), urlsplit(sys.argv[2])
 db, gateway_container = sys.argv[3], sys.argv[4]
+audit_log = sys.argv[5] if len(sys.argv) > 5 else None
 PASSWORDS = {"admin": "district"}
 # objects of corpus/phase2/setup.sh to sort the written one among
 NEIGHBOURS = "Crp0Cnst001,Crp0Cnst002"
@@ -63,7 +69,7 @@ def fresh(text, started):
     def when(m):
         t = datetime.datetime.fromisoformat(m[0]).replace(tzinfo=datetime.timezone.utc).timestamp()
         return "<now>" if started - 2 <= t <= time.time() + 2 else m[0]
-    text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?", when, text)
+    text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d([.,]\d+)?", when, text)
     return text
 
 
@@ -77,6 +83,37 @@ def row(s, uid):
     if isinstance(r.get("translations"), list):  # a set
         r["translations"].sort(key=json.dumps)
     return r
+
+
+def audits(uid, started, last):
+    """The audits since `started`, once the one of type `last` is there: Java writes them some time
+    after its answer, in order."""
+    since = datetime.datetime.fromtimestamp(started, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
+    query = ("select coalesce(json_agg(to_jsonb(a) - 'auditid' - 'data' || jsonb_build_object('data', "
+             f"encode(data, 'hex')) order by auditid), '[]') from audit a where uid = '{uid}' and createdat >= '{since}'")
+    for _ in range(50):
+        rows = json.loads(sql(query))
+        if not last or any(r["audittype"] == last for r in rows):
+            break
+        time.sleep(0.2)
+    else:
+        raise AssertionError(f"no {last} audit of {uid}")
+    for r in rows:
+        r["data"] = json.loads(gzip.decompress(bytes.fromhex(r["data"])))
+    lines = []
+    for line in open(audit_log, encoding="utf-8"):
+        if f'"uid":"{uid}"' not in line:
+            continue
+        m = re.fullmatch(r"(\* INFO  \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d,\d{3}) (\{.*\}) (\(AbstractAuditConsumer.java \[.*\]\))\n", line)
+        entry = json.loads(m[2])
+        if entry["createdAt"] >= since:
+            # the members of `attributes` and `data` are in the order of a hash map
+            lines.append({"members": list(entry), **entry})
+    for entry in [r["data"] for r in rows] + [l["data"] for l in lines]:
+        entry["translations"].sort(key=json.dumps)
+        # a PUT's audit shows a `created` of its own
+        entry["created = lastUpdated"] = entry["created"] == entry["lastUpdated"]
+    return {"rows": rows, "lines": lines}
 
 
 def seen_by_java(s, uid):
@@ -94,6 +131,7 @@ def seen_by_java(s, uid):
 
 def run(s, send):
     uid = s["uid"]
+    prepared = time.time()
     request(java, "DELETE", f"/api/{s['type']}/{uid}")
     if s.get("given") is not None:
         status, _, text = request(java, "POST", f"/api/{s['type']}", {"id": uid} | s["given"],
@@ -101,8 +139,13 @@ def run(s, send):
         assert status == 201, (s["name"], status, text)
         for statement in s.get("sql", []):
             sql(statement)
+        if s.get("sql"):
+            # Java may hold the object as it was
+            assert request(java, "POST", "/api/maintenance?cacheClear=true")[0] in (200, 204)
     if s.get("warm"):
         seen_by_java(s, uid)
+    if audit_log and s.get("given") is not None:
+        audits(uid, prepared, "CREATE")
     started = time.time()
     status, headers, text = send(s["method"], s["path"], s.get("body"),
                                  s.get("user", "admin"), s.get("headers"))
@@ -118,7 +161,12 @@ def run(s, send):
     target = generated or uid
     out = {"status": status, "headers": headers, "body": text, "row": row(s, target),
            "java": seen_by_java(s, target)}
-    request(java, "DELETE", f"/api/{s['type']}/{target}")
+    deleted = request(java, "DELETE", f"/api/{s['type']}/{target}")[0] == 200
+    if audit_log:
+        last = "DELETE" if deleted or s["method"] == "DELETE" and out["row"] is None else None
+        if s["uid"] == "CrpWrite999" or status == 404:
+            last = None
+        out["audits"] = audits(target, started, last)
     out = fresh(json.dumps(out, sort_keys=True, indent=1), started)
     return out.replace(target, "<uid>") if generated else out
 
@@ -152,7 +200,8 @@ def compare(s):
 
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../corpus/writes")
-scenarios = [s for f in sorted(glob.glob(root + "/*.json")) for s in json.load(open(f))]
+scenarios = [s for f in sorted(glob.glob(root + "/*.json")) for s in json.load(open(f))
+             if os.environ.get("ONLY", "") in s["name"]]
 assert len({s["uid"] for s in scenarios}) == len(scenarios), "a uid is used twice"
 failed = 0
 with ThreadPoolExecutor(8) as pool:

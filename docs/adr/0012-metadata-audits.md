@@ -1,0 +1,45 @@
+# ADR 0012: Rust writes the audits of its own writes
+
+- Status: accepted
+- Date: 2027-01-01
+
+## Context
+
+Java audits every creation, change and deletion of a metadata object: Hibernate listeners send the
+object's state through an embedded broker to a consumer, which appends a line to
+`logs/dhis-audit.log` (`audit.logger`, on by default) and, with `audit.database`, inserts a row into
+`audit`. Rust's writes do not pass through Hibernate, and nothing outside can reach the embedded
+broker. Without audits of its own, Rust could not write under the default configuration.
+
+## Decision
+
+- Rust writes both itself (`metadata_audit.rs`), by the same settings: `system.audit.enabled`,
+  `audit.metadata`, `audit.logger`, `audit.database`.
+- The row is part of the write's transaction, so neither exists without the other. (In Java it
+  follows some milliseconds later, and is lost if the server stops in between.)
+- The line is appended after the commit, in one `write` to the file opened by name for each line, as
+  Java renames the file at midnight. Rust only takes a write if it can append to the file Java has
+  created in the shared `DHIS2_HOME`; otherwise the request goes to Java.
+- Java keeps the writes whose audits Rust does not reproduce: with an external broker
+  (`artemis.mode`), to which others may listen, and of objects with attribute values where the audit
+  would show them.
+
+## Measured
+
+- An update that changes nothing but `lastUpdated` and `lastUpdatedBy` is not audited.
+- The entry is the state that was given, not the row: a `PUT` shows its own `created` although the
+  row keeps the old one, a deletion names the deleting user as `lastUpdatedBy`.
+- Null members are left out, collections are written when empty, references are uids. Names are
+  compared before and audited after trimming.
+- An object whose attribute values are `NULL` in the database counts as changed by every `PUT`.
+
+## Consequences
+
+- The gateway needs `DHIS2_HOME/logs` mounted from Java's home directory, with write access to
+  `dhis-audit.log`.
+- The thread in the line is `[dhis2-rust]`, and the members inside `data` and `attributes` are
+  sorted; in Java they are in the order of a hash map.
+
+## Evidence
+
+`ci/e2e/compare-writes.sh` runs with both audits on and compares rows and lines of every scenario.

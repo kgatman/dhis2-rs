@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs ci/e2e/compare-writes.py against a fresh Java server and a gateway in front of it, both
 # configured so that Rust may write: Java's cache invalidation is on, and its query region without a
-# name expires at once (docs/adr/0010-cache-coherence-of-writes.md).
+# name expires at once (docs/adr/0010-cache-coherence-of-writes.md). Audits go to the log and the
+# database.
 #
 # Same environment variables as compare-java.sh, and E2E_SUBNET (e.g. 10.231.79): the first three
 # numbers of the stack's network, where the default one is taken. Its own compose project.
@@ -22,9 +23,9 @@ if [[ -z "${SKIP_GATEWAY_BUILD:-}" ]]; then
 fi
 
 {
-  cat "$e2e/config/dhis2_home/dhis.conf"
+  grep -v '^audit\.' "$e2e/config/dhis2_home/dhis.conf"
   printf '\n%s\n' 'redis.cache.invalidation.enabled = on' 'redis.password = writes' \
-    'cache.ehcache.config.file = file:///opt/dhis2/ehcache.xml'
+    'cache.ehcache.config.file = file:///opt/dhis2/ehcache.xml' 'audit.database = on' 'audit.logger = on'
 } > "$config/dhis.conf"
 python3 - "$core/dhis-support/dhis-support-hibernate/src/main/resources/ehcache.xml" > "$config/ehcache.xml" <<'PY'
 import re, sys
@@ -36,6 +37,9 @@ if n != 1:
 print(text, end="")
 PY
 chmod -R a+rX "$config"
+# Java (not root) and the gateway write their audits to the same file (docs/adr/0012-metadata-audits.md)
+mkdir "$config/logs"
+chmod 777 "$config/logs"
 {
   cat <<YAML
 services:
@@ -43,6 +47,7 @@ services:
     volumes:
       - $config/dhis.conf:/opt/dhis2/dhis.conf:ro
       - $config/ehcache.xml:/opt/dhis2/ehcache.xml:ro
+      - $config/logs:/opt/dhis2/logs
   redis:
     command: ["redis-server", "--requirepass", "writes"]
 YAML
@@ -66,7 +71,7 @@ web=$("${compose[@]}" ps -q web)
 network=$(docker inspect -f '{{range $k, $_ := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$web" | head -1)
 docker run -d --name "$gw" --network "$network" -p 127.0.0.1::8080 --user 0 \
   -e DHIS2_HOME=/opt/dhis2 -e GATEWAY_JAVA_UPSTREAM=http://web:8080 -e RUST_LOG=info,dhis_web=debug \
-  -v "$config/dhis.conf:/opt/dhis2/dhis.conf:ro" \
+  -v "$config/dhis.conf:/opt/dhis2/dhis.conf:ro" -v "$config/logs:/opt/dhis2/logs" \
   -v "$repo/config/routes.toml:/etc/dhis2-rust/routes.toml:ro" "$image" > /dev/null
 
 java="http://127.0.0.1:$("${compose[@]}" port web 8080 | sed 's/.*://')"
@@ -80,4 +85,4 @@ curl -sf -m 5 -u admin:district -o /dev/null "$java/api/me" || { echo "Java did 
 
 "$repo/corpus/phase2/setup.sh" "$java" > /dev/null
 db=$("${compose[@]}" ps -q db)
-python3 "$repo/ci/e2e/compare-writes.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-writes.log"
+python3 "$repo/ci/e2e/compare-writes.py" "$java" "$gateway" "$db" "$gw" "$config/logs/dhis-audit.log" | tee "$logs/compare-writes.log"
