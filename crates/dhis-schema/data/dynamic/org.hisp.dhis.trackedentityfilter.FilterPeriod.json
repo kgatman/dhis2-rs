@@ -1,0 +1,32 @@
+{
+ "periodFrom": {
+  "name": "periodFrom",
+  "fieldName": "periodFrom",
+  "klass": "java.lang.Integer",
+  "propertyType": "INTEGER",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "periodTo": {
+  "name": "periodTo",
+  "fieldName": "periodTo",
+  "klass": "java.lang.Integer",
+  "propertyType": "INTEGER",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ }
+}
