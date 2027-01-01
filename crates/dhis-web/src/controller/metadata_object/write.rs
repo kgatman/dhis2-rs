@@ -507,11 +507,15 @@ fn check_request(
     headers: &HeaderMap,
     query: Option<&str>,
 ) -> Result<(), NotPorted> {
-    // CrossOriginRequestFilter (requests with an `Origin` never come here)
-    if headers.get_all("sec-fetch-site").iter().any(|v| {
-        !v.as_bytes().eq_ignore_ascii_case(b"same-origin")
-            && !v.as_bytes().eq_ignore_ascii_case(b"none")
-    }) {
+    // CrossOriginRequestFilter: the rule for requests without an `Origin`. Those with one only
+    // come here from this server's own pages.
+    let no_origin = !headers.contains_key(header::ORIGIN);
+    if no_origin
+        && headers.get_all("sec-fetch-site").iter().any(|v| {
+            !v.as_bytes().eq_ignore_ascii_case(b"same-origin")
+                && !v.as_bytes().eq_ignore_ascii_case(b"none")
+        })
+    {
         return Err(NotPorted("cross-site request"));
     }
     if operation != Operation::Delete {

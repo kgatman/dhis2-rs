@@ -30,9 +30,12 @@ an approximation would break the drop-in guarantee.
 4. **Decision order follows Spring.** Handler selection (negotiation) happens before parameter
    binding, so a fallback is decided before any 400 is produced (`text/csv` + `limit=abc` is
    Java's 406, not our 400).
-5. **Requests with an `Origin` header go to Java before anything else**, authentication
-   included (`RustSide::run`), as Java decides on the origin first. (Added 2026-12-31: until then
-   no handler did this, and Rust answered origins Java rejects.)
+5. **Requests with an `Origin` other than the server's own go to Java before anything else**,
+   authentication included (`RustSide::run`), as Java decides on the origin first. (Added
+   2026-12-31: until then no handler did this, and Rust answered origins Java rejects.) The server's
+   own origin, which browsers send with every write, is always allowed: Rust serves those requests
+   and adds the headers of `DhisCorsProcessor` (`http/origin.rs`). It is recognised only from a plain
+   `Host` and `X-Forwarded-Proto`; in doubt Java decides. (Added 2027-01-01.)
 6. **Fallbacks are counted** by reason (`Gateway::fallback_counts`, gateway log `fallback to
    Java`). A route counts as fully ported only when its fallback count is zero on the full
    corpus.

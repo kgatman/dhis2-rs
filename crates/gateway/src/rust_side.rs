@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use dhis_auth::delegated::{AuthOutcome, JavaAuthenticator};
+use dhis_web::http::origin::Origin;
 use dhis_web::http::{JavaFallback, RequestContext};
 use http::{HeaderMap, Method, Request, Response, Uri, Version, header};
 use tower::ServiceExt;
@@ -110,7 +111,8 @@ impl RustSide {
     pub async fn run(&self, head: &RequestHead, body: Bytes) -> RustOutcome {
         // Java decides on the origin (`DhisCorsProcessor`) before it authenticates: it rejects
         // origins that are not allowed and adds the CORS headers for the others.
-        if head.headers.contains_key(header::ORIGIN) {
+        let origin = Origin::of(&head.headers);
+        if origin == Origin::Other {
             return self.fallback(head, "request with an origin");
         }
         if dhis_auth::sessions::basic_username(&head.headers)
@@ -177,6 +179,7 @@ impl RustSide {
         for c in set_cookies {
             resp.headers_mut().append(header::SET_COOKIE, c);
         }
+        origin.add_headers(&head.headers, resp.headers_mut());
         RustOutcome::Response(resp)
     }
 }
