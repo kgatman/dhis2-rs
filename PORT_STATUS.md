@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2550 | 0 | 553 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2548 | 0 | 555 |
 | — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -678,6 +678,9 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   empty `style`, a date with a time, an option set whose options or their positions change, an option in
   a `MULTI_TEXT` set or with the name or code of another one there, and data elements with a field mask, aggregation levels or value
   type options, with a new value type or `MULTI_TEXT`.
+- `GET /api/sharing` and `/api/sharing/search`. As in Java, the search shows every user, but only
+  the groups the current user may read. Different on purpose: Java keeps a group's display name by id
+  alone, so that everyone gets the language of whoever asked first; Rust gives each user their own.
 - `POST` and `PUT /api/sharing` for the types Rust writes. As in Java, users and groups that do not
   exist or that the user may not read are left out, and so is data access where the type has none.
   Java's: other types, and category options, whose sharing clears a cache of its own there.

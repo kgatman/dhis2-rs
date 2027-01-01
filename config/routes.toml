@@ -2807,7 +2807,13 @@ backend = "rust"
 note = "SqlViewController#replaceTranslations"
 
 [[route]]
-methods = ["POST", "PUT"]
+methods = ["GET", "HEAD", "POST", "PUT"]
 path = "/api/sharing"
 backend = "rust"
-note = "SharingController#postSharing, #putSharing"
+note = "SharingController#getSharing, #postSharing, #putSharing"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sharing/search"
+backend = "rust"
+note = "SharingController#searchUserGroups"

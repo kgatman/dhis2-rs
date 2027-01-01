@@ -46,6 +46,7 @@ use crate::{AppState, Authenticated};
 pub(crate) mod list;
 pub(crate) mod me;
 mod nested;
+pub mod sharing;
 pub(crate) mod users;
 pub mod write;
 
