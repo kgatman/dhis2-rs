@@ -2565,3 +2565,51 @@ methods = ["POST", "DELETE"]
 path = "/api/dataElements/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "DataElementController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST"]
+path = "/api/options"
+backend = "rust"
+note = "OptionController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/options/{uid}"
+backend = "rust"
+note = "OptionController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/options/{uid}/sharing"
+backend = "rust"
+note = "OptionController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/options/{uid}/translations"
+backend = "rust"
+note = "OptionController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/optionSets"
+backend = "rust"
+note = "OptionSetController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/optionSets/{uid}"
+backend = "rust"
+note = "OptionSetController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/optionSets/{uid}/sharing"
+backend = "rust"
+note = "OptionSetController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/optionSets/{uid}/translations"
+backend = "rust"
+note = "OptionSetController#replaceTranslations"

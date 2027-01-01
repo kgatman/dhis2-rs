@@ -62,4 +62,7 @@ only a value is stored but not audited. Reproduced.
 
 An object with a `style` has it cleared first when it is updated, and that is audited as an update of
 its own, with the values from before (`EmbeddedObjectObjectBundleHook`). Java leaves the style of
-category options and data elements out of its audits, except that of a deletion. Both reproduced.
+category options, data elements and options out of its audits, except that of a deletion. Both reproduced.
+
+Creating or patching an option raises the `version` of its set, which Java audits as an update of the
+set, without a new `lastUpdated`. Rust writes that audit as well, in the same transaction.
