@@ -271,6 +271,9 @@ def run(s, send):
         for other in others:
             audits(other, other["uid"], prepared, "CREATE")
         time.sleep(0.3)
+    combos = option_combos(uid)[0] if s["type"] == "categoryCombos" and s.get("given") is not None else {}
+    for combo in combos if audit_log else ():
+        audits({"type": "options"}, combo, prepared, "CREATE")
     started = time.time()
     status, headers, text = send(s["method"], s["path"], s.get("body"),
                                  s.get("user", "admin"), s.get("headers"))
@@ -297,9 +300,10 @@ def run(s, send):
         time.sleep(0.3)
     out["others"] = [{"row": row(other, other["uid"]), "java": seen_by_java(other, other["uid"]),
                       "audits": audits(other, other["uid"], started, None) if audit_log else None} for other in others]
-    combos = {}
     if s["type"] == "categoryCombos":
-        combos, out["option combos"] = option_combos(target)
+        now, out["option combos"] = option_combos(target)
+        out["option combos"]["deleted"] = {name: recorded_deletion(i) for i, name in combos.items() if i not in now}
+        combos |= now
     for statement in s.get("sql afterwards", []):
         sql(statement)
     delete_users()
@@ -316,7 +320,8 @@ def run(s, send):
                 entry["data"]["legends"].sort(key=lambda u: made_up.index(u) if u in made_up else -1)
         for combo, name in combos.items():  # deleted before the category combo
             kind = {"type": "options", "sets": ["categoryOptions"]}  # two times, equal or not by chance
-            out["option combos"]["audits of " + name] = audits(kind, combo, started, "DELETE" if deleted else None)
+            out["option combos"]["audits of " + name] = audits(
+                kind, combo, started, "DELETE" if deleted or combo not in now else None)
     for other in others:  # a set takes its options with it
         status = request(java, "DELETE", f"/api/{other['type']}/{other['uid']}")[0]
         assert status in (200, 404), (s["name"], other["uid"], status)

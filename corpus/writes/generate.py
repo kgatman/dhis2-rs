@@ -259,10 +259,10 @@ class Type:
         beside("replace beside a category with one option", "PUT", ("Crp0COpt003",), {"skipTotal": True}, True)
         add("replace, the same categories", "PUT", two | {"name": f"Other {self.uid()}", "skipTotal": True}, two, warm=True)
         add("replace, the first categories", "PUT", two, warm=True)
-        add("replace, other order", "PUT", of(2, 1), two, warm=True, by="java")
-        add("replace, one more", "PUT", of(1, 2, 3), two, warm=True, by="java")
-        add("replace, one less", "PUT", one, two, warm=True, by="java")
-        add("replace, no categories", "PUT", None, two, warm=True, by="java")
+        add("replace, other order", "PUT", of(2, 1), two, warm=True)
+        add("replace, one more", "PUT", of(1, 2, 3), two, warm=True)
+        add("replace, one less", "PUT", one, two, warm=True)
+        add("replace, no categories", "PUT", None, two, warm=True)
         add("patch something else, with categories", "PATCH", [put("name", f"Patched {self.uid()}")], two, warm=True)
         add("patch nothing, with categories", "PATCH", [], two, user="corpussuper")
         add("patch the first categories", "PATCH", [put("categories", two["categories"])], warm=True)
@@ -271,6 +271,9 @@ class Type:
         combo = lambda: f"(select categoryoptioncomboid from categorycombos_optioncombos join categorycombo using (categorycomboid) where uid = '{self.uid()}' order by 1 limit 1)"
         add("patch with a renamed option combo", "PATCH", [put("skipTotal", True)], two,
             sql=[f"update categoryoptioncombo set name = 'x' where categoryoptioncomboid = {combo()}"])
+        for what, change in (("code", f"code = 'C {self.uid()}'"), ("translation", "translations = '[{\"locale\": \"fr\", \"property\": \"NAME\", \"value\": \"un\"}]'")):
+            add(f"replace, other order, an option combo with a {what}", "PUT", of(2, 1), two, by="java",
+                sql=[f"update categoryoptioncombo set {change} where categoryoptioncomboid = {combo()}"])
         # data that other categories would make inaccessible
         for column, other in (("categoryoptioncomboid", "attributeoptioncomboid"), ("attributeoptioncomboid", "categoryoptioncomboid")):
             def with_data(name, method, body, **more):
@@ -285,10 +288,22 @@ class Type:
             with_data("patch the order", "PATCH", [put("categories", of(2, 1)["categories"])])
             with_data("replace, other categories", "PUT", of(3), by="java")
             with_data("replace", "PUT", two | {"skipTotal": True})
+        # option combos in use: Java keeps the one with a history, and deletes the minimum and maximum
+        de, unit = "(select min(dataelementid) from dataelement)", "(select min(organisationunitid) from organisationunit)"
+        default = "(select min(categoryoptioncomboid) from categoryoptioncombo where name = 'default')"
+        for table, columns, values in (
+                ("datavalueaudit", "datavalueauditid, dataelementid, periodid, organisationunitid, categoryoptioncomboid, attributeoptioncomboid, value, created, modifiedby, audittype",
+                 lambda: f"nextval('hibernate_sequence'), {de}, (select min(periodid) from period), {unit}, {combo()}, {default}, '1', now(), 'x', 'UPDATE'"),
+                ("minmaxdataelement", "minmaxdataelementid, dataelementid, sourceid, categoryoptioncomboid, minimumvalue, maximumvalue, generatedvalue",
+                 lambda: f"nextval('hibernate_sequence'), {de}, {unit}, {combo()}, 1, 2, false")):
+            add(f"replace, one less, an option combo in {table}", "PUT", one, two, by="java",
+                sql=[f"insert into {table} ({columns}) select {values()}"],
+                **{"sql afterwards": [f"delete from {table} where categoryoptioncomboid in (select categoryoptioncomboid from "
+                                      f"categorycombos_optioncombos join categorycombo using (categorycomboid) where uid = '{self.uid()}')"]})
         add("patch the name to default", "PATCH", [put("name", "default")], two, by="java")
         add("set the sharing, with categories", "PUT", {"public": "r-------"}, two, sub="/sharing")
         add("set the translations, with categories", "PUT", {"translations": TRANSLATIONS}, two, sub="/translations")
-        add("replace with a renamed option combo", "PUT", two, two, by="java",
+        add("replace with a renamed option combo", "PUT", two, two,
             sql=[f"update categoryoptioncombo set name = 'x' where categoryoptioncomboid = {combo()}"])
 
     def build_options(self):
@@ -460,15 +475,13 @@ class Type:
         add("create with a member twice", "POST", {name: refs(a, a)}, by="java")
         if not self.random_ids:
             add("create with a member without id", "POST", {name: [{"code": "x"}]}, by="java")
-        # Java then renames or deletes option combos
-        combos = {"by": "java"} if self.name == "categoryCombos" else {}
-        add("replace: a member more", "PUT", all_, few, warm=True, **combos)
-        add("replace: a member less", "PUT", few, all_, warm=True, **combos)
-        add("replace: other members", "PUT", {name: refs(c)}, few, warm=True, **combos)
-        add("replace: no members", "PUT", None, few, warm=True, **combos)
+        add("replace: a member more", "PUT", all_, few, warm=True)
+        add("replace: a member less", "PUT", few, all_, warm=True)
+        add("replace: other members", "PUT", {name: refs(c)}, few, warm=True)
+        add("replace: no members", "PUT", None, few, warm=True)
         add("replace: the same members", "PUT", few, few, warm=True)
         add("replace: the same members in another order", "PUT", {name: refs(b, a)}, few, warm=True,
-            by="java" if self.by_turns or combos else "rust")
+            by="java" if self.by_turns else "rust")
         add("patch something else, with members", "PATCH", [put("name", f"Patched {self.uid()}")], few, warm=True)
         add("patch nothing, with members", "PATCH", [], few)
         add("patch the members", "PATCH", [put(name, refs(c, b))], few, warm=True)
