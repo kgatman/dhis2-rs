@@ -71,7 +71,11 @@ class Type:
             collection, table, field, elements = self.members
             s["members table"] = table
             if self.by_turns:
-                s["by turns"] = True
+                s["by turns"] = self.name
+            if self.name == "categoryCombos":
+                # Java makes one in two steps, and can lose the second to a deletion of another one,
+                # which updates their categories: a deadlock, or an object it does not find
+                s["by turns"] = "categories"
             if self.id_column:
                 s["id column"] = self.id_column
             if len(table) == 3:
@@ -225,7 +229,7 @@ class Type:
             more["others"] = [{"type": "categoryCombos", "table": "categorycombo", "uid": combo,
                                "members table": ["categoryoptioncombo c join categorycombos_optioncombos m using (categoryoptioncomboid)",
                                                  "m.categorycomboid", "c.name"], "id column": "categorycomboid"}]
-            add(name, method, body, options, warm=True, **{"audited": "UPDATE", "used": True} | more)
+            add(name, method, body, options, warm=True, **{"audited": "UPDATE", "used": True, "by turns": "categories"} | more)
         in_combo("replace in a combo", "PUT", options | {"description": "new"})
         in_combo("replace in a combo, another option", "PUT", {"categoryOptions": [{"id": "Crp0COpt002"}]})
         in_combo("replace in a combo, no options", "PUT")
