@@ -83,7 +83,7 @@ impl Permission {
 }
 
 /// `AccessStringHelper.DEFAULT`.
-const DEFAULT: &str = "--------";
+pub const DEFAULT: &str = "--------";
 
 /// `AccessStringHelper.isEnabled`: a null access string enables everything; an invalid one
 /// nothing.
@@ -91,15 +91,19 @@ pub fn is_enabled(access: Option<&str>, permission: Permission) -> bool {
     let Some(a) = access else {
         return true;
     };
-    let b = a.as_bytes();
-    let valid = b.len() == 8
-        && a.ends_with("----")
+    let (c, i) = permission.at();
+    is_valid(a) && a.as_bytes()[i] == c
+}
+
+/// `AccessStringHelper.isValid` for a non-null access string.
+pub fn is_valid(access: &str) -> bool {
+    let b = access.as_bytes();
+    b.len() == 8
+        && access.ends_with("----")
         && (b[0] == b'-' || b[0] == b'r')
         && (b[1] == b'-' || b[1] == b'w')
         && (b[2] == b'-' || b[2] == b'r')
-        && (b[3] == b'-' || b[3] == b'w');
-    let (c, i) = permission.at();
-    valid && b[i] == c
+        && (b[3] == b'-' || b[3] == b'w')
 }
 
 impl User<'_> {
@@ -146,12 +150,23 @@ fn check_metadata_sharing_permission(user: &User, sharing: &Sharing, p: Permissi
     check_owner(user, sharing) || check_sharing_permission(user, sharing, p)
 }
 
-fn can_make_public(user: &User, schema: &RegisteredSchema) -> bool {
+/// `canMakePublic`.
+pub fn can_make_public(user: &User, schema: &RegisteredSchema) -> bool {
     schema.shareable && user.can_access(&auth(schema, "CREATE_PUBLIC"))
 }
 
-fn can_make_private(user: &User, schema: &RegisteredSchema) -> bool {
+/// `canMakePrivate`.
+pub fn can_make_private(user: &User, schema: &RegisteredSchema) -> bool {
     schema.shareable && user.can_access(&auth(schema, "CREATE_PRIVATE"))
+}
+
+/// `canCreate(user, type)`.
+pub fn can_create(user: &User, schema: &RegisteredSchema) -> bool {
+    if schema.shareable {
+        can_make_public(user, schema) || can_make_private(user, schema)
+    } else {
+        user.can_access(&auth(schema, "CREATE"))
+    }
 }
 
 fn check_sharing_access(user: &User, schema: &RegisteredSchema, sharing: &Sharing) -> bool {
@@ -204,7 +219,8 @@ fn can_write(user: &User, schema: &RegisteredSchema, sharing: &Sharing) -> bool 
     }
 }
 
-fn can_update(user: &User, schema: &RegisteredSchema, sharing: &Sharing) -> bool {
+/// `canUpdate`.
+pub fn can_update(user: &User, schema: &RegisteredSchema, sharing: &Sharing) -> bool {
     if user.superuser {
         return true;
     }
@@ -217,7 +233,8 @@ fn can_update(user: &User, schema: &RegisteredSchema, sharing: &Sharing) -> bool
     }
 }
 
-fn can_delete(user: &User, schema: &RegisteredSchema, sharing: &Sharing) -> bool {
+/// `canDelete`.
+pub fn can_delete(user: &User, schema: &RegisteredSchema, sharing: &Sharing) -> bool {
     if user.superuser {
         return true;
     }
