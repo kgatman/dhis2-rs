@@ -89,6 +89,8 @@ pub struct Audit<'a> {
     pub attributes: &'a [&'a str],
     /// `LazyAttributeValues#toObjectJson`.
     pub attribute_values: &'a str,
+    /// The object's single references, by property and uid: those among `attributes` are written.
+    pub references: &'a [(&'a str, String)],
     /// By field name, as JSON.
     pub data: BTreeMap<String, String>,
 }
@@ -108,6 +110,11 @@ impl Audit<'_> {
         }
         if let Some(code) = self.code.filter(|_| self.attributes.contains(&"code")) {
             members.insert("code".into(), json::string_literal(code));
+        }
+        for (name, uid) in self.references {
+            if self.attributes.contains(name) {
+                members.insert(name.to_string(), json::string_literal(uid));
+            }
         }
         object(&members)
     }
@@ -243,6 +250,7 @@ mod tests {
             code: Some("AC"),
             attributes: &["code", "attributeValues"],
             attribute_values: "{}",
+            references: &[],
             data: BTreeMap::from([
                 ("name".into(), r#""a""#.into()),
                 ("value".into(), "1.0E20".into()),

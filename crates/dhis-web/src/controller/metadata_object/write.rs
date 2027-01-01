@@ -80,6 +80,15 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new("categoryOption", &[], &["attributeValues"])
         .style_not_audited()
         .never_deleted(),
+    WriteType::new(
+        "dataElement",
+        &["zeroIsSignificant"],
+        &["code", "optionSet", "attributeValues"],
+    )
+    .positions_from(0)
+    .only_empty(&["fieldMask", "valueTypeOptions", "aggregationLevels"])
+    .style_not_audited()
+    .never_deleted(),
 ];
 
 #[derive(Debug)]
@@ -105,6 +114,8 @@ pub struct WriteType {
     references_loaded: bool,
     /// Java leaves the style out of the audits of creations and updates.
     style_not_audited: bool,
+    /// Properties that Rust does not write: an object that has one is Java's.
+    only_empty: &'static [&'static str],
     /// No `DeletionHandler` updates the members when an object is deleted.
     deleted_with_members: bool,
     /// A `DeletionHandler` changes what no foreign key shows (`OrgUnitProfileDeletionHandler`).
@@ -128,6 +139,7 @@ impl WriteType {
             audit_attributes,
             references_loaded: false,
             style_not_audited: false,
+            only_empty: &[],
             deleted_with_members: false,
             never_deleted: false,
         }
@@ -165,6 +177,11 @@ impl WriteType {
 
     const fn style_not_audited(mut self) -> Self {
         self.style_not_audited = true;
+        self
+    }
+
+    const fn only_empty(mut self, properties: &'static [&'static str]) -> Self {
+        self.only_empty = properties;
         self
     }
 
@@ -473,6 +490,8 @@ const COMMON: &[&str] = &[
     "attributeValues",
 ];
 
+const CATEGORY_COMBO: &str = "org.hisp.dhis.category.CategoryCombo";
+
 /// A type that is referred to.
 #[derive(Debug, Clone, Copy)]
 struct Referenced {
@@ -554,6 +573,10 @@ struct Target {
     collection: Option<Collection>,
     /// Whether it has collections the other side stores. A patch resets them, which Java audits.
     has_inverse: bool,
+    /// See [`WriteType::only_empty`].
+    only_empty: Vec<(&'static Property, &'static hibernate::MappedProperty)>,
+    /// The fields of collections of embedded objects.
+    embedded: Vec<&'static str>,
 }
 
 impl Target {
@@ -565,16 +588,26 @@ impl Target {
         let mut fields = Vec::new();
         let mut collection = None;
         let mut has_inverse = false;
+        let (mut only_empty, mut embedded) = (Vec::new(), Vec::new());
         for p in schema.properties.iter().filter(|p| p.persisted) {
             if COMMON.contains(&p.name.as_str()) {
                 continue;
             }
             let field_name = p.field_name.as_deref().unwrap_or(&p.name);
             let mapped = entity.properties.get(field_name);
+            if write_type.only_empty.contains(&p.name.as_str()) {
+                only_empty.push((p, mapped.ok_or(NotPorted("property mapping"))?));
+                continue;
+            }
             if p.collection {
                 match mapped.ok_or(NotPorted("property mapping"))? {
                     // the other side's to store
-                    m if m.inverse => has_inverse = true,
+                    m if m.inverse => {
+                        has_inverse = true;
+                        if p.embedded_object {
+                            embedded.push(field_name);
+                        }
+                    }
                     m if collection.is_none() && p.owner && p.min.is_none_or(|min| min <= 0.0) => {
                         let c = Collection::of(schema, p, m);
                         collection = Some(c.ok_or(NotPorted("collection mapping"))?);
@@ -640,6 +673,8 @@ impl Target {
             fields,
             collection,
             has_inverse,
+            only_empty,
+            embedded,
         })
     }
 
@@ -1063,6 +1098,12 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             out.values.insert(f.name, value);
             continue;
         }
+        if target.only_empty.iter().any(|(p, _)| p.name == *name) {
+            if is_null || raw.get() == "[]" {
+                continue;
+            }
+            return Err(NotPorted("payload: property"));
+        }
         if target.collection.as_ref().is_some_and(|c| c.name == name) {
             out.members = references(raw)?;
             continue;
@@ -1129,6 +1170,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             }
             None if target.write_type.false_if_absent.contains(&f.name) => {
                 out.values.insert(f.name, Stored::Bool(false));
+            }
+            // `Preheat#isDefaultClass`: gets the default, see `default_category_combo`
+            None | Some(Stored::Reference(None)) if p.klass.as_deref() == Some(CATEGORY_COMBO) => {
+                out.values.insert(f.name, Stored::Reference(None));
             }
             None | Some(Stored::Text(None) | Stored::Reference(None)) if p.required => {
                 return Err(NotPorted("payload: required property missing"));
@@ -1450,6 +1495,7 @@ async fn write(
             code: entry.code.as_deref(),
             attributes: target.write_type.audit_attributes,
             attribute_values: &entry.attribute_values,
+            references: &entry.references,
             data: entry.state.audit_data(&target, &uid),
         };
         audit.insert(sinks, &mut tx).await.map_err(db)?;
@@ -1603,6 +1649,16 @@ impl ObjectState {
         if target.has("sharing") {
             data.insert("sharing".into(), sharing_json(&self.sharing).to_string());
         }
+        if self.members.is_some() {
+            // `clearEmbeddedObjects` has emptied them
+            for name in &target.embedded {
+                data.insert(name.to_string(), "[]".into());
+            }
+            for (p, _) in target.only_empty.iter().filter(|(p, _)| p.collection) {
+                let name = p.field_name.as_deref().unwrap_or(&p.name);
+                data.insert(name.into(), "[]".into());
+            }
+        }
         if let (Some(c), Some(members)) = (&target.collection, &self.members) {
             data.insert(c.field.into(), serde_json::json!(members).to_string());
         }
@@ -1645,6 +1701,8 @@ struct Entry {
     /// Taken from the object itself, as it is in the end, not from the state.
     code: Option<String>,
     attribute_values: String,
+    /// The single references, by property and uid.
+    references: Vec<(&'static str, String)>,
 }
 
 impl Entry {
@@ -1655,6 +1713,12 @@ impl Entry {
             attribute_values: attribute_values_json(
                 object.attribute_values.as_ref().unwrap_or(&BTreeMap::new()),
             ),
+            references: (object.values.iter())
+                .filter_map(|(name, value)| match value {
+                    Stored::Reference(Some(uid)) => Some((*name, uid.clone())),
+                    _ => None,
+                })
+                .collect(),
             state,
         }
     }
@@ -1701,6 +1765,7 @@ impl Writer<'_> {
             .await
             .map_err(db)?;
         let (id, sharing, creator) = row.ok_or(NotPorted("object not found"))?;
+        self.check_only_empty(id).await?;
         let sharing = acl_sharing(sharing.as_deref()).ok_or(NotPorted("sharing"))?;
         if !dhis_acl::can_read(self.user, self.target.schema, &sharing) {
             return Err(NotPorted("object not found"));
@@ -1710,6 +1775,99 @@ impl Writer<'_> {
             sharing,
             creator,
         })
+    }
+
+    /// That the object has nothing Rust does not write.
+    async fn check_only_empty(&mut self, id: i64) -> Result<(), NotPorted> {
+        let id_column = self.target.id_column;
+        for (_, mapped) in &self.target.only_empty {
+            let bad = NotPorted("property mapping");
+            let (table, key, more) = match (mapped.column.as_deref(), mapped.table.as_deref()) {
+                (Some(column), None) => (
+                    self.target.table,
+                    id_column,
+                    format!(" and {column} is not null"),
+                ),
+                (None, Some(table)) => {
+                    let key = mapped.key_column.as_deref().ok_or(bad)?;
+                    (table, key, String::new())
+                }
+                _ => return Err(bad),
+            };
+            let sql = format!("select exists(select 1 from {table} where {key} = $1{more})");
+            let found: bool = sqlx::query_scalar(AssertSqlSafe(sql))
+                .bind(id)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            if found {
+                return Err(NotPorted("stored: property"));
+            }
+        }
+        Ok(())
+    }
+
+    /// `DefaultPreheatService#connectReferences`: the default where no category combo is given.
+    async fn default_category_combo(&mut self, payload: &mut Payload) -> Result<(), NotPorted> {
+        for f in &self.target.fields {
+            if f.property.klass.as_deref() != Some(CATEGORY_COMBO)
+                || payload.values.get(f.name) != Some(&Stored::Reference(None))
+            {
+                continue;
+            }
+            let uids: Vec<String> =
+                sqlx::query_scalar("select uid from categorycombo where name = 'default'")
+                    .fetch_all(&mut *self.tx)
+                    .await
+                    .map_err(db)?;
+            let [uid] = &uids[..] else {
+                return Err(NotPorted("default category combo"));
+            };
+            let uid = Stored::Reference(Some(uid.clone()));
+            payload.values.insert(f.name, uid);
+        }
+        Ok(())
+    }
+
+    /// `validateDateElement` and `DataElementObjectBundleHook`. Java also lets a value type change
+    /// if there are no data.
+    async fn check_data_element(
+        &mut self,
+        payload: &Payload,
+        persisted: Option<&Persisted>,
+    ) -> Result<(), NotPorted> {
+        if self.target.schema.singular != "dataElement" {
+            return Ok(());
+        }
+        let Some(Stored::Text(Some(value_type))) = payload.values.get("valueType") else {
+            return Err(NotPorted("payload: value type"));
+        };
+        if value_type == "MULTI_TEXT" {
+            return Err(NotPorted("payload: multiple options"));
+        }
+        if let Some(Stored::Reference(Some(option_set))) = payload.values.get("optionSet") {
+            let of_options: Option<Option<String>> =
+                sqlx::query_scalar("select valuetype from optionset where uid = $1")
+                    .bind(option_set)
+                    .fetch_optional(&mut *self.tx)
+                    .await
+                    .map_err(db)?;
+            if of_options.flatten().as_ref() != Some(value_type) {
+                return Err(NotPorted("payload: value type of the option set"));
+            }
+        }
+        if let Some(persisted) = persisted {
+            let stored: Option<String> =
+                sqlx::query_scalar("select valuetype from dataelement where dataelementid = $1")
+                    .bind(persisted.id)
+                    .fetch_one(&mut *self.tx)
+                    .await
+                    .map_err(db)?;
+            if stored.as_ref() != Some(value_type) {
+                return Err(NotPorted("value type changed"));
+            }
+        }
+        Ok(())
     }
 
     /// The sharing to store: `preCreateBundleObject` (without public access everything is reset),
@@ -1841,6 +1999,8 @@ impl Writer<'_> {
         if !is_valid_uid(&uid) {
             return Err(NotPorted("payload: id"));
         }
+        self.default_category_combo(&mut payload).await?;
+        self.check_data_element(&payload, None).await?;
         let user_id = self.prepare_write(&payload.attribute_values).await?;
         let mut sharing = self.new_sharing(payload.sharing.take(), None).await?;
         if self.target.has("sharing") {
@@ -1954,6 +2114,8 @@ impl Writer<'_> {
         patch: bool,
     ) -> Result<(), NotPorted> {
         self.can_update(persisted)?;
+        self.default_category_combo(&mut payload).await?;
+        self.check_data_element(&payload, Some(persisted)).await?;
         let user_id = self.prepare_write(&payload.attribute_values).await?;
         let sharing = self
             .new_sharing(payload.sharing.take(), persisted.creator.as_deref())
@@ -2439,8 +2601,12 @@ impl Writer<'_> {
             after.last_updated_by = Some(self.user.uid.to_string());
             after.members = None;
             // nor does it load what the object refers to
-            if !self.target.write_type.references_loaded {
-                (after.values).retain(|_, value| !matches!(value, Stored::Reference(_)));
+            let write_type = self.target.write_type;
+            if !write_type.references_loaded {
+                (after.values).retain(|name, value| {
+                    !matches!(value, Stored::Reference(_))
+                        || write_type.audit_attributes.contains(name)
+                });
             }
             if changed {
                 self.audit(AuditType::Update, after);

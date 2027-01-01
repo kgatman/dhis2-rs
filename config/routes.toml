@@ -2529,3 +2529,39 @@ methods = ["POST", "DELETE"]
 path = "/api/categoryOptions/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "CategoryOptionController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST"]
+path = "/api/dataElements"
+backend = "rust"
+note = "DataElementController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/dataElements/{uid}"
+backend = "rust"
+note = "DataElementController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataElements/{uid}/sharing"
+backend = "rust"
+note = "DataElementController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataElements/{uid}/translations"
+backend = "rust"
+note = "DataElementController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/dataElements/{uid}/{property}"
+backend = "rust"
+note = "DataElementController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataElements/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "DataElementController#addCollectionItem, #deleteCollectionItem"

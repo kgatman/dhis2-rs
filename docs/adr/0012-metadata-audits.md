@@ -61,5 +61,5 @@ only a value is stored but not audited. Reproduced.
 ## Amendment: styles
 
 An object with a `style` has it cleared first when it is updated, and that is audited as an update of
-its own, with the values from before (`EmbeddedObjectObjectBundleHook`). Java leaves the style of a
-category option out of its audits, except that of a deletion. Both reproduced.
+its own, with the values from before (`EmbeddedObjectObjectBundleHook`). Java leaves the style of
+category options and data elements out of its audits, except that of a deletion. Both reproduced.
