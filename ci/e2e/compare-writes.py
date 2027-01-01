@@ -24,7 +24,7 @@ Scenarios run side by side, so each needs a uid and names of its own.
 
 `warm` lets Java read (and cache) the object and the list before the write.
 """
-import base64, contextlib, datetime, difflib, glob, gzip, http.client, json, os, random, re, subprocess, sys, threading, time
+import base64, collections, datetime, difflib, glob, gzip, http.client, json, os, random, re, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
@@ -137,7 +137,10 @@ def audits(s, uid, started, last):
     for r in rows:
         r["data"] = json.loads(gzip.decompress(bytes.fromhex(r["data"])))
     lines = []
-    for line in open(audit_log, encoding="utf-8"):
+    with open(audit_log, "rb") as f:
+        f.seek(log.start)
+        text = f.read().decode(errors="replace")  # the first line may be cut
+    for line in re.findall(r".*\n", text):
         if f'"uid":"{uid}"' not in line:
             continue
         m = re.fullmatch(r"(\* INFO  \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d,\d{3}) (\{.*\}) (\(AbstractAuditConsumer.java \[.*\]\))\n", line)
@@ -227,6 +230,8 @@ def option_combos(uid):
 def run(s, send):
     uid = s["uid"]
     prepared = time.time()
+    if audit_log:
+        log.start = os.path.getsize(audit_log)
 
     def delete_users():  # those of the object, which it cannot be deleted before
         for path, body in s.get("after", []) if s.get("used") else []:
@@ -341,13 +346,13 @@ def through_gateway(s):
     return run(s, send), reasons
 
 
-by_turns = threading.Lock()
+# what the audit log had when the scenario of this thread began
+log = threading.local()
 
 
 def compare(s):
     try:
-        with by_turns if s.get("by turns") else contextlib.nullcontext():
-            return compared(s)
+        return compared(s)
     except (AssertionError, KeyError, ValueError) as e:  # the others are still worth running
         return [f"stopped: {e!r}"[:600]], []
 
@@ -439,8 +444,17 @@ copy_objects()
 create_attributes()
 create_editor({s["type"] for s in scenarios})
 failed = 0
+# those with the same `by turns` share something: one after the other, in one thread
+lanes = collections.defaultdict(list)
+for s in scenarios:
+    lanes[s.get("by turns", s["uid"])].append(s)
 with ThreadPoolExecutor(12) as pool:
-    for s, (problems, reasons) in zip(scenarios, pool.map(compare, scenarios)):
+    results = {}
+    for lane in sorted(lanes.values(), key=len, reverse=True):
+        done = pool.submit(lambda lane: {s["uid"]: compare(s) for s in lane}, lane)
+        results |= {s["uid"]: done for s in lane}
+    for s in scenarios:
+        problems, reasons = results[s["uid"]].result()[s["uid"]]
         failed += bool(problems)
         print("FAIL" if problems else "PASS", s["name"], f"({reasons[0]})" if reasons else "")
         if len(problems) > 60:
