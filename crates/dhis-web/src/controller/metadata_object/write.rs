@@ -82,6 +82,9 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .positions_from(0)
         .references_loaded()
         .never_deleted(),
+    WriteType::new(PREDICTOR, &[], &["code", "attributeValues"])
+        .references_loaded()
+        .never_deleted(),
     WriteType::new(
         VALIDATION_RULE,
         &["skipFormValidation"],
@@ -140,6 +143,7 @@ const PROGRAM_INDICATOR: &str = "programIndicator";
 const BOUNDARIES: &str = "analyticsPeriodBoundaries";
 const BOUNDARY_CLASS: &str = "org.hisp.dhis.program.AnalyticsPeriodBoundary";
 const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
+const PREDICTOR: &str = "predictor";
 const VALIDATION_RULE: &str = "validationRule";
 /// Of a validation rule: numbers, in a table of their own.
 const LEVELS: &str = "organisationUnitLevels";
@@ -1711,6 +1715,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         let none = || Stored::Json(Value::Array(Vec::new()));
         (out.values.entry(RELATIVE_PERIODS_NAME)).or_insert_with(none);
     }
+    // Java's answer is an error 500
+    if target.schema.singular == PREDICTOR && !members.iter().any(|(name, _)| name == LEVELS) {
+        return Err(NotPorted("payload: no organisation unit levels"));
+    }
     // SchemaCheck
     if let (EXTERNAL_MAP_LAYER, Some(Stored::Text(Some(image)))) =
         (&*target.schema.singular, out.values.get("image"))
@@ -1746,7 +1754,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 out.values.insert(f.name, Stored::Bool(false));
             }
             // `Preheat#isDefaultClass`: gets the default, see `default_category_combo`
-            None | Some(Stored::Reference(None)) if p.klass.as_deref() == Some(CATEGORY_COMBO) => {
+            None | Some(Stored::Reference(None)) if default_table(p).is_some() => {
                 out.values.insert(f.name, Stored::Reference(None));
             }
             None | Some(Stored::Text(None) | Stored::Reference(None)) if p.required => {
@@ -1800,6 +1808,15 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         }
     }
     Ok(out)
+}
+
+/// The table of a property whose class has a default object, which Java takes if none is given.
+fn default_table(p: &Property) -> Option<&'static str> {
+    match p.klass.as_deref()? {
+        CATEGORY_COMBO => Some("categorycombo"),
+        CATEGORY_OPTION_COMBO => Some("categoryoptioncombo"),
+        _ => None,
+    }
 }
 
 /// Whether a write needs something else of Java's than its answer: what listens to changes there.
@@ -2760,18 +2777,35 @@ impl Writer<'_> {
     }
 
     /// `DefaultPreheatService#connectReferences`: the default where no category combo is given.
+    async fn is_default(
+        &mut self,
+        p: &Property,
+        value: Option<&Stored>,
+    ) -> Result<bool, NotPorted> {
+        let (Some(table), Some(Stored::Reference(Some(uid)))) = (default_table(p), value) else {
+            return Ok(false);
+        };
+        let sql = format!("select name = 'default' from {table} where uid = $1");
+        let found: Option<bool> = sqlx::query_scalar(AssertSqlSafe(sql))
+            .bind(uid)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        Ok(found == Some(true))
+    }
+
     async fn default_category_combo(&mut self, payload: &mut Payload) -> Result<(), NotPorted> {
         for f in &self.target.fields {
-            if f.property.klass.as_deref() != Some(CATEGORY_COMBO)
-                || payload.values.get(f.name) != Some(&Stored::Reference(None))
-            {
+            let (Some(table), Some(Stored::Reference(None))) =
+                (default_table(f.property), payload.values.get(f.name))
+            else {
                 continue;
-            }
-            let uids: Vec<String> =
-                sqlx::query_scalar("select uid from categorycombo where name = 'default'")
-                    .fetch_all(&mut *self.tx)
-                    .await
-                    .map_err(db)?;
+            };
+            let sql = format!("select uid from {table} where name = 'default'");
+            let uids: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(db)?;
             let [uid] = &uids[..] else {
                 return Err(NotPorted("default category combo"));
             };
@@ -3295,15 +3329,26 @@ impl Writer<'_> {
                     matches!(value, Some(Stored::Json(_) | Stored::Row(_)))
                 })
                 .collect();
-            // Java audits the object without its style halfway through the merge: with some of the
-            // new references and some of the old ones
-            let moved = |(name, value): (&&str, &Stored)| {
-                matches!(value, Stored::Reference(_)) && before.values.get(*name) != Some(value)
-            };
-            if !styles.is_empty()
+            if schema.singular == PREDICTOR {
+                // here each class is referred to once, and it is known which ones: in a PUT the new
+                // ones, but for a default
+                for f in (self.target.fields.iter()).filter(|f| f.kind == Column::Reference) {
+                    if !patch
+                        && !self
+                            .is_default(f.property, before.values.get(f.name))
+                            .await?
+                    {
+                        (before.values).insert(f.name, after.values[f.name].clone());
+                    }
+                }
+            } else if !styles.is_empty()
                 && self.target.write_type.references_loaded
-                && after.values.iter().any(moved)
+                && after.values.iter().any(|(name, value)| {
+                    matches!(value, Stored::Reference(_)) && before.values.get(name) != Some(value)
+                })
             {
+                // Java audits the object without its style halfway through the merge: with some of
+                // the new references and some of the old ones
                 return Err(NotPorted("audit of a style and a reference"));
             }
             if patch && self.target.has_inverse {
@@ -4559,6 +4604,9 @@ impl Assignments {
                         };
                         a.add(column, flag, "")?;
                     }
+                }
+                Some(Stored::Text(None)) if f.kind == Column::Expression => {
+                    a.add(f.column, None::<i64>, "")?;
                 }
                 Some(Stored::Text(None)) if f.kind == Column::Bool => {
                     a.add(f.column, None::<bool>, "")?;

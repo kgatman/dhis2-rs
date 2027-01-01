@@ -96,6 +96,10 @@ def fresh(text, prepared, started):
     return re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d([.,]\d+)?", when, text)
 
 
+EXPRESSIONS = {"leftSide": "leftexpressionid", "rightSide": "rightexpressionid",
+               "generator": "generatorexpressionid", "sampleSkipTest": "skiptestexpressionid"}
+
+
 def row(s, uid):
     text = sql(f"select to_jsonb(t) from {s['table']} t where uid = '{uid}'")
     if not text:
@@ -108,8 +112,8 @@ def row(s, uid):
         r["optionsetid"] = sql(f"select uid from optionset where optionsetid = {r['optionsetid']}")
     if isinstance(r.get("translations"), list):  # a set
         r["translations"].sort(key=json.dumps)
-    for side in ("leftexpressionid", "rightexpressionid"):  # an expression belongs to one rule
-        if side in r:
+    for side in EXPRESSIONS.values():  # an expression belongs to one object
+        if r.get(side):
             r[side] = json.loads(sql(f"select to_jsonb(e) - 'expressionid' from expression e where expressionid = {r[side]}"))
     if "members table" in s:  # [table, key column, element column, index column]
         table, key, element, *index = s["members table"]
@@ -154,9 +158,9 @@ def audits(s, uid, started, last):
             # the members of `attributes` and `data` are in the order of a hash map
             lines.append({"members": list(entry), **entry})
     for entry in [r["data"] for r in rows] + [l["data"] for l in lines]:
-        for side, column in (("leftSide", "leftexpressionid"), ("rightSide", "rightexpressionid")):
+        for side, column in EXPRESSIONS.items():
             if isinstance(entry.get(side), dict) and set(entry[side]) == {"id"}:
-                now = sql(f"select {column} from validationrule where uid = '{uid}'")
+                now = sql(f"select {column} from {s['table']} where uid = '{uid}'")
                 entry[side]["id"] = "its present row" if str(entry[side]["id"]) == now else "another row"
         entry.get("translations", []).sort(key=json.dumps)
         for name, value in entry.items():
@@ -317,7 +321,7 @@ def run(s, send):
     made_up = []
     out = {"status": status, "headers": headers, "body": text, "row": row(s, target),
            # of the types that have expressions: those that belong to nothing any more
-           "left over": s["type"] == "validationRules" and sql(
+           "left over": s["type"] in ("validationRules", "predictors") and sql(
                "select count(*) from expression where expressionid not in (select unnest(array[leftexpressionid, rightexpressionid]) "
                "from validationrule union select unnest(array[generatorexpressionid, coalesce(skiptestexpressionid, 0)]) from predictor)"),
            "deletion": recorded_deletion(target), "java": seen_by_java(s, target, made_up)}
@@ -429,6 +433,10 @@ def copy_objects():
             body.pop(name, None)
         status, _, text = request(java, "POST", f"/api/{path}", body)
         assert status == 201 or status == 409 and "E5000" in text, (status, text)
+
+    # a third organisation unit level, for the lists of a predictor
+    status, _, text = request(java, "POST", "/api/organisationUnitLevels", {"id": "Crp0OULv003", "name": "Level Crp0OULv003", "level": 3})
+    assert status == 201 or status == 409 and "E5000" in text, (status, text)
 
 
 def create_attributes():

@@ -199,6 +199,8 @@ class Type:
             add("replace, a style and the type", "PUT", other, style, by="java")
             add("patch the type", "PATCH", [put("indicatorType", other["indicatorType"])])
             add("patch the type, with a style", "PATCH", [put("indicatorType", other["indicatorType"])], style, by="java")
+        if self.name == "predictors":
+            self.build_predictors()
         if self.name == "validationRules":
             self.build_validation_rules()
         if self.name == "programIndicators":
@@ -229,6 +231,30 @@ class Type:
         if self.name == "optionSets":
             self.build_option_sets()
         return self.scenarios
+
+    def build_predictors(self):
+        """Java writes both expressions anew with each update."""
+        add = self.add
+        french = [{"locale": "fr", "property": "DESCRIPTION", "value": "Saut"}]
+        skip = {"sampleSkipTest": {"expression": "2 < 1", "translations": french}}
+        combo = lambda i: {"outputCombo": {"id": f"Crp0COCm00{i}"}}
+        add("create with a skip test", "POST", skip)
+        add("create with an empty generator and skip test", "POST", {"generator": {}, "sampleSkipTest": {}})
+        add("replace, the same skip test", "PUT", skip, skip, warm=True)
+        add("replace, first skip test", "PUT", skip, warm=True)
+        add("replace, no skip test", "PUT", None, skip, warm=True)
+        add("replace, the output", "PUT", {"output": {"id": "Crp0DEl0001"}}, combo(1))
+        add("replace, first output combo", "PUT", combo(0))
+        add("replace, another output combo", "PUT", combo(1), combo(0))
+        add("replace, no output combo", "PUT", None, combo(0))
+        add("replace, output and combo", "PUT", combo(1) | {"output": {"id": "Crp0DEl0001"}}, combo(0))
+        add("patch the output", "PATCH", [put("output", {"id": "Crp0DEl0001"})])
+        add("patch the output combo", "PATCH", [put("outputCombo", {"id": "Crp0COCm001"})], combo(0))
+        add("patch: remove the output combo", "PATCH", [{"op": "remove", "path": "/outputCombo"}], combo(0))
+        add("patch the generator", "PATCH", [put("generator", {"expression": "3"})], skip, warm=True)
+        add("patch: remove the skip test", "PATCH", [{"op": "remove", "path": "/sampleSkipTest"}], skip, warm=True)
+        add("set the translations, with a skip test", "PUT", {"translations": TRANSLATIONS}, skip, sub="/translations", warm=True)
+        add("delete with a skip test", "DELETE", None, skip, by="java")
 
     def build_validation_rules(self):
         """Java writes both expressions anew with each update."""
@@ -672,7 +698,8 @@ class Type:
         add("patch something else, with members", "PATCH", [put("name", f"Patched {self.uid()}")], few, warm=True)
         add("patch nothing, with members", "PATCH", [], few)
         add("patch the members", "PATCH", [put(name, refs(c, b))], few, warm=True)
-        add("patch: remove the members", "PATCH", [{"op": "remove", "path": "/" + name}], few, warm=True)
+        add("patch: remove the members", "PATCH", [{"op": "remove", "path": "/" + name}], few, warm=True,
+            **({"by": "java"} if self.name == "predictors" else {}))  # an error 500
         add("patch: append a member", "PATCH", [{"op": "add", "path": f"/{name}/-", "value": {"id": c}}], few, warm=True)
         add("patch: append a member it has", "PATCH", [{"op": "add", "path": f"/{name}/-", "value": {"id": a}}], few, by="java")
         add("patch: take a member out", "PATCH", [{"op": "remove-by-id", "path": "/" + name, "id": a}], few, warm=True,
@@ -759,6 +786,20 @@ TYPES = [
          has=("sharing", "attributes", "shortName"),
          members=("legendSets", ["programindicatorlegendsets", "programindicatorid", "legendsetid", "sort_order"], "legendSets",
                   ("Crp0LSet001", "Crp0LSet002", "Crp0LSet003"))),
+    Type("predictors", "predictor", "CrpWrPre",
+         {"output": {"id": "Crp0DEl0000"}, "periodType": "Monthly", "generator": {"expression": "#{Crp0DEl0000}", "description": "Generator"},
+          "sequentialSampleCount": 1, "annualSampleCount": 0, "organisationUnitDescendants": "SELECTED", "organisationUnitLevels": []},
+         {"output": {"id": "Crp0DEl0001"}, "periodType": "Weekly", "generator": {"expression": "#{nosuch", "missingValueStrategy": "NEVER_SKIP"},
+          "sampleSkipTest": {"expression": "1 < 2", "description": "Skip", "slidingWindow": True}, "sequentialSkipCount": 2,
+          "sequentialSampleCount": 3, "annualSampleCount": 4, "organisationUnitDescendants": "DESCENDANTS", "description": "about",
+          "outputCombo": {"id": "Crp0COCm000"}},
+         invalid=[("output", None), ("output", {"id": "Crp0Nosuch1"}), ("generator", None), ("sampleSkipTest", "x"), ("periodType", None),
+                  ("sequentialSampleCount", None), ("sequentialSampleCount", "-"), ("annualSampleCount", 11), ("annualSampleCount", -1),
+                  ("organisationUnitDescendants", None), ("organisationUnitDescendants", "ALL"), ("outputCombo", {"id": "Crp0Nosuch1"}),
+                  ("organisationUnitLevels", "-"), ("organisationUnitLevels", None)],
+         zero=("sequentialSkipCount", "sampleSkipTest", "outputCombo", "description"), never_deleted=True, has=("shortName",), shared_members=False,
+         members=("organisationUnitLevels", ["predictororgunitlevels", "predictorid", "orgunitlevelid"], "organisationUnitLevels",
+                  ("Crp0OULv001", "Crp0OULv002", "Crp0OULv003"))),
     Type("validationRules", "validationrule", "CrpWrVRu",
          {"operator": "equal_to", "periodType": "Monthly", "leftSide": {"expression": "#{Crp0DEl0000}", "description": "Left"},
           "rightSide": {"expression": "10", "description": "Right"}},
