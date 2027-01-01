@@ -20,13 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2817 | 0 | 286 |
-
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2842 | 0 | 261 |
-
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2837 | 0 | 266 |
-
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2882 | 0 | 221 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2812 | 0 | 291 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -596,7 +590,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 
 ## Users (session 4)
 
-- `users` is in `GIST_TYPES` (now 54): 5 new routes. `/api/users/{uid}/{property}`, two-factor,
+- `users` is in `GIST_TYPES`: 5 new routes. `/api/users/{uid}/{property}`, two-factor,
   invites, replicas and all writes stay in Java.
 - `metadata_object/users.rs`: the parameters of `GetUserObjectListParams`. `query` searches first and
   last name, email and username, not name, code and id as for other types. `inactiveMonths` counts
@@ -627,6 +621,16 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   a redirect to the logout that clears the cookies; later ones with a redirect to `/login/`. The
   gateway's authentication call took that first answer and the client got the second. It now gets
   the first (`AuthOutcome::SessionExpired`), on all Rust routes.
+
+## Reports (session 4)
+
+- 5 new routes for `reports`. The design, data and image endpoints stay on Java.
+- `relativePeriods` is 45 flags derived from a stored list of names; `reportParams` is stored in two
+  columns (`@Columns`), which the mapping export shows as one that does not exist. In Gist it also
+  has Java's derived getters (`set`, `organisationUnitSet`).
+- Filters on `type` and `cacheStrategy` go to Java (enum mapping not checked).
+- The pinned Java refuses Jasper designs unless `jasper.reports.enabled = on`, so no fixture has one.
+- Evidence: `corpus/phase2/reports-{objects,lists,gist}.jsonl` (263 cases, four users).
 
 ## Next tasks (session 4)
 
