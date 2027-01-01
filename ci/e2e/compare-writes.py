@@ -274,7 +274,10 @@ def run(s, send):
         generated = json.loads(text)["response"]["uid"]
         assert re.fullmatch("[a-zA-Z][a-zA-Z0-9]{10}", generated), generated
     # of a constraint's message: ids and times
-    text = re.sub(r"Failing row contains \([^)]*\)", "Failing row contains (…)", text)
+    masked = re.sub(r"Failing row contains \([^)]*\)", "Failing row contains (…)", text)
+    if masked != text:  # as long as those are
+        text = masked
+        headers.pop("content-length", None)
     try:
         # Java orders the members of its reports differently after a restart (by reflection)
         text = json.loads(text)
