@@ -112,6 +112,8 @@ def row(s, uid):
         table, key, element, *index = s["members table"]
         where = f"{key} = (select {s.get('id column', key)} from {s['table']} where uid = '{uid}')"
         order = ", ".join(index) or element
+        if table == "periodboundary":  # Java creates them in any order, some a millisecond later
+            order = f"boundarytarget, analyticsperiodboundarytype, offsetperiods, offsetperiodtypeid, {order}"
         if table == "optionvalue":  # several can have the same position
             order += ", optionvalueid"
         r["members"] = json.loads(sql(
@@ -193,6 +195,12 @@ def seen_by_java(s, uid, made_up=None):
                     legend_set["legends"].sort(key=lambda v: (v.get("name", ""), v["id"]))
                     if s.get("random ids"):
                         made_up.extend(v["id"] for v in legend_set["legends"] if v["id"] not in made_up)
+            for indicator in (body, *body.get("programIndicators", [])):
+                boundaries = indicator.get("analyticsPeriodBoundaries", [])
+                time_of = ("boundaryTarget", "analyticsPeriodBoundaryType", "offsetPeriodType", "offsetPeriods")
+                boundaries.sort(key=lambda v: ([str(v.get(k)) for k in time_of], v.get("id", "")))
+                if s.get("random ids"):
+                    made_up.extend(v["id"] for v in boundaries if "id" in v and v["id"] not in made_up)
             # Java makes up their ids; row() has their names
             for combo in (body, *body.get("categoryCombos", [])):
                 if "categoryOptionCombos" in combo:
@@ -320,7 +328,8 @@ def run(s, send):
         out["audits"] = audits(s, target, started, last)
         if made_up:
             for entry in out["audits"]["rows"] + out["audits"]["lines"]:
-                entry["data"]["legends"].sort(key=lambda u: made_up.index(u) if u in made_up else -1)
+                for made in ("legends", "analyticsPeriodBoundaries"):
+                    entry["data"].get(made, []).sort(key=lambda u: made_up.index(u) if u in made_up else -1)
         for combo, name in combos.items():  # deleted before the category combo
             kind = {"type": "options", "sets": ["categoryOptions"]}  # two times, equal or not by chance
             out["option combos"]["audits of " + name] = audits(
@@ -386,10 +395,11 @@ def sort_references(value):
 
 
 def copy_objects():
-    """What the corpus lacks: a third predictor and program indicator, a public data element
+    """What the corpus lacks: a third predictor and program indicator, a second indicator type, a public data element
     group, a private organisation unit group."""
     for path, source, uid, public in (("predictors", "Crp0Pred001", "Crp0Pred003", "r-------"),
                               ("programIndicators", "Crp0PInd001", "Crp0PInd003", "r-------"),
+                              ("indicatorTypes", "Crp0IndT001", "Crp0IndT002", "r-------"),
                               ("dataElementGroups", "Crp0DEGr001", "Crp0DEGr009", "r-------"),
                               # an option group can be in one set only
                               ("optionGroups", "Crp0OpGr001", "Crp0OpGr007", "r-------"),
@@ -420,6 +430,7 @@ def create_attributes():
             ("Crp0Attr099", "TEXT", False, "optionSet", "--------"),
             ("Crp0Attr090", "TEXT", False, "category", "--------"),
             ("Crp0Attr088", "TEXT", False, "sqlView", "--------"),
+            ("Crp0Attr087", "TEXT", False, "programIndicator", "--------"),
             ("Crp0Attr089", "TEXT", False, "legendSet", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,

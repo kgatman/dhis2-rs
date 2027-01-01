@@ -193,6 +193,14 @@ class Type:
             self.build_attributes()
         if self.name == "dataElements":
             self.build_data_elements()
+        if self.name == "indicators":
+            other, style = {"indicatorType": {"id": "Crp0IndT002"}}, {"style": {"color": "#fff"}}
+            add("replace, another type", "PUT", other)
+            add("replace, a style and the type", "PUT", other, style, by="java")
+            add("patch the type", "PATCH", [put("indicatorType", other["indicatorType"])])
+            add("patch the type, with a style", "PATCH", [put("indicatorType", other["indicatorType"])], style, by="java")
+        if self.name == "programIndicators":
+            self.build_program_indicators()
         if self.name == "reports":
             add("create without a design, for Jasper", "POST", {"type": "JASPER_JDBC", "designContent": "-"})
             add("create with the name only", "POST", {p: "-" for p in self.values})
@@ -219,6 +227,85 @@ class Type:
         if self.name == "optionSets":
             self.build_option_sets()
         return self.scenarios
+
+    def build_program_indicators(self):
+        """Java writes all period boundaries anew with each update, as it does with legends."""
+        columns = ["uid", "code", "boundarytarget", "analyticsperiodboundarytype", "offsetperiods", "offsetperiodtypeid",
+                   "created", "lastupdated", "lastupdatedby"]
+        targets = (("EVENT_DATE", "AFTER_START"), ("EVENT_DATE", "BEFORE_END"), ("ENROLLMENT_DATE", "AFTER_END"))
+        def add(name, method, body=None, given=None, ids=True, **more):
+            n = self.uid()[-3:]
+            def boundary(b):
+                i, v = (b, {}) if isinstance(b, int) else b
+                one = {"id": f"CrpWrPb{'abc'[i]}{n}", "boundaryTarget": targets[i][0],
+                       "analyticsPeriodBoundaryType": targets[i][1] + "_OF_REPORTING_PERIOD"} | v
+                return {k: x for k, x in one.items() if x != "-"}
+            made = lambda v: [boundary(b) for b in v] if isinstance(v, list) else v
+            key = "analyticsPeriodBoundaries"
+            fill = lambda v: v | {key: made(v[key])} if isinstance(v, dict) and key in v else v
+            if isinstance(body, list):
+                body = [o | {"value": made(o["value"])} if o["path"] == "/" + key and "value" in o else o for o in body]
+            shown = ", ".join(f"'{c}', {c}" for c in (columns if ids else columns[1:]))
+            self.add(name, method, fill(body), fill(given), **{"sets": [key],
+                     "members table": ["periodboundary", "programindicatorid", f"jsonb_build_object({shown})"]} | more)
+        few = {"analyticsPeriodBoundaries": [0, 1]}
+        of = lambda *b: {"analyticsPeriodBoundaries": list(b)}
+        add("create with boundaries", "POST", few)
+        add("create with boundaries and a style", "POST", self.others | few)
+        add("create with a full boundary", "POST", of((0, {"code": f"B {self.uid()}", "offsetPeriods": -2, "offsetPeriodType": "Monthly",
+            "created": "2020-01-02T03:04:05.678", "lastUpdated": "2020-01-02T03:04:05.678", "access": {"read": True}, "displayName": "x",
+            "attributeValues": [], "translations": [], "sharing": {"users": {}, "userGroups": {}}})))
+        add("create with an empty boundary", "POST", of((0, {"boundaryTarget": "-", "analyticsPeriodBoundaryType": "-"})))
+        add("create with the same boundary twice", "POST", of(0, (1, {"analyticsPeriodBoundaryType": "AFTER_START_OF_REPORTING_PERIOD"})))
+        add("create with the same boundary, no offset and 0", "POST", of(0, (1, {
+            "analyticsPeriodBoundaryType": "AFTER_START_OF_REPORTING_PERIOD", "offsetPeriods": 0})))
+        for what, v in (("an unknown type", {"analyticsPeriodBoundaryType": "NOSUCH"}), ("a long target", {"boundaryTarget": "x" * 51}),
+                        ("a bad id", {"id": "x"}), ("an unknown period type", {"offsetPeriodType": "Nosuch"}), ("a name", {"name": "x"})):
+            add(f"create with a boundary with {what}", "POST", of((0, v)), by="java", **({"random ids": True, "ids": False} if what == "a bad id" else {}))
+        without = of((0, {"id": "-"}), (1, {"id": "-"}))
+        add("create with boundaries without ids", "POST", without, ids=False, **{"random ids": True})
+        add("replace, boundaries without ids", "PUT", without, few, ids=False, **{"random ids": True})
+        add("replace, the same boundaries", "PUT", few, few, warm=True)
+        add("replace, a changed boundary", "PUT", of((0, {"offsetPeriods": 3, "offsetPeriodType": "Yearly"}), 1), few, warm=True)
+        add("replace, other boundaries", "PUT", of(1, 2), few, warm=True)
+        add("replace, no boundaries", "PUT", None, few, warm=True)
+        add("replace, first boundaries", "PUT", few, warm=True)
+        add("replace, a style, with boundaries", "PUT", few | {"style": {"color": "#000"}}, few | {"style": {"color": "#fff"}})
+        add("replace, a style taken away, with boundaries", "PUT", few, few | {"style": {"color": "#fff"}})
+        add("patch something else, with boundaries", "PATCH", [put("name", f"Patched {self.uid()}")], few, warm=True)
+        add("patch nothing, with boundaries", "PATCH", [], few)
+        add("patch something else, with boundaries and a style", "PATCH", [put("name", f"Patched {self.uid()}")], self.others | few)
+        add("patch nothing, a full boundary", "PATCH", [], of((0, {"code": f"B {self.uid()}", "offsetPeriods": 1, "offsetPeriodType": "Weekly"})))
+        add("patch the boundaries", "PATCH", [put("analyticsPeriodBoundaries", [2])], few, warm=True)
+        add("patch: remove the boundaries", "PATCH", [{"op": "remove", "path": "/analyticsPeriodBoundaries"}], few)
+        add("set the sharing, with boundaries", "PUT", {"public": "r-------"}, few, sub="/sharing")
+        add("set the translations, with boundaries", "PUT", {"translations": TRANSLATIONS}, few, sub="/translations")
+        add("access control, with boundaries", "POST", {"object": {"publicAccess": "r-------"}}, few,
+            path=f"/api/sharing?type=programIndicator&id={self.uid()}")
+        add("delete with boundaries", "DELETE", None, few, by="java")
+        add("create with nothing but the program", "POST", {"analyticsType": "-", "aggregationType": "-", "expression": "-"})
+        combo = lambda *names: {name: {"id": "Crp0CCmb001"} for name in names}
+        both = combo("categoryCombo", "attributeCombo")
+        add("create with combos", "POST", both)
+        add("replace, other combos", "PUT", both, few)
+        add("replace, without the combos", "PUT", few, both)
+        add("replace, one combo", "PUT", combo("attributeCombo"), combo("categoryCombo"))
+        add("replace, the combos unchanged, with a style", "PUT", self.others | both, self.others | both)
+        add("patch a combo", "PATCH", [put("categoryCombo", {"id": "Crp0CCmb001"})], few)
+        add("patch: remove a combo", "PATCH", [{"op": "remove", "path": "/categoryCombo"}], both)
+        style = {"style": {"color": "#fff"}}
+        add("replace, a style and the combos", "PUT", None, style | both, by="java")
+        add("replace, a style and the program", "PUT", {"program": {"id": "Crp0Prog000"}}, style, by="java")
+        add("patch the program, with a style", "PATCH", [put("program", {"id": "Crp0Prog000"})], style, by="java")
+        # a program's own list, which Java caches; these programs are used here only
+        first, second = {"program": {"id": "Crp0Prog003"}}, {"program": {"id": "Crp0Prog004"}}
+        programs = {"inverse": [f"programs/{p}?fields=id,programIndicators[id]" for p in ("Crp0Prog003", "Crp0Prog004")],
+                    "by turns": "programs", "warm": True}
+        add("create in a program", "POST", first, **programs)
+        add("replace, another program", "PUT", second, first, **programs)
+        add("patch the program", "PATCH", [put("program", second["program"])], first, **programs)
+        add("replace, the same program", "PUT", first, first, **programs)
+        add("create in a private program as the editor", "POST", first, user="corpuseditor", by="java", **programs)
 
     def build_legend_sets(self):
         """Java writes all legends anew with each update of their set."""
@@ -623,6 +710,18 @@ TYPES = [
     Type("dataEntryForms", "dataentryform", "CrpWrDEF", {"htmlCode": "<b>a</b>", "style": "COMPACT"},
          {"htmlCode": "<p title=\"é\">\n</p>", "style": "NONE", "format": 2}, zero=("style", "format", "htmlCode"),
          invalid=(("style", "NOSUCH"), ("format", "x")), never_deleted=True, free=True),
+    Type("programIndicators", "programindicator", "CrpWrPrI",
+         {"program": {"id": "Crp0Prog001"}, "expression": "V{event_count}", "analyticsType": "EVENT", "aggregationType": "COUNT"},
+         {"expression": "#{nosuch", "filter": "V{event_count} > 0", "analyticsType": "ENROLLMENT", "aggregationType": "AVERAGE",
+          "decimals": 2, "displayInForm": True, "orgUnitField": "x", "formName": "form", "description": "about",
+          "style": {"color": "#fff", "icon": "star"}, "aggregateExportDataElement": "d",
+          "aggregateExportCategoryOptionCombo": "a", "aggregateExportAttributeOptionCombo": "b"},
+         invalid=[("program", None), ("program", {"id": "Crp0Nosuch1"}), ("analyticsType", None), ("aggregationType", "sum"),
+                  ("categoryMappingIds", ["CrpMapping1"]), ("displayInForm", "x"), ("style", "x")],
+         zero=("decimals", "displayInForm", "style", "aggregationType", "expression", "filter"), never_deleted=True, attribute="Crp0Attr087",
+         has=("sharing", "attributes", "shortName"),
+         members=("legendSets", ["programindicatorlegendsets", "programindicatorid", "legendsetid", "sort_order"], "legendSets",
+                  ("Crp0LSet001", "Crp0LSet002", "Crp0LSet003"))),
     Type("reports", "report", "CrpWrRep", {"type": "HTML", "designContent": "<b>a</b>", "cacheStrategy": "NO_CACHE",
           "reportParams": {"reportingPeriod": True, "organisationUnit": False}, "relativePeriods": {"thisYear": True, "last3Months": True}},
          {"designContent": "<i>b</i>", "cacheStrategy": "CACHE_1_HOUR", "visualization": {"id": "Crp0Visu001"},

@@ -77,6 +77,11 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .positions_from(0)
         .references_loaded()
         .never_deleted(),
+    WriteType::new(PROGRAM_INDICATOR, &[], &["code", "attributeValues"])
+        .text_if_absent(&[("analyticsType", "EVENT")])
+        .positions_from(0)
+        .references_loaded()
+        .never_deleted(),
     WriteType::new("categoryOption", &[], &["attributeValues"])
         .style_not_audited()
         .never_deleted(),
@@ -123,6 +128,11 @@ pub const WRITE_TYPES: &[WriteType] = &[
 const USER: &str = "user";
 const USER_GROUP: &str = "userGroup";
 const ACCESS_CONTROL_PATH: &str = "/api/sharing";
+const PROGRAM_INDICATOR: &str = "programIndicator";
+/// Of a program indicator, written with it: see [`Boundary`].
+const BOUNDARIES: &str = "analyticsPeriodBoundaries";
+const BOUNDARY_CLASS: &str = "org.hisp.dhis.program.AnalyticsPeriodBoundary";
+const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
 const REPORT: &str = "report";
 /// Of a report, stored but neither audited nor a property Java lists: `Report#rawPeriods`.
 const RELATIVE_PERIODS_NAME: &str = "relativePeriods";
@@ -532,6 +542,8 @@ enum Column {
     Date,
     /// [`REPORT_PARAMS`]
     ReportParams,
+    /// A set of texts, only written when it is empty.
+    EmptySet,
 }
 
 impl Column {
@@ -544,6 +556,7 @@ impl Column {
             | Column::Geometry
             | Column::Style
             | Column::ReportParams
+            | Column::EmptySet
             | Column::Date => Stored::Text(None),
             Column::Reference => Stored::Reference(None),
             Column::Double => Stored::Double(0.0),
@@ -724,12 +737,15 @@ impl Target {
                 continue;
             }
             let field_name = p.field_name.as_deref().unwrap_or(&p.name);
+            if field_name == BOUNDARIES {
+                continue;
+            }
             let mapped = entity.properties.get(field_name);
             if write_type.only_empty.contains(&p.name.as_str()) {
                 only_empty.push((p, mapped.ok_or(NotPorted("property mapping"))?));
                 continue;
             }
-            if p.collection {
+            if p.collection && mapped.is_none_or(|m| m.kind != "property") {
                 match mapped.ok_or(NotPorted("property mapping"))? {
                     // the other side's to store
                     m if m.inverse => {
@@ -757,7 +773,10 @@ impl Target {
                     let has_other_side = |m: &hibernate::MappedProperty| {
                         m.inverse && m.element_class.as_deref() == Some(&schema.klass)
                     };
-                    if other.entity.properties.values().any(has_other_side) {
+                    // that of a program is announced, see `Writer::programs`
+                    if klass != PROGRAM_CLASS
+                        && other.entity.properties.values().any(has_other_side)
+                    {
                         return Err(NotPorted("reference with another side"));
                     }
                     reference = Some(other);
@@ -771,6 +790,9 @@ impl Target {
                 Some("org.locationtech.jts.geom.Geometry") => Column::Geometry,
                 Some("org.hisp.dhis.common.ObjectStyle") => Column::Style,
                 Some("java.util.Date") => Column::Date,
+                Some("java.util.Set") if mapped.hibernate_type.as_deref() == Some("jsbString") => {
+                    Column::EmptySet
+                }
                 Some("org.hisp.dhis.visualization.ReportingParams") => Column::ReportParams,
                 _ if mapped.hibernate_type.as_deref() == Some("enum-string")
                     && p.constants.is_some() =>
@@ -789,7 +811,11 @@ impl Target {
             let simple = p.simple
                 || matches!(
                     kind,
-                    Column::Reference | Column::Geometry | Column::Style | Column::ReportParams
+                    Column::Reference
+                        | Column::Geometry
+                        | Column::Style
+                        | Column::ReportParams
+                        | Column::EmptySet
                 );
             let (Some(column), true, true) =
                 (mapped.column.as_deref(), p.owner, simple && p.writable)
@@ -890,7 +916,14 @@ struct Payload {
     members: Vec<String>,
     /// Those members, if they are written with the object.
     legends: Vec<Legend>,
+    boundaries: Vec<Boundary>,
     attribute_values: AttributeValues,
+}
+
+impl Payload {
+    fn boundary_uids(&self) -> Vec<String> {
+        self.boundaries.iter().map(|b| b.uid.clone()).collect()
+    }
 }
 
 /// A legend as part of its set. Java deletes all of them and writes new ones with every update.
@@ -957,6 +990,92 @@ impl Legend {
             return Err(bad);
         }
         (out.start, out.end) = (start.ok_or(bad)?, end.ok_or(bad)?);
+        Ok(out)
+    }
+}
+
+/// A period boundary as part of its program indicator. As with legends, Java deletes all of them and
+/// writes new ones with every update.
+#[derive(Debug, Default, PartialEq)]
+struct Boundary {
+    uid: String,
+    created: Option<i64>,
+    code: Option<String>,
+    target: Option<String>,
+    kind: Option<String>,
+    offset: Option<i32>,
+    offset_type: Option<String>,
+}
+
+impl Boundary {
+    fn read(raw: &RawValue) -> Result<Self, NotPorted> {
+        let bad = NotPorted("payload: period boundary");
+        let Members(members) = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        let mut out = Self::default();
+        for (name, raw) in &members {
+            let text = || {
+                let s = string(raw)?;
+                let long = |s: &String| s.encode_utf16().count() > 50;
+                (!s.as_ref().is_some_and(long)).then_some(s).ok_or(bad)
+            };
+            match name.as_str() {
+                "id" => out.uid = string(raw)?.unwrap_or_default(),
+                "created" => out.created = date(raw)?,
+                "code" => out.code = text()?,
+                "boundaryTarget" => out.target = text()?,
+                "analyticsPeriodBoundaryType" => {
+                    out.kind = string(raw)?;
+                    let known = |k: &String| {
+                        (k.strip_suffix("_OF_REPORTING_PERIOD")).is_some_and(|k| {
+                            ["BEFORE_START", "BEFORE_END", "AFTER_START", "AFTER_END"].contains(&k)
+                        })
+                    };
+                    if !out.kind.as_ref().is_none_or(known) {
+                        return Err(bad);
+                    }
+                }
+                "offsetPeriods" => {
+                    out.offset = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+                }
+                "offsetPeriodType" => out.offset_type = string(raw)?,
+                "lastUpdated" => {
+                    date(raw)?;
+                }
+                // what the API shows with a boundary
+                "displayName" | "href" => {
+                    string(raw)?;
+                }
+                "attributeValues" | "translations" if raw.get() == "[]" => {}
+                "access" | "sharing" if raw.get().starts_with('{') => {}
+                _ => return Err(bad),
+            }
+        }
+        if out.uid.is_empty() {
+            out.uid = generate_uid();
+        }
+        is_valid_uid(&out.uid).then_some(out).ok_or(bad)
+    }
+
+    /// A set, in which those of the same time are equal, whatever their ids.
+    fn read_all(raw: &RawValue) -> Result<Vec<Self>, NotPorted> {
+        let bad = NotPorted("payload: period boundary");
+        let items: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        let mut out: Vec<Self> = Vec::new();
+        for item in &items {
+            let new = Self::read(item)?;
+            let time = |b: &Self| {
+                let offset = b.offset.unwrap_or(0);
+                (
+                    b.target.clone(),
+                    b.kind.clone(),
+                    b.offset_type.clone(),
+                    offset,
+                )
+            };
+            if !out.iter().any(|b| time(b) == time(&new)) {
+                out.push(new);
+            }
+        }
         Ok(out)
     }
 }
@@ -1353,6 +1472,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
                 target.fields.iter().any(|f| f.name == *n)
                     || ["sharing", "translations"].contains(n)
                     || *n == RELATIVE_PERIODS_NAME && target.schema.singular == REPORT
+                    || *n == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR
                     || *n == "attributeValues" && target.has(n)
                     || members == Some(n)
             })
@@ -1403,6 +1523,11 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     serde_json::from_str(raw.get())
                         .map_err(|_| NotPorted("payload: not an integer"))?,
                 ),
+                Column::EmptySet if raw.get() == "[]" => Stored::Json(Value::Array(Vec::new())),
+                Column::EmptySet => return Err(NotPorted("payload: property")),
+                Column::Bool if is_null && !target.write_type.false_if_absent.contains(&f.name) => {
+                    Stored::Text(None)
+                }
                 Column::Bool => Stored::Bool(
                     serde_json::from_str(raw.get())
                         .map_err(|_| NotPorted("payload: not a boolean"))?,
@@ -1433,6 +1558,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         }
         if target.collection.as_ref().is_some_and(|c| c.name == name) {
             out.members = references(raw)?;
+            continue;
+        }
+        if name == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR {
+            out.boundaries = Boundary::read_all(raw)?;
             continue;
         }
         if name == RELATIVE_PERIODS_NAME && target.schema.singular == REPORT {
@@ -1532,6 +1661,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             {
                 out.values
                     .insert(f.name, Stored::Text(Some(text.to_string())));
+            }
+            None if f.kind == Column::EmptySet => {
+                let none = Stored::Json(Value::Array(Vec::new()));
+                out.values.insert(f.name, none);
             }
             None if target.write_type.false_if_absent.contains(&f.name) => {
                 out.values.insert(f.name, Stored::Bool(false));
@@ -1782,6 +1915,8 @@ async fn write_items(
         audits: Vec::new(),
         changed_members: Vec::new(),
         option_sets: Vec::new(),
+        boundaries: Vec::new(),
+        programs: Vec::new(),
         max_members: None,
         option_combo_limits: None,
         option_combos: Vec::new(),
@@ -1872,6 +2007,8 @@ async fn write(
         audits: Vec::new(),
         changed_members: Vec::new(),
         option_sets: Vec::new(),
+        boundaries: Vec::new(),
+        programs: Vec::new(),
         max_members: max_members(state, schema)?,
         option_combo_limits: option_combo_limits(state, schema)?,
         option_combos: Vec::new(),
@@ -1905,6 +2042,8 @@ async fn write(
     let changed_members = std::mem::take(&mut w.changed_members);
     let audited = std::mem::take(&mut w.audits);
     let option_sets = std::mem::take(&mut w.option_sets);
+    let boundaries = std::mem::take(&mut w.boundaries);
+    let programs = std::mem::take(&mut w.programs);
     let (old_legends, new_legends) = (
         std::mem::take(&mut w.old_legends),
         std::mem::take(&mut w.new_legends),
@@ -1990,6 +2129,13 @@ async fn write(
         for combo in &option_combos {
             (invalidation.publish(combo.change, CATEGORY_OPTION_COMBO, combo.id)).await;
         }
+    }
+    if schema.singular == PROGRAM_INDICATOR && !programs.is_empty() {
+        (invalidation.publish_collection(&schema.klass, BOUNDARIES, &[id])).await;
+        for (change, id) in boundaries {
+            invalidation.publish(change, BOUNDARY_CLASS, id).await;
+        }
+        (invalidation.publish_collection(PROGRAM_CLASS, "programIndicators", &programs)).await;
     }
     for id in option_sets {
         (invalidation.publish(Change::Update, OPTION_SET_CLASS, id)).await;
@@ -2137,6 +2283,8 @@ struct ObjectState {
     translations: Vec<Value>,
     /// `None` when Java does not load them for the operation.
     members: Option<Vec<String>>,
+    /// Of the period boundaries, which Java loads together with the members.
+    boundaries: Vec<String>,
     /// `None`: null in the database, which is a change for every update.
     attribute_values: Option<AttributeValues>,
     created: Option<String>,
@@ -2193,6 +2341,10 @@ impl ObjectState {
                 let name = p.field_name.as_deref().unwrap_or(&p.name);
                 data.insert(name.into(), "[]".into());
             }
+        }
+        if self.members.is_some() && target.schema.singular == PROGRAM_INDICATOR {
+            let uids = serde_json::json!(self.boundaries);
+            data.insert(BOUNDARIES.into(), uids.to_string());
         }
         if let (Some(c), Some(members)) = (&target.collection, &self.members) {
             data.insert(c.field.into(), serde_json::json!(members).to_string());
@@ -2427,6 +2579,10 @@ struct Writer<'a> {
     changed_members: Vec<i64>,
     /// The ids of the option sets an option was or is in: Java caches their options.
     option_sets: Vec<i64>,
+    /// The period boundaries that are gone and those in their place.
+    boundaries: Vec<(Change, i64)>,
+    /// Whose program indicators have changed.
+    programs: Vec<i64>,
     max_members: Option<usize>,
     /// The ids of the legends that are gone and of those in their place.
     old_legends: Vec<i64>,
@@ -2640,6 +2796,8 @@ impl Writer<'_> {
             audits: Vec::new(),
             changed_members: Vec::new(),
             option_sets: Vec::new(),
+            boundaries: Vec::new(),
+            programs: Vec::new(),
             max_members: None,
             option_combo_limits: None,
             option_combos: Vec::new(),
@@ -2858,6 +3016,7 @@ impl Writer<'_> {
                 sharing: sharing.clone(),
                 translations: Vec::new(),
                 members: Some(payload.members.clone()),
+                boundaries: payload.boundary_uids(),
                 attribute_values: Some(payload.attribute_values.clone()),
                 created: Some(created.clone()),
                 created_by: (self.target.has("createdBy")).then(|| self.user.uid.to_string()),
@@ -2984,6 +3143,15 @@ impl Writer<'_> {
             .new_sharing(payload.sharing.take(), persisted.creator.as_deref())
             .await?;
         let now = time::now_millis();
+        if schema.singular == PROGRAM_INDICATOR {
+            let before = "select programid from programindicator where programindicatorid = $1";
+            let before: i64 = sqlx::query_scalar(before)
+                .bind(persisted.id)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            self.programs.push(before);
+        }
         let updatable = self.target.write_type.created_updatable;
         if patch && updatable && payload.created.is_some() {
             return Err(NotPorted("patch: created"));
@@ -3000,6 +3168,7 @@ impl Writer<'_> {
                 sharing: sharing.clone(),
                 translations: payload.translations.clone(),
                 members: Some(payload.members.clone()),
+                boundaries: payload.boundary_uids(),
                 attribute_values: Some(payload.attribute_values.clone()),
                 created: created.clone().or_else(|| before.created.clone()),
                 created_by: persisted.creator.clone(),
@@ -3011,11 +3180,23 @@ impl Writer<'_> {
             let has_members = has_members(&before) || has_members(&after);
             // the members are the new ones already
             before.members.clone_from(&after.members);
+            before.boundaries.clone_from(&after.boundaries);
             let styles: Vec<&'static str> = (self.target.fields.iter())
                 .filter(|f| f.kind == Column::Style)
                 .map(|f| f.name)
                 .filter(|name| matches!(before.values.get(name), Some(Stored::Json(_))))
                 .collect();
+            // Java audits the object without its style halfway through the merge: with some of the
+            // new references and some of the old ones
+            let moved = |(name, value): (&&str, &Stored)| {
+                matches!(value, Stored::Reference(_)) && before.values.get(*name) != Some(value)
+            };
+            if !styles.is_empty()
+                && self.target.write_type.references_loaded
+                && after.values.iter().any(moved)
+            {
+                return Err(NotPorted("audit of a style and a reference"));
+            }
             if patch && self.target.has_inverse {
                 // `resetNonOwnerProperties`, saved with the values from before, but for a style
                 let mut first = before.clone();
@@ -3420,6 +3601,9 @@ impl Writer<'_> {
         payload: &Payload,
         now: i64,
     ) -> Result<(), NotPorted> {
+        if self.target.schema.singular == PROGRAM_INDICATOR {
+            self.store_boundaries(id, payload, now).await?;
+        }
         if !self.target.collection.as_ref().is_some_and(|c| c.embedded) {
             return self.set_members(id, &payload.members).await;
         }
@@ -3452,6 +3636,66 @@ impl Writer<'_> {
             .await
             .map_err(db)?;
             self.new_legends.push(new);
+        }
+        Ok(())
+    }
+
+    async fn store_boundaries(
+        &mut self,
+        id: i64,
+        payload: &Payload,
+        now: i64,
+    ) -> Result<(), NotPorted> {
+        let program: i64 = sqlx::query_scalar(
+            "select programid from programindicator where programindicatorid = $1",
+        )
+        .bind(id)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        if !self.programs.contains(&program) {
+            self.programs.push(program);
+        }
+        let gone: Vec<i64> = sqlx::query_scalar(
+            "delete from periodboundary where programindicatorid = $1 returning periodboundaryid",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        (self.boundaries).extend(gone.into_iter().map(|id| (Change::Delete, id)));
+        for b in &payload.boundaries {
+            let offset_type: Option<i32> = match &b.offset_type {
+                None => None,
+                Some(name) => {
+                    let id =
+                        sqlx::query_scalar("select periodtypeid from periodtype where name = $1")
+                            .bind(name)
+                            .fetch_optional(&mut *self.tx)
+                            .await
+                            .map_err(db)?;
+                    Some(id.ok_or(NotPorted("payload: period type"))?)
+                }
+            };
+            let new: i64 = sqlx::query_scalar(
+                "insert into periodboundary (periodboundaryid, uid, created, lastupdated, code, \
+                 boundarytarget, analyticsperiodboundarytype, offsetperiods, offsetperiodtypeid, \
+                 programindicatorid) values (nextval('hibernate_sequence'), $1, $2::timestamp, \
+                 $3::timestamp, $4, $5, $6, $7, $8, $9) returning periodboundaryid",
+            )
+            .bind(&b.uid)
+            .bind(time::format_iso_millis(b.created.unwrap_or(now)))
+            .bind(time::format_iso_millis(now))
+            .bind(&b.code)
+            .bind(&b.target)
+            .bind(&b.kind)
+            .bind(b.offset)
+            .bind(offset_type)
+            .bind(id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            self.boundaries.push((Change::Insert, new));
         }
         Ok(())
     }
@@ -3664,7 +3908,9 @@ impl Writer<'_> {
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db)?;
+        let boundaries = stored.boundary_uids();
         Ok(ObjectState {
+            boundaries,
             values: stored.values,
             sharing: persisted.sharing.clone(),
             translations: stored.translations,
@@ -3740,6 +3986,19 @@ impl Writer<'_> {
                 c.table,
                 c.element_column,
                 c.key_column,
+                self.target.id_column
+            ));
+        }
+        if self.target.schema.singular == PROGRAM_INDICATOR {
+            object.push_str(&format!(
+                ", '{BOUNDARIES}', (select coalesce(json_agg(json_strip_nulls(json_build_object(\
+                 'id', b.uid, 'created', to_char(b.created, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS'), \
+                 'code', b.code, 'boundaryTarget', b.boundarytarget, \
+                 'analyticsPeriodBoundaryType', b.analyticsperiodboundarytype, \
+                 'offsetPeriods', b.offsetperiods, 'offsetPeriodType', t.name, \
+                 'lastUpdatedBy', b.lastupdatedby)) order by b.uid), '[]') \
+                 from periodboundary b left join periodtype t \
+                 on t.periodtypeid = b.offsetperiodtypeid where b.programindicatorid = e.{})",
                 self.target.id_column
             ));
         }
@@ -4065,6 +4324,9 @@ impl Assignments {
                         };
                         a.add(column, flag, "")?;
                     }
+                }
+                Some(Stored::Text(None)) if f.kind == Column::Bool => {
+                    a.add(f.column, None::<bool>, "")?;
                 }
                 Some(Stored::Text(None)) if f.kind == Column::Int => {
                     a.add(f.column, None::<i32>, "")?
@@ -4614,5 +4876,23 @@ mod tests {
         assert_eq!(params["organisationUnit"], true);
         assert_eq!(params["reportingPeriod"], false);
         assert!(report_params(&raw(r#"{"parentOrganisationUnit": true}"#)).is_err());
+    }
+
+    #[test]
+    fn boundaries_of_the_same_time_are_one() {
+        let read = |s: &str| Boundary::read_all(&RawValue::from_string(s.to_string()).unwrap());
+        let two = read(
+            r#"[{"id": "CrpWrBouZ01", "boundaryTarget": "EVENT_DATE"},
+                {"id": "CrpWrBouZ02", "boundaryTarget": "EVENT_DATE", "offsetPeriods": 0},
+                {"boundaryTarget": "EVENT_DATE", "offsetPeriods": 1, "offsetPeriodType": "Monthly"}]"#,
+        )
+        .unwrap();
+        assert_eq!(two.len(), 2);
+        assert_eq!(two[0].uid, "CrpWrBouZ01");
+        assert!(is_valid_uid(&two[1].uid));
+        assert!(read(r#"[{"analyticsPeriodBoundaryType": "BEFORE_LUNCH"}]"#).is_err());
+        assert!(read(r#"[{"offsetPeriods": "2"}]"#).is_err());
+        assert!(read(r#"[{"name": "x"}]"#).is_err());
+        assert!(read("null").is_err());
     }
 }
