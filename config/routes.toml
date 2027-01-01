@@ -2652,6 +2652,42 @@ note = "CategoryController#addCollectionItem, #deleteCollectionItem"
 
 [[route]]
 methods = ["POST"]
+path = "/api/categoryCombos"
+backend = "rust"
+note = "CategoryComboController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/categoryCombos/{uid}"
+backend = "rust"
+note = "CategoryComboController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/categoryCombos/{uid}/sharing"
+backend = "rust"
+note = "CategoryComboController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/categoryCombos/{uid}/translations"
+backend = "rust"
+note = "CategoryComboController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/categoryCombos/{uid}/{property}"
+backend = "rust"
+note = "CategoryComboController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryCombos/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "CategoryComboController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST"]
 path = "/api/legendSets"
 backend = "rust"
 note = "LegendSetController#postJsonObject"

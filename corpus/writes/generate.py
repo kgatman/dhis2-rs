@@ -143,6 +143,8 @@ class Type:
             self.build_data_elements()
         if self.name == "categories":
             self.build_categories()
+        if self.name == "categoryCombos":
+            self.build_category_combos()
         if self.name == "legendSets":
             self.build_legend_sets()
         if self.name == "options":
@@ -229,6 +231,61 @@ class Type:
         in_combo("replace in a combo, no options", "PUT")
         in_combo("patch in a combo", "PATCH", [put("name", f"Patched {self.uid()}")])
         in_combo("set the sharing in a combo", "PUT", {"public": "r-------"}, sub="/sharing")
+
+    def build_category_combos(self):
+        """Java makes an option combo for each combination of options."""
+        add = self.add
+        of = lambda *ids: {"categories": [{"id": f"Crp0Cat000{i}"} for i in ids]}
+        one, two = of(1), of(1, 2)
+        add("create with three categories", "POST", of(3, 1, 2), warm=True)
+        add("create as corpussuper, with categories", "POST", two, user="corpussuper")
+        add("create with the option combos given", "POST", two | {"categoryOptionCombos": []})
+        add("create with the name default", "POST", two | {"name": "default"}, by="java")
+        add("create with the default category", "POST", {"categories": [{"id": "GLevLNI9wkl"}]}, by="java")
+        new = lambda n, options: ["/api/categories", {"id": f"CrpWrCCa{n}", "name": f"Category {n}", "shortName": f"Category {n}",
+                                                      "dataDimensionType": "DISAGGREGATION", "categoryOptions": [{"id": o} for o in options]}]
+        def beside(name, method, options, body, given=None, **more):
+            n = self.uid()[-3:]
+            own = {"categories": [{"id": "Crp0Cat0001"}, {"id": f"CrpWrCCa{n}"}]}
+            add(name, method, (body or {}) | own if isinstance(body, dict) or body is None else body, own if given else None,
+                before=[new(n, options)], **more)
+        beside("create with a category without options", "POST", (), None, by="java")
+        beside("create with an option in two categories", "POST", ("Crp0COpt000", "Crp0COpt001"), None, by="java")
+        beside("create with a category in an order of its own", "POST", ("Crp0COpt003", "Crp0COpt001", "Crp0COpt010"), None)
+        beside("replace beside a category with one option", "PUT", ("Crp0COpt003",), {"skipTotal": True}, True)
+        add("replace, the same categories", "PUT", two | {"name": f"Other {self.uid()}", "skipTotal": True}, two, warm=True)
+        add("replace, the first categories", "PUT", two, warm=True)
+        add("replace, other order", "PUT", of(2, 1), two, warm=True, by="java")
+        add("replace, one more", "PUT", of(1, 2, 3), two, warm=True, by="java")
+        add("replace, one less", "PUT", one, two, warm=True, by="java")
+        add("replace, no categories", "PUT", None, two, warm=True, by="java")
+        add("patch something else, with categories", "PATCH", [put("name", f"Patched {self.uid()}")], two, warm=True)
+        add("patch nothing, with categories", "PATCH", [], two, user="corpussuper")
+        add("patch the first categories", "PATCH", [put("categories", two["categories"])], warm=True)
+        add("patch to other categories", "PATCH", [put("categories", of(3)["categories"])], two, warm=True)
+        # option combos that differ from what Java would make: it puts them right with the next PUT
+        combo = lambda: f"(select categoryoptioncomboid from categorycombos_optioncombos join categorycombo using (categorycomboid) where uid = '{self.uid()}' order by 1 limit 1)"
+        add("patch with a renamed option combo", "PATCH", [put("skipTotal", True)], two,
+            sql=[f"update categoryoptioncombo set name = 'x' where categoryoptioncomboid = {combo()}"])
+        # data that other categories would make inaccessible
+        for column, other in (("categoryoptioncomboid", "attributeoptioncomboid"), ("attributeoptioncomboid", "categoryoptioncomboid")):
+            def with_data(name, method, body, **more):
+                add(name + f" with data ({column[:9]})", method, body, two, **more, sql=[
+                    f"insert into datavalue (dataelementid, periodid, sourceid, {column}, {other}, value, storedby, deleted) select "
+                    "(select min(dataelementid) from dataelement), (select min(periodid) from period), "
+                    f"(select min(organisationunitid) from organisationunit), {combo()}, "
+                    "(select min(categoryoptioncomboid) from categoryoptioncombo where name = 'default'), '1', 'x', false"],
+                    **{"sql afterwards": [f"delete from {t} where {column} = {combo()}"
+                                                for t in ("datavalue", "datavalueaudit")]})  # a trigger writes the latter
+            with_data("patch to other categories", "PATCH", [put("categories", of(3)["categories"])], by="java")
+            with_data("patch the order", "PATCH", [put("categories", of(2, 1)["categories"])])
+            with_data("replace, other categories", "PUT", of(3), by="java")
+            with_data("replace", "PUT", two | {"skipTotal": True})
+        add("patch the name to default", "PATCH", [put("name", "default")], two, by="java")
+        add("set the sharing, with categories", "PUT", {"public": "r-------"}, two, sub="/sharing")
+        add("set the translations, with categories", "PUT", {"translations": TRANSLATIONS}, two, sub="/translations")
+        add("replace with a renamed option combo", "PUT", two, two, by="java",
+            sql=[f"update categoryoptioncombo set name = 'x' where categoryoptioncomboid = {combo()}"])
 
     def build_options(self):
         """Options in sets, which Java updates with them."""
@@ -399,13 +456,15 @@ class Type:
         add("create with a member twice", "POST", {name: refs(a, a)}, by="java")
         if not self.random_ids:
             add("create with a member without id", "POST", {name: [{"code": "x"}]}, by="java")
-        add("replace: a member more", "PUT", all_, few, warm=True)
-        add("replace: a member less", "PUT", few, all_, warm=True)
-        add("replace: other members", "PUT", {name: refs(c)}, few, warm=True)
-        add("replace: no members", "PUT", None, few, warm=True)
+        # Java then renames or deletes option combos
+        combos = {"by": "java"} if self.name == "categoryCombos" else {}
+        add("replace: a member more", "PUT", all_, few, warm=True, **combos)
+        add("replace: a member less", "PUT", few, all_, warm=True, **combos)
+        add("replace: other members", "PUT", {name: refs(c)}, few, warm=True, **combos)
+        add("replace: no members", "PUT", None, few, warm=True, **combos)
         add("replace: the same members", "PUT", few, few, warm=True)
         add("replace: the same members in another order", "PUT", {name: refs(b, a)}, few, warm=True,
-            by="java" if self.by_turns else "rust")
+            by="java" if self.by_turns or combos else "rust")
         add("patch something else, with members", "PATCH", [put("name", f"Patched {self.uid()}")], few, warm=True)
         add("patch nothing, with members", "PATCH", [], few)
         add("patch the members", "PATCH", [put(name, refs(c, b))], few, warm=True)
@@ -452,7 +511,7 @@ class Type:
         add("items: take out the only one", "DELETE", None, {name: refs(a)}, sub=f"{sub}/{a}", warm=True)
         add("items: take out one that is not in", "DELETE", None, few, sub=f"{sub}/{c}", warm=True)
         add("items: additions and deletions", "POST", {"additions": refs(c), "deletions": refs(b)}, few, sub=sub, warm=True)
-        if self.name != "categories":  # whose deletions update the options, and with that their order in the database
+        if self.name not in ("categories", "categoryCombos"):  # whose deletions update the options, and with that their order in the database
             add("items: several additions", "POST", {"additions": refs(c, b)}, {name: refs(a)}, sub=sub, warm=True, **several)
         add("items: additions by the other name", "POST", {"identifiableObjects": refs(c)}, few, sub=sub)
         add("items: nothing", "POST", {}, few, sub=sub)
@@ -490,6 +549,12 @@ TYPES = [
          inverse=("categoryOptions", "categories"),
          members=("categoryOptions", ["categories_categoryoptions", "categoryid", "categoryoptionid", "sort_order"], "categoryOptions",
                   ("Crp0COpt000", "Crp0COpt001", "Crp0COpt002"))),
+    Type("categoryCombos", "categorycombo", "CrpWrCCm", {"dataDimensionType": "DISAGGREGATION"},
+         {"dataDimensionType": "ATTRIBUTE", "skipTotal": True}, zero=("skipTotal",),
+         invalid=(("dataDimensionType", "NOSUCH"), ("dataDimensionType", None), ("skipTotal", "x")),
+         never_deleted=True, has=("sharing",), inverse=("categories", "categoryCombos"),
+         members=("categories", ["categorycombos_categories m join category c using (categoryid)", "categorycomboid", "c.uid", "sort_order"],
+                  "categories", ("Crp0Cat0003", "Crp0Cat0001", "Crp0Cat0002"))),
     Type("options", "optionvalue", "CrpWrOpt", {"code": "c"},
          {"sortOrder": 4, "formName": "form", "description": "about", "style": {"color": "#fff"}},
          invalid=[("code", None), ("sortOrder", "x"), ("style", {})], zero=("sortOrder", "style", "formName"),
