@@ -7,6 +7,7 @@
 //! Requests arrive already authenticated by the gateway ([`dhis_auth::CurrentUser`] extension)
 //! and with the path normalised the way Java normalises it ([`http::RequestContext`]).
 
+pub mod cache_invalidation;
 pub mod controller;
 pub mod http;
 pub mod java;
@@ -34,6 +35,8 @@ pub struct AppState {
     /// The Java server, for values mirrored from it during the transition (ADR 0005).
     pub java: Option<Arc<dhis_auth::delegated::JavaAuthenticator>>,
     pub system_info: controller::system_controller::SystemInfoCache,
+    /// How rows Rust writes are announced to Java; `None`: Java serves all writes (ADR 0010).
+    pub invalidation: Option<cache_invalidation::CacheInvalidation>,
 }
 
 impl AppState {
@@ -45,6 +48,7 @@ impl AppState {
             db: None,
             java: None,
             system_info: Default::default(),
+            invalidation: None,
         }
     }
 }
@@ -57,6 +61,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(controller::schema_controller::routes())
         .merge(controller::metadata_controller::routes())
         .merge(controller::metadata_object::routes())
+        .merge(controller::metadata_object::write::routes())
         .layer(axum::middleware::from_fn(crate::http::rfd::layer))
         .layer(axum::middleware::from_fn(crate::http::etag::layer))
         .layer(axum::middleware::from_fn_with_state(

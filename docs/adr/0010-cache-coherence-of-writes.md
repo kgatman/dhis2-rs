@@ -1,6 +1,6 @@
 # ADR 0010: Telling Java about rows Rust has written
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-31
 
 ## Context
@@ -33,10 +33,14 @@ With `default-query-results-region` expiring after 1 ms, set in a copy of `ehcac
 `cache.ehcache.config.file = file:///...`, the inserted object was found by uid at once (even without
 a message), and updates were again seen by the first read, in 30 of 30 tries.
 
-## Decision (proposed)
+## Decision
 
-1. Rust publishes the same messages after each commit, before it answers.
-2. A write route is served by Rust only if the setting is on in `dhis.conf`; otherwise by Java.
+1. Rust publishes the same messages after each commit, before it answers. For an update it sends
+   `delete`: Java then also drops the cached queries of the class, which `update` leaves (a list
+   sorted by a changed name), as it does itself after an import.
+2. A write route is served by Rust only if the setting is on in `dhis.conf`, `cache.ehcache.config.file`
+   names a file of its own, and a server listens on the channel at that moment (`PUBSUB NUMSUB`);
+   otherwise by Java.
 3. The default query region is made ineffective during the transition with a changed copy of
    `ehcache.xml` (as measured above), so that no result without a region outlives a write.
 
