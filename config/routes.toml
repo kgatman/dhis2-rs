@@ -2877,3 +2877,39 @@ methods = ["POST", "DELETE"]
 path = "/api/programIndicators/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "ProgramIndicatorController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST"]
+path = "/api/validationRules"
+backend = "rust"
+note = "ValidationRuleController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/validationRules/{uid}"
+backend = "rust"
+note = "ValidationRuleController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/validationRules/{uid}/sharing"
+backend = "rust"
+note = "ValidationRuleController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/validationRules/{uid}/translations"
+backend = "rust"
+note = "ValidationRuleController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/validationRules/{uid}/{property}"
+backend = "rust"
+note = "ValidationRuleController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/validationRules/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ValidationRuleController#addCollectionItem, #deleteCollectionItem"
