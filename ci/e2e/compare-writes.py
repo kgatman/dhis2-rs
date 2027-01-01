@@ -201,6 +201,29 @@ def seen_by_java(s, uid, made_up=None):
     return out
 
 
+def option_combos(uid):
+    """Of a category combo, as stored and as Java sees them. Java makes up their ids: to compare,
+    they are replaced by their names."""
+    stored = json.loads(sql(
+        "select coalesce(json_agg(to_jsonb(o) - 'categoryoptioncomboid' || jsonb_build_object('options', (select json_agg(p.uid order by p.uid) "
+        "from categoryoptioncombos_categoryoptions q join categoryoption p using (categoryoptionid) "
+        "where q.categoryoptioncomboid = o.categoryoptioncomboid)) order by o.name), '[]') "
+        "from categoryoptioncombo o join categorycombos_optioncombos using (categoryoptioncomboid) "
+        f"join categorycombo c using (categorycomboid) where c.uid = '{uid}'"))
+    ids = {o["uid"]: o["name"] for o in stored}
+    answer = json.loads(request(java, "GET", f"/api/categoryCombos/{uid}?fields=categoryOptionCombos[:owner]")[2])
+    seen = answer.get("categoryOptionCombos", [])
+    for combo in seen:
+        combo["categoryOptions"].sort(key=lambda o: o["id"])
+    seen.sort(key=lambda o: o.get("name", ""))
+    # the other side, which Java caches with each option
+    options = {}
+    for option in sorted({o for combo in stored for o in combo["options"] or []}):
+        text = request(java, "GET", f"/api/categoryOptions/{option}?fields=categoryOptionCombos[id]")[2]
+        options[option] = sorted(name for i, name in ids.items() if i in text)
+    return ids, {"stored": stored, "seen": seen, "of options": options}
+
+
 def run(s, send):
     uid = s["uid"]
     prepared = time.time()
@@ -266,6 +289,11 @@ def run(s, send):
         time.sleep(0.3)
     out["others"] = [{"row": row(other, other["uid"]), "java": seen_by_java(other, other["uid"]),
                       "audits": audits(other, other["uid"], started, None) if audit_log else None} for other in others]
+    combos = {}
+    if s["type"] == "categoryCombos":
+        combos, out["option combos"] = option_combos(target)
+    for statement in s.get("sql afterwards", []):
+        sql(statement)
     delete_users()
     cleanup, _, answer = request(java, "DELETE", f"/api/{s['type']}/{target}")
     assert cleanup in (200, 404), (s["name"], "deleted afterwards", cleanup, answer[:300])
@@ -278,12 +306,17 @@ def run(s, send):
         if made_up:
             for entry in out["audits"]["rows"] + out["audits"]["lines"]:
                 entry["data"]["legends"].sort(key=lambda u: made_up.index(u) if u in made_up else -1)
+        for combo, name in combos.items():  # deleted before the category combo
+            kind = {"type": "options", "sets": ["categoryOptions"]}  # two times, equal or not by chance
+            out["option combos"]["audits of " + name] = audits(kind, combo, started, "DELETE" if deleted else None)
     for other in others:  # a set takes its options with it
         status = request(java, "DELETE", f"/api/{other['type']}/{other['uid']}")[0]
         assert status in (200, 404), (s["name"], other["uid"], status)
     for path, body in s.get("before", []) + s.get("after", []):  # what is no longer in a set
         request(java, "DELETE", f"{path}/{body['id']}")
     out = fresh(json.dumps(out, sort_keys=True, indent=1), prepared, started)
+    for combo, name in combos.items():
+        out = out.replace(combo, f"<option combo {name}>")
     for i, made in enumerate(made_up):
         out = out.replace(made, f"<made up {i}>")
     return out.replace(target, "<uid>") if generated else out

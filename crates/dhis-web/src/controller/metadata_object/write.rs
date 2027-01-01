@@ -96,6 +96,9 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .true_if_absent(&["dataDimension"])
         .positions_from(1)
         .never_deleted(),
+    WriteType::new(CATEGORY_COMBO_TYPE, &["skipTotal"], &[])
+        .positions_from(1)
+        .never_deleted(),
     WriteType::new(OPTION, &[], &["code", "attributeValues"])
         .created_updatable()
         .style_not_audited()
@@ -107,6 +110,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
 
 const LEGEND_SET: &str = "legendSet";
 const CATEGORY: &str = "category";
+const CATEGORY_COMBO_TYPE: &str = "categoryCombo";
 const OPTION: &str = "option";
 const OPTION_SET: &str = "optionSet";
 
@@ -530,6 +534,9 @@ const COMMON: &[&str] = &[
 const OPTION_SET_CLASS: &str = "org.hisp.dhis.option.OptionSet";
 
 const CATEGORY_COMBO: &str = "org.hisp.dhis.category.CategoryCombo";
+
+const CATEGORY_OPTION: &str = "org.hisp.dhis.category.CategoryOption";
+const CATEGORY_OPTION_COMBO: &str = "org.hisp.dhis.category.CategoryOptionCombo";
 
 /// A type that is referred to.
 #[derive(Debug, Clone, Copy)]
@@ -1536,6 +1543,8 @@ async fn write_items(
         changed_members: Vec::new(),
         option_sets: Vec::new(),
         max_members: None,
+        option_combo_limits: None,
+        option_combos: Vec::new(),
         old_legends: Vec::new(),
         new_legends: Vec::new(),
     };
@@ -1619,6 +1628,8 @@ async fn write(
         changed_members: Vec::new(),
         option_sets: Vec::new(),
         max_members: max_members(state, schema)?,
+        option_combo_limits: option_combo_limits(state, schema)?,
+        option_combos: Vec::new(),
         old_legends: Vec::new(),
         new_legends: Vec::new(),
     };
@@ -1652,6 +1663,7 @@ async fn write(
         std::mem::take(&mut w.old_legends),
         std::mem::take(&mut w.new_legends),
     );
+    let option_combos = std::mem::take(&mut w.option_combos);
     let mut audits = Vec::new();
     for entry in &audited {
         let sinks = if entry.audit_type == operation.audit_type() {
@@ -1678,6 +1690,27 @@ async fn write(
         audit.insert(sinks, &mut tx).await.map_err(db)?;
         audits.push((audit, sinks));
     }
+    let create_sinks = match option_combos.is_empty() {
+        true => None,
+        false => Sinks::of(&state.config, AuditType::Create).map_err(NotPorted)?,
+    };
+    if let Some(sinks) = &create_sinks {
+        for combo in &option_combos {
+            let audit = Audit {
+                audit_type: AuditType::Create,
+                created_by: &identity.username,
+                klass: CATEGORY_OPTION_COMBO,
+                uid: &combo.uid,
+                code: None,
+                attributes: &[],
+                attribute_values: "{}",
+                references: &[],
+                data: combo.audit_data(&uid, acl_user.uid),
+            };
+            audit.insert(sinks, &mut tx).await.map_err(db)?;
+            audits.push((audit, sinks));
+        }
+    }
     tx.commit().await.map_err(db)?;
     for (audit, sinks) in &audits {
         audit.log(sinks);
@@ -1693,6 +1726,17 @@ async fn write(
         }
         for id in new_legends {
             invalidation.publish(Change::Insert, element, id).await;
+        }
+    }
+    if !option_combos.is_empty() {
+        let options: std::collections::BTreeSet<i64> = (option_combos.iter())
+            .flat_map(|c| c.options.iter().map(|(id, _)| *id))
+            .collect();
+        let options: Vec<i64> = options.into_iter().collect();
+        (invalidation.publish_collection(&schema.klass, "optionCombos", &[id])).await;
+        (invalidation.publish_collection(CATEGORY_OPTION, "categoryOptionCombos", &options)).await;
+        for combo in &option_combos {
+            (invalidation.publish(Change::Insert, CATEGORY_OPTION_COMBO, combo.id)).await;
         }
     }
     for id in option_sets {
@@ -1713,6 +1757,35 @@ fn max_members(state: &AppState, schema: &RegisteredSchema) -> Result<Option<usi
         .and_then(|max| usize::try_from(max).ok())
         .map(Some)
         .ok_or(NotPorted("maximum of category options"))
+}
+
+/// Of a category combo.
+#[derive(Clone, Copy)]
+struct OptionComboLimits {
+    categories: usize,
+    /// Of each category.
+    options: usize,
+    combinations: usize,
+}
+
+/// `CategoryService#validate`.
+fn option_combo_limits(
+    state: &AppState,
+    schema: &RegisteredSchema,
+) -> Result<Option<OptionComboLimits>, NotPorted> {
+    if schema.singular != CATEGORY_COMBO_TYPE {
+        return Ok(None);
+    }
+    let limit = |key| {
+        (state.config.get_int_property(key).ok())
+            .and_then(|max| usize::try_from(max).ok())
+            .ok_or(NotPorted("maximum of category combos"))
+    };
+    Ok(Some(OptionComboLimits {
+        categories: limit(K::METADATA_CATEGORIES_MAX_PER_COMBO)?,
+        options: limit(K::METADATA_CATEGORIES_MAX_OPTIONS)?,
+        combinations: limit(K::METADATA_CATEGORIES_MAX_COMBINATIONS)?,
+    }))
 }
 
 /// Whether the write also audits an update of something else.
@@ -1941,6 +2014,81 @@ fn next_version(stored: i32, given: i32) -> Option<i32> {
     }
 }
 
+/// A new option combo.
+struct OptionCombo {
+    id: i64,
+    uid: String,
+    name: String,
+    /// Its options, by id and uid.
+    options: Vec<(i64, String)>,
+    /// `created` and `lastUpdated`.
+    time: String,
+}
+
+impl OptionCombo {
+    fn audit_data(&self, category_combo: &str, user: &str) -> BTreeMap<String, String> {
+        let options: Vec<&String> = self.options.iter().map(|(_, uid)| uid).collect();
+        let text = json::string_literal;
+        [
+            ("uid", text(&self.uid)),
+            ("name", text(&self.name)),
+            ("created", text(&self.time)),
+            ("lastUpdated", text(&self.time)),
+            ("lastUpdatedBy", text(user)),
+            ("categoryCombo", text(category_combo)),
+            ("categoryOptions", serde_json::json!(options).to_string()),
+            ("ignoreApproval", "false".into()),
+            ("translations", "[]".into()),
+            ("attributeValues", "[]".into()),
+        ]
+        .map(|(name, value)| (name.to_string(), value))
+        .into()
+    }
+}
+
+/// A category option by id, uid and name.
+type CategoryOption = (i64, String, String);
+/// The position of a category and one of its options, if it has any.
+type PositionedOption = (i32, Option<i64>, Option<String>, Option<String>);
+
+/// `CategoryCombo#generateOptionCombosSet`: one option of each category, with the name of the
+/// combination. What is out of the ordinary is Java's to judge.
+fn combinations(
+    categories: &[Vec<CategoryOption>],
+    max: usize,
+) -> Result<Vec<(String, Vec<&CategoryOption>)>, NotPorted> {
+    let mut seen = std::collections::HashSet::new();
+    if !categories.iter().flatten().all(|(id, ..)| seen.insert(id)) {
+        return Err(NotPorted("option in several categories"));
+    }
+    if categories.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut all: Vec<Vec<&CategoryOption>> = vec![Vec::new()];
+    for options in categories {
+        if options.is_empty() {
+            return Err(NotPorted("category without options"));
+        }
+        if all.len().saturating_mul(options.len()) > max {
+            return Err(NotPorted("too many option combos"));
+        }
+        all = (all.iter())
+            .flat_map(|start| options.iter().map(|o| [&start[..], &[o]].concat()))
+            .collect();
+    }
+    (all.into_iter())
+        .map(|options| {
+            let names: Vec<&str> = options.iter().map(|(.., name)| name.as_str()).collect();
+            let name = names.join(", ");
+            // cut there, and the trigger trims what is stored
+            if name.encode_utf16().count() > 255 || name.trim() != name {
+                return Err(NotPorted("name of an option combo"));
+            }
+            Ok((name, options))
+        })
+        .collect()
+}
+
 /// The set of an option that is written.
 struct OptionSet {
     target: Arc<Target>,
@@ -1985,6 +2133,9 @@ struct Writer<'a> {
     /// The ids of the legends that are gone and of those in their place.
     old_legends: Vec<i64>,
     new_legends: Vec<i64>,
+    option_combo_limits: Option<OptionComboLimits>,
+    /// Those made for a category combo.
+    option_combos: Vec<OptionCombo>,
 }
 
 impl Writer<'_> {
@@ -2192,6 +2343,8 @@ impl Writer<'_> {
             changed_members: Vec::new(),
             option_sets: Vec::new(),
             max_members: None,
+            option_combo_limits: None,
+            option_combos: Vec::new(),
             old_legends: Vec::new(),
             new_legends: Vec::new(),
         };
@@ -2387,6 +2540,7 @@ impl Writer<'_> {
         self.check_data_element(&payload, None).await?;
         self.check_option_set(&mut payload, None).await?;
         let option_set = self.check_option(&mut payload, &uid, None).await?;
+        self.check_category_combo(&payload, None)?;
         let user_id = self.prepare_write(&payload.attribute_values).await?;
         let mut sharing = self.new_sharing(payload.sharing.take(), None).await?;
         if self.target.has("sharing") {
@@ -2438,6 +2592,7 @@ impl Writer<'_> {
             .await
             .map_err(db)?;
         self.store_members(id, &payload, now).await?;
+        self.generate_option_combos(id, user_id, now, false).await?;
         self.forget_deletion(id).await?;
         if let Some(mut set) = option_set {
             set.add(uid.clone());
@@ -2521,6 +2676,10 @@ impl Writer<'_> {
         let option_set = self
             .check_option(&mut payload, uid, Some(persisted))
             .await?;
+        if self.option_combo_limits.is_some() {
+            let before = self.state(persisted).await?;
+            self.check_category_combo(&payload, Some(&before))?;
+        }
         let user_id = self.prepare_write(&payload.attribute_values).await?;
         let sharing = self
             .new_sharing(payload.sharing.take(), persisted.creator.as_deref())
@@ -2592,6 +2751,8 @@ impl Writer<'_> {
         }
         self.execute_update(persisted, a).await?;
         self.store_members(persisted.id, &payload, now).await?;
+        self.generate_option_combos(persisted.id, user_id, now, patch)
+            .await?;
         match option_set {
             Some(set) if patch => self.raise_version(set).await,
             _ => Ok(()),
@@ -2688,6 +2849,172 @@ impl Writer<'_> {
         (old.into_iter().eq(new))
             .then_some(())
             .ok_or(NotPorted("other elements or positions"))
+    }
+
+    /// `CategoryOptionComboGenerateService#addAndPruneOptionCombos`, for a category combo that has
+    /// none yet or all it needs. Renaming and deleting them is Java's. A PATCH leaves them as they
+    /// are, whatever it does to the categories: `CategoryComboController` has no `postPatchEntity`.
+    async fn generate_option_combos(
+        &mut self,
+        id: i64,
+        user_id: i64,
+        now: i64,
+        patch: bool,
+    ) -> Result<(), NotPorted> {
+        let Some(limits) = self.option_combo_limits else {
+            return Ok(());
+        };
+        let rows: Vec<PositionedOption> = sqlx::query_as(
+            "select m.sort_order, o.categoryoptionid, o.uid, o.name from categorycombos_categories m \
+             left join categories_categoryoptions c on c.categoryid = m.categoryid \
+             left join categoryoption o on o.categoryoptionid = c.categoryoptionid \
+             where m.categorycomboid = $1 order by m.sort_order, c.sort_order",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        let mut categories: BTreeMap<i32, Vec<CategoryOption>> = BTreeMap::new();
+        for (position, id, uid, name) in rows {
+            let options = categories.entry(position).or_default();
+            if let (Some(id), Some(uid), Some(name)) = (id, uid, name) {
+                options.push((id, uid, name));
+            }
+        }
+        let categories: Vec<_> = categories.into_values().collect();
+        let count = (categories.iter()).fold(1, |n: usize, c| n.saturating_mul(c.len()));
+        if categories.len() > limits.categories
+            || categories.iter().any(|c| c.len() > limits.options)
+            || count > limits.combinations
+        {
+            return Err(NotPorted("limits of category combos"));
+        }
+        // the audit of a creation lacks it
+        let default: bool = sqlx::query_scalar(
+            "select exists (select 1 from categorycombos_categories m join category c \
+             on c.categoryid = m.categoryid where m.categorycomboid = $1 and c.name = 'default')",
+        )
+        .bind(id)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        if default {
+            return Err(NotPorted("default category"));
+        }
+        if patch {
+            return self.check_no_data(id).await;
+        }
+        let wanted = combinations(&categories, limits.combinations)?;
+
+        let stored: Vec<(Option<String>, Vec<i64>)> = sqlx::query_as(
+            "select o.name, array(select categoryoptionid from categoryoptioncombos_categoryoptions c \
+             where c.categoryoptioncomboid = o.categoryoptioncomboid order by 1) \
+             from categorycombos_optioncombos m join categoryoptioncombo o \
+             on o.categoryoptioncomboid = m.categoryoptioncomboid where m.categorycomboid = $1",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        if !stored.is_empty() {
+            // there may be data for them
+            if !self.changed_members.is_empty() {
+                return Err(NotPorted("other categories"));
+            }
+            let mut stored: Vec<(Vec<i64>, String)> = (stored.into_iter())
+                .map(|(name, options)| (options, name.unwrap_or_default()))
+                .collect();
+            let mut wanted: Vec<(Vec<i64>, String)> = (wanted.into_iter())
+                .map(|(name, options)| {
+                    let mut ids: Vec<i64> = options.iter().map(|(id, ..)| *id).collect();
+                    ids.sort_unstable();
+                    (ids, name)
+                })
+                .collect();
+            stored.sort_unstable();
+            wanted.sort_unstable();
+            return (stored == wanted)
+                .then_some(())
+                .ok_or(NotPorted("option combos change"));
+        }
+        let time = time::format_iso_millis(now);
+        for (name, options) in wanted {
+            let uid = generate_uid();
+            let options: Vec<(i64, String)> = (options.into_iter())
+                .map(|(id, uid, _)| (*id, uid.clone()))
+                .collect();
+            let new: i64 = sqlx::query_scalar(
+                "insert into categoryoptioncombo (categoryoptioncomboid, uid, name, created, \
+                 lastupdated, lastupdatedby, ignoreapproval, translations, attributevalues) values \
+                 (nextval('hibernate_sequence'), $1, $2, $3::timestamp, $3::timestamp, $4, false, \
+                 '[]', '{}') returning categoryoptioncomboid",
+            )
+            .bind(&uid)
+            .bind(&name)
+            .bind(&time)
+            .bind(user_id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            let ids: Vec<i64> = options.iter().map(|(id, _)| *id).collect();
+            sqlx::query(
+                "with combo as (insert into categorycombos_optioncombos \
+                 (categoryoptioncomboid, categorycomboid) values ($1, $2)) \
+                 insert into categoryoptioncombos_categoryoptions \
+                 (categoryoptioncomboid, categoryoptionid) select $1, unnest($3::bigint[])",
+            )
+            .bind(new)
+            .bind(id)
+            .bind(ids)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            self.option_combos.push(OptionCombo {
+                id: new,
+                uid,
+                name,
+                options,
+                time: time.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// `DataValueService#checkNoDataValueBecomesInaccessible`, for other categories.
+    async fn check_no_data(&mut self, id: i64) -> Result<(), NotPorted> {
+        if self.changed_members.is_empty() {
+            return Ok(());
+        }
+        let exists: bool = sqlx::query_scalar(
+            "select exists (select 1 from categorycombos_optioncombos m join datavalue v \
+             on v.categoryoptioncomboid = m.categoryoptioncomboid where m.categorycomboid = $1) \
+             or exists (select 1 from categorycombos_optioncombos m join datavalue v \
+             on v.attributeoptioncomboid = m.categoryoptioncomboid where m.categorycomboid = $1)",
+        )
+        .bind(id)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        (!exists)
+            .then_some(())
+            .ok_or(NotPorted("data of a category combo"))
+    }
+
+    /// The combo `default` is Java's: it has its option combo without being given one.
+    fn check_category_combo(
+        &self,
+        payload: &Payload,
+        before: Option<&ObjectState>,
+    ) -> Result<(), NotPorted> {
+        let default = Some(Stored::Text(Some("default".into())));
+        let is_default =
+            |values: &BTreeMap<&'static str, Stored>| values.get("name") == default.as_ref();
+        if self.option_combo_limits.is_some()
+            && (is_default(&payload.values) || before.is_some_and(|b| is_default(&b.values)))
+        {
+            return Err(NotPorted("default category combo"));
+        }
+        Ok(())
     }
 
     /// Writes the collection of a new or updated object.
@@ -3303,6 +3630,24 @@ mod tests {
         ] {
             assert!(read(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn option_combos() {
+        let o = |id: i64, name: &str| (id, format!("uid{id}"), name.to_string());
+        let (a, b) = (vec![o(1, "a"), o(2, "b")], vec![o(3, "x"), o(4, "y")]);
+        let names = |c: &[Vec<CategoryOption>], max| {
+            combinations(c, max)
+                .map(|v| v.into_iter().map(|(name, _)| name).collect::<Vec<_>>())
+                .map_err(|e| e.0)
+        };
+        let both = [a.clone(), b];
+        assert_eq!(names(&both, 4).unwrap(), ["a, x", "a, y", "b, x", "b, y"]);
+        assert!(names(&both, 3).is_err());
+        assert!(names(&[], 4).unwrap().is_empty());
+        assert!(names(&[a.clone(), vec![]], 4).is_err());
+        assert!(names(&[a.clone(), a], 9).is_err());
+        assert!(names(&[vec![o(1, &"x".repeat(256))]], 9).is_err());
     }
 
     #[test]
