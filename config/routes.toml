@@ -2913,3 +2913,39 @@ methods = ["POST", "DELETE"]
 path = "/api/validationRules/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "ValidationRuleController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST"]
+path = "/api/predictors"
+backend = "rust"
+note = "PredictorController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/predictors/{uid}"
+backend = "rust"
+note = "PredictorController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/predictors/{uid}/sharing"
+backend = "rust"
+note = "PredictorController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/predictors/{uid}/translations"
+backend = "rust"
+note = "PredictorController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/predictors/{uid}/{property}"
+backend = "rust"
+note = "PredictorController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/predictors/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "PredictorController#addCollectionItem, #deleteCollectionItem"
