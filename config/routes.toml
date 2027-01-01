@@ -2805,3 +2805,9 @@ methods = ["PUT"]
 path = "/api/sqlViews/{uid}/translations"
 backend = "rust"
 note = "SqlViewController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT"]
+path = "/api/sharing"
+backend = "rust"
+note = "SharingController#postSharing, #putSharing"

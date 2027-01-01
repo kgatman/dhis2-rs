@@ -117,6 +117,9 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .never_deleted(),
 ];
 
+const USER: &str = "user";
+const USER_GROUP: &str = "userGroup";
+const ACCESS_CONTROL_PATH: &str = "/api/sharing";
 const SQL_VIEW: &str = "sqlView";
 const EXTERNAL_MAP_LAYER: &str = "externalMapLayer";
 const LEGEND_SET: &str = "legendSet";
@@ -266,6 +269,8 @@ enum Operation {
     Patch,
     Delete,
     Sharing,
+    /// `/api/sharing`
+    AccessControl,
     Translations,
 }
 
@@ -288,7 +293,10 @@ impl Operation {
 }
 
 pub fn routes() -> Router<Arc<AppState>> {
-    let mut r = Router::new();
+    let mut r = Router::new().route(
+        ACCESS_CONTROL_PATH,
+        post(handle_access_control).put(handle_access_control),
+    );
     for WriteType { singular, .. } in WRITE_TYPES {
         let schema = registered::by_singular(singular).expect("registered schema");
         let endpoint = schema.controller_path();
@@ -364,6 +372,9 @@ pub fn routes() -> Router<Arc<AppState>> {
 /// Paths only this module serves, for which the gateway must know the session's user as it does
 /// for the object itself: `{uid}/sharing`, `{uid}/translations`, `{uid}/{property}` and `{uid}/{property}/{item}`.
 pub fn is_write_path(normalized_path: &str) -> bool {
+    if normalized_path == ACCESS_CONTROL_PATH {
+        return true;
+    }
     let Some((parent, last)) = normalized_path.rsplit_once('/') else {
         return false;
     };
@@ -1127,6 +1138,73 @@ fn sharing(raw: &RawValue) -> Result<Option<dhis_acl::Sharing>, NotPorted> {
     }))
 }
 
+/// What `/api/sharing` is to store, by uid.
+#[derive(Debug, Default, PartialEq)]
+struct AccessControl {
+    public: Option<String>,
+    users: BTreeMap<String, Option<String>>,
+    user_groups: BTreeMap<String, Option<String>>,
+}
+
+/// `org.hisp.dhis.webapi.webdomain.sharing.Sharing`. Jackson ignores what it does not know, and the
+/// last of several accesses of the same user counts.
+fn access_control(body: &[u8]) -> Result<AccessControl, NotPorted> {
+    let bad = NotPorted("payload: sharing");
+    /// That the members of a bean which are not used are what Jackson can read.
+    fn check(bean: &Value, names: &[&str]) -> Option<()> {
+        let bean = bean.as_object()?;
+        (names.iter().filter_map(|n| bean.get(*n)))
+            .all(|v| v.is_null() || v.is_string())
+            .then_some(())
+    }
+    let access = |bean: &Value| match bean.get("access") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(a)) if dhis_acl::is_valid(a) => Ok(Some(a.clone())),
+        _ => Err(bad),
+    };
+    let sharing: Value = serde_json::from_slice(body).map_err(|_| bad)?;
+    let sharing = sharing.as_object().ok_or(bad)?;
+    if let Some(meta) = sharing.get("meta") {
+        let meta = meta.as_object().ok_or(bad)?;
+        if !meta.values().all(Value::is_boolean) {
+            return Err(bad);
+        }
+    }
+    let Some(object) = sharing.get("object") else {
+        return Ok(AccessControl::default());
+    };
+    check(object, &["id", "name", "displayName"]).ok_or(bad)?;
+    if let Some(user) = object.get("user") {
+        check(user, &["id", "name"]).ok_or(bad)?;
+    }
+    let public = match object.get("publicAccess") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(a)) if dhis_acl::is_valid(a) => Some(a.clone()),
+        _ => return Err(bad),
+    };
+    let accesses = |name: &str| -> Result<BTreeMap<String, Option<String>>, NotPorted> {
+        let list = match object.get(name) {
+            None => return Ok(BTreeMap::new()),
+            Some(list) => list.as_array().ok_or(bad)?,
+        };
+        (list.iter())
+            .map(|a| {
+                check(a, &["name", "displayName", "username"]).ok_or(bad)?;
+                let id = a.get("id").and_then(Value::as_str).ok_or(bad)?;
+                if !is_valid_uid(id) {
+                    return Err(bad);
+                }
+                Ok((id.to_string(), access(a)?))
+            })
+            .collect()
+    };
+    Ok(AccessControl {
+        public,
+        users: accesses("userAccesses")?,
+        user_groups: accesses("userGroupAccesses")?,
+    })
+}
+
 /// Translations about which `TranslationsCheck` has nothing to say. It checks those of an object
 /// as a set, in which equal ones collapse, but those of `replaceTranslations` as the list they are.
 fn translations(raw: &RawValue, is_set: bool) -> Result<Vec<Value>, NotPorted> {
@@ -1530,6 +1608,46 @@ async fn handle(
     }
 }
 
+/// `SharingController#postSharing`, which `#putSharing` calls.
+async fn handle_access_control(
+    state: State<Arc<AppState>>,
+    user: Authenticated,
+    mut req: Request,
+) -> Response {
+    let (mut of, mut uid) = (None, None);
+    for (name, value) in form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes()) {
+        let parameter = match &*name {
+            "type" => &mut of,
+            "id" => &mut uid,
+            _ => return fallback("sharing parameters"),
+        };
+        if parameter.replace(value.into_owned()).is_some() {
+            return fallback("sharing parameters");
+        }
+    }
+    let (Some(of), Some(uid)) = (of, uid) else {
+        return fallback("sharing parameters");
+    };
+    let Some(schema) = registered::by_singular(&of).filter(|s| s.shareable) else {
+        return fallback("type without sharing");
+    };
+    // Java clears a cache of its own for these, `canDataWriteCocCache`
+    if WriteType::of(schema).is_none() || schema.klass == CATEGORY_OPTION {
+        return fallback("sharing of this type");
+    }
+    // read above, and not for `check_request`
+    *req.uri_mut() = http::Uri::from_static(ACCESS_CONTROL_PATH);
+    handle(
+        state,
+        user,
+        Some(uid),
+        req,
+        schema,
+        Operation::AccessControl,
+    )
+    .await
+}
+
 async fn handle_items(
     State(state): State<Arc<AppState>>,
     Authenticated(user): Authenticated,
@@ -1701,6 +1819,7 @@ async fn write(
                 }
                 (Operation::Delete, _) => w.delete(&persisted).await?,
                 (Operation::Sharing, _) => w.set_sharing(&persisted, body).await?,
+                (Operation::AccessControl, _) => w.set_access_control(&persisted, body).await?,
                 _ => w.set_translations(&persisted, body).await?,
             }
             (persisted.id, uid)
@@ -1897,6 +2016,12 @@ fn answer(
         Operation::Create => (StatusCode::CREATED, "Created"),
         Operation::Sharing | Operation::Translations => {
             return StatusCode::NO_CONTENT.into_response();
+        }
+        Operation::AccessControl => {
+            return json_response(
+                r#"{"httpStatus":"OK","httpStatusCode":200,"status":"OK","message":"Access control set"}"#
+                    .to_string(),
+            );
         }
         _ => (StatusCode::OK, "OK"),
     };
@@ -3577,6 +3702,100 @@ impl Writer<'_> {
             .await
     }
 
+    /// `SharingController#postSharing`.
+    async fn set_access_control(
+        &mut self,
+        persisted: &Persisted,
+        body: &[u8],
+    ) -> Result<(), NotPorted> {
+        let given = access_control(body)?;
+        self.can_update(persisted)?;
+        if persisted.sharing.owner.is_none() {
+            return Err(NotPorted("object without owner"));
+        }
+        // `SystemDefaultMetadataObject#isDefault`
+        let sql = format!(
+            "select {} = 'default' from {} where {} = $1",
+            self.target.column("name")?,
+            self.target.table,
+            self.target.id_column
+        );
+        let default: bool = sqlx::query_scalar(AssertSqlSafe(sql))
+            .bind(persisted.id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        if default {
+            return Err(NotPorted("default object"));
+        }
+        let data_shareable = self.target.schema.data_shareable;
+        let allowed = |access: Option<String>| match access {
+            Some(a) if !data_shareable => Some(format!("{}------", &a[..2])),
+            access => access,
+        };
+        let public = if dhis_acl::can_make_public(self.user, self.target.schema) {
+            given.public
+        } else {
+            persisted.sharing.public.clone()
+        };
+        if public.as_deref().is_some_and(|a| !dhis_acl::is_valid(a)) {
+            return Err(NotPorted("sharing"));
+        }
+        let users = self.known(USER, given.users).await?;
+        let user_groups = self.known(USER_GROUP, given.user_groups).await?;
+        let with_allowed = |accesses: BTreeMap<String, Option<String>>| {
+            (accesses.into_iter())
+                .map(|(id, access)| (id, allowed(access)))
+                .collect()
+        };
+        let sharing = dhis_acl::Sharing {
+            owner: persisted.sharing.owner.clone(),
+            public: allowed(public),
+            users: with_allowed(users),
+            user_groups: with_allowed(user_groups),
+        };
+        let mut a = Assignments::default();
+        a.add(
+            self.target.column("sharing")?,
+            sharing_json(&sharing).to_string(),
+            "::jsonb",
+        )?;
+        self.store(persisted, a, |state| state.sharing = sharing)
+            .await
+    }
+
+    /// Those of the users or groups that `IdentifiableObjectManager#get` finds: that exist, and
+    /// whose sharing lets the current user read them. Users have none, and it asks for no authority.
+    async fn known(
+        &mut self,
+        singular: &str,
+        mut given: BTreeMap<String, Option<String>>,
+    ) -> Result<BTreeMap<String, Option<String>>, NotPorted> {
+        if given.is_empty() {
+            return Ok(given);
+        }
+        let schema = registered::by_singular(singular).ok_or(NotPorted("not registered"))?;
+        let sql = match singular {
+            USER => "select uid, null::text from userinfo where uid = any($1)",
+            _ => "select uid, sharing::text from usergroup where uid = any($1)",
+        };
+        let uids: Vec<&String> = given.keys().collect();
+        let found: Vec<(String, Option<String>)> = sqlx::query_as(sql)
+            .bind(uids)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        let mut readable = Vec::new();
+        for (uid, sharing) in found {
+            let sharing = acl_sharing(sharing.as_deref()).ok_or(NotPorted("sharing"))?;
+            if !schema.shareable || dhis_acl::can_read(self.user, schema, &sharing) {
+                readable.push(uid);
+            }
+        }
+        given.retain(|uid, _| readable.contains(uid));
+        Ok(given)
+    }
+
     /// `replaceTranslations`.
     async fn set_translations(
         &mut self,
@@ -3664,7 +3883,13 @@ impl Writer<'_> {
 fn sharing_json(s: &dhis_acl::Sharing) -> Value {
     let accesses = |v: &[(String, Option<String>)]| -> Value {
         v.iter()
-            .map(|(id, a)| (id.clone(), serde_json::json!({"id": id, "access": a})))
+            .map(|(id, a)| {
+                let access = match a {
+                    Some(a) => serde_json::json!({"id": id, "access": a}),
+                    None => serde_json::json!({"id": id}),
+                };
+                (id.clone(), access)
+            })
             .collect::<serde_json::Map<_, _>>()
             .into()
     };
@@ -4237,5 +4462,32 @@ mod tests {
         assert!(!ok(&h, Some("skipSharing=true")));
         h.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
         assert!(!ok(&h, None));
+    }
+
+    #[test]
+    fn access_control_as_java_reads_it() {
+        let read = |body: &str| access_control(body.as_bytes());
+        assert_eq!(read("{}").unwrap(), AccessControl::default());
+        let twice = r#"{"meta": {"allowPublicAccess": true}, "more": 1, "object": {"publicAccess":
+            "r-------", "userAccesses": [{"id": "M5zQapPyTZI", "access": "r-------"},
+            {"id": "M5zQapPyTZI", "access": "rw------", "name": "x"}],
+            "userGroupAccesses": [{"id": "Crp0Grp0001"}]}}"#;
+        let read_twice = read(twice).unwrap();
+        assert_eq!(read_twice.public.as_deref(), Some("r-------"));
+        assert_eq!(
+            read_twice.users,
+            BTreeMap::from([("M5zQapPyTZI".to_string(), Some("rw------".to_string()))])
+        );
+        assert_eq!(read_twice.user_groups["Crp0Grp0001"], None);
+        for bad in [
+            "null",
+            r#"{"object": null}"#,
+            r#"{"object": {"publicAccess": "xx"}}"#,
+            r#"{"object": {"userAccesses": null}}"#,
+            r#"{"object": {"userAccesses": [{"access": "rw------"}]}}"#,
+            r#"{"object": {"userAccesses": [{"id": "M5zQapPyTZI", "access": ""}]}}"#,
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
     }
 }

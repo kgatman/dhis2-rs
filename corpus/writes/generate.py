@@ -87,9 +87,50 @@ class Type:
                 s["inverse"] = [f"{kind}/{e}?fields=id,{other}[id]" for e in elements] + [
                     f"{kind}?filter={other}.id:eq:{uid}&fields=id&order=id:asc"]
         # which SQL views cannot have
-        if self.name == "sqlViews" and ("translations" in name or "everything" in name or sub == "/translations"):
+        if self.name == "sqlViews" and ("translations" in name or "create with everything" in name or sub == "/translations"):
             s["by"] = "java"
         self.scenarios.append(s | more)
+
+    def build_access_control(self):
+        """`/api/sharing`, which names the type."""
+        singular = self.name[:-3] + "y" if self.name.endswith("ies") else self.name[:-1]
+        default = "java" if self.name == "categoryOptions" else "rust"
+
+        def add(name, object_, given=None, method="POST", by=default, of=singular, body=None, **more):
+            self.add("access control: " + name, method, body or {"object": object_}, given, by=by,
+                     path=f"/api/sharing?type={of}&id={self.uid()}", **more)
+
+        user = lambda access, uid=A: {"id": uid, "access": access}
+        everything = {"publicAccess": "r-------", "userAccesses": [user("rw------")], "userGroupAccesses": [user("r-------", GROUP)]}
+        shared = {"sharing": {"public": "r-------", "owner": A, "users": {A: user("rw------")}, "userGroups": {}}}
+        add("everything", everything, warm=True)
+        add("with other values", everything, self.others, method="PUT")
+        add("the same", {"publicAccess": "r-------", "userAccesses": [user("rw------")]}, shared)
+        add("data access", {"publicAccess": "rwrw----", "userAccesses": [user("rwr-----")]})
+        add("as another user", everything, user="corpussuper")
+        add("as the editor", everything, user="corpuseditor")
+        add("as corpusbasic", everything, user="corpusbasic", by="java")
+        if self.name != "constants":  # the same for all
+            return
+        groups = {"publicAccess": "r-------", "userGroupAccesses": [user("r-------", GROUP), user("r-------", "Crp0Grp0003")]}
+        add("a private group", groups)
+        add("a private group, as the editor", groups, user="corpuseditor")
+        add("nothing", None, shared, body={"more": 1})
+        add("no public access", {"userAccesses": [user("rw------")]}, shared)
+        add("as Java shows it", None, shared, method="PUT", body={
+            "meta": {"allowPublicAccess": True, "allowExternalAccess": False},
+            "object": everything | {"id": A, "name": "x", "displayName": "x", "user": {"id": A, "name": "x"}, "externalAccess": False}})
+        add("an unknown user and group", {"publicAccess": "rw------", "userAccesses": [user("rw------", "Crp0Nosuch1")],
+            "userGroupAccesses": [user("rw------", "Crp0Nosuch1")]}, shared)
+        add("a user without access", {"publicAccess": "rw------", "userAccesses": [{"id": A}]})
+        add("a user without an id", {"publicAccess": "rw------", "userAccesses": [{"access": "rw------"}]}, by="java")
+        add("a user twice", {"publicAccess": "rw------", "userAccesses": [user("r-------"), user("rw------")]})
+        add("several users", {"publicAccess": "--------", "userAccesses": [
+            user("r-------"), user("rw------", "Crp0User002"), user("r-------", "Crp0User001")]})
+        add("an invalid access", {"publicAccess": "xx"}, by="java")
+        add("null", None, by="java")
+        add("an unknown type", {}, of="nosuch", by="java")
+        add("the plural", {}, of=self.name, by="java")
 
     def build(self):
         add, full = self.add, self.values | {"code": "-"}
@@ -131,6 +172,8 @@ class Type:
         sharing = "sharing" in self.has
         add("set the sharing", "PUT", {"public": "r-------", "owner": A, "users": {A: {"id": A, "access": "rw------"}},
             "userGroups": {GROUP: {"id": GROUP, "access": "r-------"}}}, sub="/sharing", by="rust" if sharing else "java")
+        if sharing:
+            self.build_access_control()
         add("set the translations", "PUT", {"translations": TRANSLATIONS}, sub="/translations")
         if "style" in self.zero and self.name != "dataEntryForms":  # theirs is a constant
             add("set the sharing, with other values", "PUT", {"public": "r-------"}, self.others, sub="/sharing",
