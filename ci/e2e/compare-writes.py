@@ -24,7 +24,7 @@ Scenarios run side by side, so each needs a uid and names of its own.
 
 `warm` lets Java read (and cache) the object and the list before the write.
 """
-import base64, datetime, difflib, glob, gzip, http.client, json, os, re, subprocess, sys, threading, time
+import base64, contextlib, datetime, difflib, glob, gzip, http.client, json, os, re, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
@@ -133,7 +133,13 @@ def seen_by_java(s, uid):
     for path in (*inverse, f"/api/{s['type']}/{uid}?fields=:owner,access", f"/api/{s['type']}/{uid}",
                  f"/api/{s['type']}?filter=id:eq:{uid}&fields=:owner",
                  f"/api/{s['type']}?filter=id:in:[{uid},{NEIGHBOURS}]&fields=id,name&order=name:asc"):
-        status, _, text = request(java, "GET", path)
+        for _ in range(10):
+            status, _, text = request(java, "GET", path)
+            # For a moment Java's cache names a set that another scenario has just deleted: 2 % of
+            # the reads with Java alone. An entry that stays is a finding.
+            if path not in inverse or "Unable to find" not in text:
+                break
+            time.sleep(0.2)
         body = json.loads(text)
         if path not in inverse and isinstance(body.get("translations"), list):
             body["translations"].sort(key=json.dumps)
@@ -206,9 +212,13 @@ def through_gateway(s):
     return run(s, send), reasons
 
 
+by_turns = threading.Lock()
+
+
 def compare(s):
     try:
-        return compared(s)
+        with by_turns if s.get("by turns") else contextlib.nullcontext():
+            return compared(s)
     except (AssertionError, KeyError, ValueError) as e:  # the others are still worth running
         return [f"stopped: {e!r}"[:600]], []
 
@@ -234,12 +244,18 @@ def sort_references(value):
 
 
 def copy_objects():
-    """What the corpus lacks: a third predictor and program indicator, a public data element group."""
-    for path, source, uid in (("predictors", "Crp0Pred001", "Crp0Pred003"),
-                              ("programIndicators", "Crp0PInd001", "Crp0PInd003"),
-                              ("dataElementGroups", "Crp0DEGr001", "Crp0DEGr009")):
+    """What the corpus lacks: a third predictor and program indicator, a public data element
+    group, a private organisation unit group."""
+    for path, source, uid, public in (("predictors", "Crp0Pred001", "Crp0Pred003", "r-------"),
+                              ("programIndicators", "Crp0PInd001", "Crp0PInd003", "r-------"),
+                              ("dataElementGroups", "Crp0DEGr001", "Crp0DEGr009", "r-------"),
+                              # an option group can be in one set only
+                              ("optionGroups", "Crp0OpGr001", "Crp0OpGr007", "r-------"),
+                              ("optionGroups", "Crp0OpGr001", "Crp0OpGr008", "--------"),
+                              ("optionGroups", "Crp0OpGr001", "Crp0OpGr009", "--------"),
+                              ("organisationUnitGroups", "Crp0OUGr001", "Crp0OUGr009", "--------")):
         body = json.loads(request(java, "GET", f"/api/{path}/{source}?fields=:owner")[2])
-        body |= {"id": uid, "name": f"Copy {uid}", "shortName": f"Copy {uid}", "sharing": {"public": "r-------"}}
+        body |= {"id": uid, "name": f"Copy {uid}", "shortName": f"Copy {uid}", "sharing": {"public": public}}
         for name in ("code", "analyticsPeriodBoundaries"):  # with uids of their own
             body.pop(name, None)
         status, _, text = request(java, "POST", f"/api/{path}", body)
@@ -275,7 +291,9 @@ with ThreadPoolExecutor(12) as pool:
     for s, (problems, reasons) in zip(scenarios, pool.map(compare, scenarios)):
         failed += bool(problems)
         print("FAIL" if problems else "PASS", s["name"], f"({reasons[0]})" if reasons else "")
-        for p in problems[:40]:
+        if len(problems) > 60:
+            problems[50:] = [f"... {len(problems) - 50} more lines"]
+        for p in problems:
             print("    " + p[:600])
 print(f"writes: {len(scenarios) - failed} of {len(scenarios)} equal")
 sys.exit(failed > 0)

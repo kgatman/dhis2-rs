@@ -20,10 +20,15 @@ class Type:
     Java refuses or reads in a way Rust does not reproduce. `has`: of sharing, attributes, shortName."""
 
     def __init__(self, name, table, prefix, values, others, invalid=(), zero=(), has=(), members=None, inverse=None, handler=False, boxed=(),
-                 free=False, shared_members=True, id_column=None):
+                 free=False, shared_members=True, id_column=None, never_deleted=False,
+                 by_turns=False, editor_without=(), random_ids=False):
+        # by_turns: an element can be in one object only; editor_without: properties corpuseditor cannot
+        # use; random_ids: Java makes up the uid of an element without one
+        self.by_turns, self.editor_without, self.random_ids = by_turns, editor_without, random_ids
+        self.never_deleted = never_deleted
         # members: the collection in the API, its table, key, element and index column, the field in
         # Java, three elements: the first readable for all, the second not for corpuseditor
-        # handler: a deletion also updates the members
+        # handler: a deletion also updates the members; never_deleted: not by Rust
         # inverse: the element's type and its side of the collection
         # free: creating needs no authority. shared_members: they have a sharing of their own
         self.free, self.shared_members, self.id_column = free, shared_members, id_column
@@ -45,7 +50,7 @@ class Type:
         uid = self.uid()
         s = {"name": f"{self.name}: {name}", "type": self.name, "table": self.table, "uid": uid, "method": method}
         if method != "POST":
-            s["given"] = self.base() | (given or {})
+            s["given"] = {k: v for k, v in (self.base() | (given or {})).items() if v != "-"}
         s["path"] = more.pop("path", f"/api/{self.name}" + ("" if method == "POST" else "/" + uid + sub))
         if method == "POST":
             body = {"id": uid} | self.base() | (body or {})
@@ -62,6 +67,8 @@ class Type:
         if self.members:
             collection, table, field, elements = self.members
             s["members table"] = table
+            if self.by_turns:
+                s["by turns"] = True
             if self.id_column:
                 s["id column"] = self.id_column
             if len(table) == 3:
@@ -113,8 +120,9 @@ class Type:
             "userGroups": {GROUP: {"id": GROUP, "access": "r-------"}}}, sub="/sharing", by="rust" if sharing else "java")
         add("set the translations", "PUT", {"translations": TRANSLATIONS}, sub="/translations")
         add("set the translations again", "PUT", {"translations": []}, sub="/translations")
-        add("delete", "DELETE", None, code(), warm=True)
-        add("delete as another user", "DELETE", user="corpussuper")
+        deletes = "java" if self.never_deleted else "rust"
+        add("delete", "DELETE", None, code(), warm=True, by=deletes)
+        add("delete as another user", "DELETE", user="corpussuper", by=deletes)
         add("delete as corpusbasic", "DELETE", user="corpusbasic", by="java")
         if self.members:
             self.build_members()
@@ -123,6 +131,7 @@ class Type:
     def build_members(self):
         add, (name, _, _, (a, b, c)) = self.add, self.members
         refs = lambda *uids: [{"id": u} for u in uids]
+        without = {p: "-" for p in self.editor_without}
         few, all_ = {name: refs(a, b)}, {name: refs(a, b, c)}
         add("create with members", "POST", all_)
         add("create with members in another order", "POST", {name: refs(c, a, b)})
@@ -130,32 +139,36 @@ class Type:
         add("create with null for members", "POST", {name: None}, by="java")
         add("create with an unknown member", "POST", {name: refs(a, "Crp0Nosuch1")}, by="java")
         add("create with a member twice", "POST", {name: refs(a, a)}, by="java")
-        add("create with a member without id", "POST", {name: [{"code": "x"}]}, by="java")
+        if not self.random_ids:
+            add("create with a member without id", "POST", {name: [{"code": "x"}]}, by="java")
         add("replace: a member more", "PUT", all_, few, warm=True)
         add("replace: a member less", "PUT", few, all_, warm=True)
         add("replace: other members", "PUT", {name: refs(c)}, few, warm=True)
         add("replace: no members", "PUT", None, few, warm=True)
         add("replace: the same members", "PUT", few, few, warm=True)
-        add("replace: the same members in another order", "PUT", {name: refs(b, a)}, few, warm=True)
+        add("replace: the same members in another order", "PUT", {name: refs(b, a)}, few, warm=True,
+            by="java" if self.by_turns else "rust")
         add("patch something else, with members", "PATCH", [put("name", f"Patched {self.uid()}")], few, warm=True)
         add("patch nothing, with members", "PATCH", [], few)
         add("patch the members", "PATCH", [put(name, refs(c, b))], few, warm=True)
         add("patch: remove the members", "PATCH", [{"op": "remove", "path": "/" + name}], few, warm=True)
         add("patch: append a member", "PATCH", [{"op": "add", "path": f"/{name}/-", "value": {"id": c}}], few, warm=True)
         add("patch: append a member it has", "PATCH", [{"op": "add", "path": f"/{name}/-", "value": {"id": a}}], few, by="java")
-        add("patch: take a member out", "PATCH", [{"op": "remove-by-id", "path": "/" + name, "id": a}], few, warm=True)
+        add("patch: take a member out", "PATCH", [{"op": "remove-by-id", "path": "/" + name, "id": a}], few, warm=True,
+            by="java" if self.by_turns else "rust")
         add("patch: take out what is not in", "PATCH", [{"op": "remove-by-id", "path": "/" + name, "id": c}], few)
         if "sharing" in self.has:
             add("set the sharing, with members", "PUT", {"public": "r-------"}, few, sub="/sharing", warm=True)
         add("set the translations, with members", "PUT", {"translations": TRANSLATIONS}, few, sub="/translations", warm=True)
-        add("delete with members", "DELETE", None, few, warm=True, **({"by": "java"} if self.handler else {}))
-        add("delete with members as another user", "DELETE", None, few, user="corpussuper", **({"by": "java"} if self.handler else {}))
-        add("create as corpuseditor", "POST", {name: refs(a)}, user="corpuseditor")
-        add("create as corpuseditor with an unreadable member", "POST", few, user="corpuseditor",
+        deletes = "java" if self.handler or self.never_deleted else "rust"
+        add("delete with members", "DELETE", None, few, warm=True, by=deletes)
+        add("delete with members as another user", "DELETE", None, few, user="corpussuper", by=deletes)
+        add("create as corpuseditor", "POST", without | {name: refs(a)}, user="corpuseditor")
+        add("create as corpuseditor with an unreadable member", "POST", without | few, user="corpuseditor",
             by="java" if self.shared_members else "rust")
-        add("replace as corpuseditor", "PUT", {name: refs(a)}, {"sharing": {"public": "rw------"}}, user="corpuseditor")
+        add("replace as corpuseditor", "PUT", without | {name: refs(a)}, {"sharing": {"public": "rw------"}}, user="corpuseditor")
         add("patch as corpuseditor, an unreadable member", "PATCH", [put("name", f"Patched {self.uid()}")],
-            few | {"sharing": {"public": "rw------"}}, user="corpuseditor",
+            without | few | {"sharing": {"public": "rw------"}}, user="corpuseditor",
             by="java" if self.shared_members else "rust")
 
 
@@ -192,6 +205,45 @@ TYPES = [
          has=("sharing", "attributes", "shortName"), inverse=("dataElementGroups", "groupSets"),
          members=("dataElementGroups", ["dataelementgroupsetmembers", "dataelementgroupsetid", "dataelementgroupid", "sort_order"],
                   "members", ("Crp0DEGr009", "Crp0DEGr001", "Crp0DEGr002"))),
+    Type("optionGroups", "optiongroup", "CrpWrOpG", {"description": "about", "optionSet": {"id": "Crp0OSet001"}},
+         {"description": "else", "optionSet": {"id": "Crp0OSet002", "name": "x"}},
+         invalid=(("optionSet", {"id": "Crp0Nosuch1"}), ("optionSet", {"code": "x"}), ("optionSet", "Crp0OSet001")),
+         zero=("optionSet",), has=("sharing", "shortName"), shared_members=False,
+         editor_without=("optionSet",), random_ids=True,
+         members=("options", ["optiongroupmembers", "optiongroupid", "optionid"], "members",
+                  ("Crp0Opt0000", "Crp0Opt0001", "Crp0Opt0002"))),
+    Type("optionGroupSets", "optiongroupset", "CrpWrOGS",
+         {"description": "about", "dataDimension": True, "optionSet": {"id": "Crp0OSet001"}},
+         {"description": "else", "dataDimension": False, "optionSet": None}, zero=("dataDimension",), has=("sharing",),
+         by_turns=True, editor_without=("optionSet",),
+         members=("optionGroups", ["optiongroupsetmembers", "optiongroupsetid", "optiongroupid", "sort_order"], "members",
+                  ("Crp0OpGr007", "Crp0OpGr008", "Crp0OpGr009"))),
+    Type("categoryOptionGroups", "categoryoptiongroup", "CrpWrCOG",
+         {"description": "about", "dataDimensionType": "DISAGGREGATION"},
+         {"description": "else", "dataDimensionType": "ATTRIBUTE"},
+         invalid=(("dataDimensionType", "NOSUCH"), ("dataDimensionType", None), ("dataDimensionType", 1)),
+         has=("sharing", "attributes", "shortName"), inverse=("categoryOptions", "categoryOptionGroups"),
+         members=("categoryOptions", ["categoryoptiongroupmembers", "categoryoptiongroupid", "categoryoptionid"], "members",
+                  ("Crp0COpt000", "Crp0COpt001", "Crp0COpt002"))),
+    Type("categoryOptionGroupSets", "categoryoptiongroupset", "CrpWrCGS",
+         {"description": "about", "dataDimension": True, "dataDimensionType": "DISAGGREGATION"},
+         {"description": "else", "dataDimension": False, "dataDimensionType": "ATTRIBUTE"}, zero=("dataDimension",),
+         has=("sharing", "attributes", "shortName"), inverse=("categoryOptionGroups", "groupSets"),
+         members=("categoryOptionGroups", ["categoryoptiongroupsetmembers", "categoryoptiongroupsetid",
+                                           "categoryoptiongroupid", "sort_order"], "members",
+                  ("Crp0COGr003", "Crp0COGr001", "Crp0COGr002"))),
+    Type("organisationUnitGroups", "orgunitgroup", "CrpWrOUG", {"description": "about", "symbol": "01.png", "color": "#fff"},
+         {"description": "else", "geometry": None}, handler=True,
+         invalid=(("geometry", {"type": "Point", "coordinates": [1, 2]}),), shared_members=False, random_ids=True,
+         has=("sharing", "attributes", "shortName"), inverse=("organisationUnits", "organisationUnitGroups"),
+         members=("organisationUnits", ["orgunitgroupmembers", "orgunitgroupid", "organisationunitid"], "members",
+                  ("Crp0OrgU001", "Crp0OrgU002", "Crp0OrgU003"))),
+    Type("organisationUnitGroupSets", "orgunitgroupset", "CrpWrUGS", {"description": "about", "compulsory": True},
+         {"description": "else", "dataDimension": False, "includeSubhierarchyInAnalytics": True},
+         zero=("compulsory", "dataDimension", "includeSubhierarchyInAnalytics"), never_deleted=True,
+         has=("sharing", "attributes", "shortName"), inverse=("organisationUnitGroups", "groupSets"),
+         members=("organisationUnitGroups", ["orgunitgroupsetmembers", "orgunitgroupsetid", "orgunitgroupid"],
+                  "organisationUnitGroups", ("Crp0OUGr001", "Crp0OUGr009", "Crp0OUGr002"))),
 ]
 
 for t in TYPES:
