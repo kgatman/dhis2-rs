@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2822 | 0 | 281 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2817 | 0 | 286 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -587,6 +587,16 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   `identifiableObject`, which the generic routes cannot look up by name.
 - Evidence: `corpus/phase2/rules-types-{objects,lists,gist}.jsonl` (858 cases, four users) and all
   other corpora, `ci/e2e/compare-java.sh`.
+
+## Reports (session 4)
+
+- 5 new routes for `reports`. The design, data and image endpoints stay on Java.
+- `relativePeriods` is 45 flags derived from a stored list of names; `reportParams` is stored in two
+  columns (`@Columns`), which the mapping export shows as one that does not exist. In Gist it also
+  has Java's derived getters (`set`, `organisationUnitSet`).
+- Filters on `type` and `cacheStrategy` go to Java (enum mapping not checked).
+- The pinned Java refuses Jasper designs unless `jasper.reports.enabled = on`, so no fixture has one.
+- Evidence: `corpus/phase2/reports-{objects,lists,gist}.jsonl` (263 cases, four users).
 
 ## Next tasks (session 4)
 

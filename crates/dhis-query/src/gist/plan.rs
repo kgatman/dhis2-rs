@@ -208,6 +208,8 @@ pub enum JsonKind {
     Operators,
     /// `jsbProgramCategoryMappings`: a `HashSet` of objects.
     CategoryMappings,
+    /// `ReportParamsUserType`, selected as `[reportingPeriod, organisationUnit]`.
+    ReportParams,
     /// A type whose values are not reproduced (`Geometry`, `ValueTypeOptions`): only its nulls
     /// (left out) are answered.
     NullOnly,
@@ -1701,7 +1703,15 @@ pub fn plan_list(
                 ) && out != OutputType::RawArray,
             });
         } else if let Some((col, kind)) = json_column(entity, p) {
-            selects.push(format!("e.{col}::text"));
+            selects.push(if kind == JsonKind::ReportParams {
+                // two columns (`@Columns`), which the mapping export does not show
+                "case when e.paramreportingmonth is not null or e.paramorganisationunit is not null \
+                 then json_build_array(coalesce(e.paramreportingmonth, false), \
+                 coalesce(e.paramorganisationunit, false)) end::text"
+                    .to_string()
+            } else {
+                format!("e.{col}::text")
+            });
             slots.push(Slot::Sql(ColumnType::Json(kind)));
             output.push(OutputProperty {
                 path: out_path,
@@ -1874,6 +1884,7 @@ fn json_column(entity: &Entity, p: &Property) -> Option<(String, JsonKind)> {
         "jbValueRenderType" => JsonKind::ValueRenderType,
         "jsbBlockedOperators" => JsonKind::Operators,
         "jsbProgramCategoryMappings" => JsonKind::CategoryMappings,
+        "org.hisp.dhis.report.ReportParamsUserType" => JsonKind::ReportParams,
         "jbValueTypeOptions" => JsonKind::NullOnly,
         _ => return None,
     };
