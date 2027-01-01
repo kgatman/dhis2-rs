@@ -20,8 +20,8 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2809 | 0 | 294 |
-| — distinct handler methods | 770 | 753 | 0 | 17 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2806 | 0 | 297 |
+| — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
 | Config keys read by Rust, `docs/inventory/config-keys.csv` | 194 | — | — | 194 loadable |
@@ -635,20 +635,23 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 
 ## Creating, replacing and deleting metadata: `/api/constants`
 
-- `POST`, `PUT` and `DELETE` of one object (`metadata_object/write.rs`), driven by the captured schema;
+- `POST`, `PUT`, `PATCH` (members of the object itself) and `DELETE` of one object, `PUT` of its
+  `/sharing` and `/translations` (`metadata_object/write.rs`), driven by the captured schema;
   `WRITE_TYPES` lists the enabled types. Rust takes only what will succeed (ADR 0011).
 - Off unless `dhis.conf` has the settings of ADR 0010. Also Java's: requests with an `Origin` (all
   browser writes), any metadata audit (`audit.logger` is on by default), event hooks, import
   parameters that change something, attribute values.
-- `ci/e2e/compare-writes.sh`: 88 scenarios (`corpus/writes/`), each once with Java and once through the
+- `ci/e2e/compare-writes.sh`: 133 scenarios (`corpus/writes/`), each once with Java and once through the
   gateway: answer, row, and what Java then returns.
 - Findings: `PUT` always makes the creator the owner, whatever the payload says; sharing without
-  `public` is reset as a whole; an absent `value` is stored as 0.
+  `public` is reset as a whole; an absent `value` is stored as 0; `/sharing`
+  without an owner leaves the object without one; `/translations` rejects an exact duplicate, `PUT` does
+  not; the member order of Java's reports differs between its starts.
 
 ## Next tasks (session 4)
 
 1. The remaining generic metadata types.
-2. Writing metadata: `PATCH`, sharing and translations, audits, same-origin browser requests, then
+2. Writing metadata: audits, same-origin browser requests, then
    further types.
 
 ## Earlier next-tasks (session 3, done)

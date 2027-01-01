@@ -51,8 +51,9 @@ def sql(query):
     return p.stdout.strip()
 
 
-def fallbacks():
-    log = subprocess.run(["docker", "logs", gateway_container], capture_output=True, text=True)
+def fallbacks(since):
+    log = subprocess.run(["docker", "logs", "--since", f"{since:.3f}", gateway_container],
+                         capture_output=True, text=True)
     lines = re.sub(r"\x1b\[[0-9;]*m", "", log.stdout + log.stderr).splitlines()
     return [m[1] for l in lines if (m := re.search(r'fallback to Java.*reason="?([^"]*)', l))]
 
@@ -109,6 +110,11 @@ def run(s, send):
     if s.get("generated id"):
         generated = json.loads(text)["response"]["uid"]
         assert re.fullmatch("[a-zA-Z][a-zA-Z0-9]{10}", generated), generated
+    try:
+        # Java orders the members of its reports differently after a restart (by reflection)
+        text = json.loads(text)
+    except ValueError:
+        pass
     target = generated or uid
     out = {"status": status, "headers": headers, "body": text, "row": row(s, target),
            "java": seen_by_java(s, target)}
@@ -126,9 +132,9 @@ def through_gateway(s):
 
     def send(*args):
         with one_at_a_time:
-            before = len(fallbacks())
+            started = time.time()
             answer = request(gateway, *args)
-            reasons.extend(fallbacks()[before:])
+            reasons.extend(fallbacks(started))
         return answer
     return run(s, send), reasons
 
@@ -149,7 +155,7 @@ root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../corpus/wr
 scenarios = [s for f in sorted(glob.glob(root + "/*.json")) for s in json.load(open(f))]
 assert len({s["uid"] for s in scenarios}) == len(scenarios), "a uid is used twice"
 failed = 0
-with ThreadPoolExecutor(6) as pool:
+with ThreadPoolExecutor(8) as pool:
     for s, (problems, reasons) in zip(scenarios, pool.map(compare, scenarios)):
         failed += bool(problems)
         print("FAIL" if problems else "PASS", s["name"], f"({reasons[0]})" if reasons else "")
