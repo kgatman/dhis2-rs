@@ -153,9 +153,62 @@ enum Source {
         cells: [usize; 2],
         key: &'static str,
     },
+    /// `Report#getRelatives()`: the flags of [`RELATIVE_PERIODS`] from the stored names.
+    RelativePeriods(usize),
+    /// `ReportParamsUserType`: reporting period and organisation unit, null when both are.
+    ReportParams([usize; 2]),
     /// `DataSet#getDataInputPeriods()`: `[iso period, opening date, closing date]` rows.
     InputPeriods(usize),
 }
+
+/// `RelativePeriods#setRelativePeriodsFromEnums`: each flag and its `RelativePeriodEnum`.
+const RELATIVE_PERIODS: [(&str, &str); 45] = [
+    ("thisDay", "TODAY"),
+    ("yesterday", "YESTERDAY"),
+    ("last3Days", "LAST_3_DAYS"),
+    ("last7Days", "LAST_7_DAYS"),
+    ("last14Days", "LAST_14_DAYS"),
+    ("last30Days", "LAST_30_DAYS"),
+    ("last60Days", "LAST_60_DAYS"),
+    ("last90Days", "LAST_90_DAYS"),
+    ("last180Days", "LAST_180_DAYS"),
+    ("thisMonth", "THIS_MONTH"),
+    ("lastMonth", "LAST_MONTH"),
+    ("thisBimonth", "THIS_BIMONTH"),
+    ("lastBimonth", "LAST_BIMONTH"),
+    ("thisQuarter", "THIS_QUARTER"),
+    ("lastQuarter", "LAST_QUARTER"),
+    ("thisSixMonth", "THIS_SIX_MONTH"),
+    ("lastSixMonth", "LAST_SIX_MONTH"),
+    ("weeksThisYear", "WEEKS_THIS_YEAR"),
+    ("monthsThisYear", "MONTHS_THIS_YEAR"),
+    ("biMonthsThisYear", "BIMONTHS_THIS_YEAR"),
+    ("quartersThisYear", "QUARTERS_THIS_YEAR"),
+    ("thisYear", "THIS_YEAR"),
+    ("monthsLastYear", "MONTHS_LAST_YEAR"),
+    ("quartersLastYear", "QUARTERS_LAST_YEAR"),
+    ("lastYear", "LAST_YEAR"),
+    ("last5Years", "LAST_5_YEARS"),
+    ("last10Years", "LAST_10_YEARS"),
+    ("last12Months", "LAST_12_MONTHS"),
+    ("last6Months", "LAST_6_MONTHS"),
+    ("last3Months", "LAST_3_MONTHS"),
+    ("last6BiMonths", "LAST_6_BIMONTHS"),
+    ("last4Quarters", "LAST_4_QUARTERS"),
+    ("last2SixMonths", "LAST_2_SIXMONTHS"),
+    ("thisFinancialYear", "THIS_FINANCIAL_YEAR"),
+    ("lastFinancialYear", "LAST_FINANCIAL_YEAR"),
+    ("last5FinancialYears", "LAST_5_FINANCIAL_YEARS"),
+    ("last10FinancialYears", "LAST_10_FINANCIAL_YEARS"),
+    ("thisWeek", "THIS_WEEK"),
+    ("lastWeek", "LAST_WEEK"),
+    ("thisBiWeek", "THIS_BIWEEK"),
+    ("lastBiWeek", "LAST_BIWEEK"),
+    ("last4Weeks", "LAST_4_WEEKS"),
+    ("last4BiWeeks", "LAST_4_BIWEEKS"),
+    ("last12Weeks", "LAST_12_WEEKS"),
+    ("last52Weeks", "LAST_52_WEEKS"),
+];
 
 #[derive(Clone, Copy)]
 enum CollectionKind {
@@ -922,6 +975,17 @@ fn class_override(
                 sel.add(format!("e.{col}"), ColumnType::Text),
             ))
         }
+        ("Report", "relativePeriods") => {
+            let col = mapped_column(entity, "rawPeriods").ok_or(NotPorted("periods"))?;
+            Some(Source::RelativePeriods(
+                sel.add(format!("e.{col}::text"), ColumnType::Text),
+            ))
+        }
+        // one property on two columns (`@Columns`), which the mapping export does not show
+        ("Report", "reportParams") => Some(Source::ReportParams([
+            sel.add("e.paramreportingmonth".into(), ColumnType::Bool),
+            sel.add("e.paramorganisationunit".into(), ColumnType::Bool),
+        ])),
         // transient: set only while a view is created
         ("SqlView", "updateJobId") => None,
         // transient: set only while the approval service resolves levels
@@ -1746,6 +1810,43 @@ fn render(
                         .filter(|k| !v[*k].is_null())
                         .map(|k| (k.into(), Node::Scalar(v[k].clone())))
                         .collect(),
+                }
+            }
+            Source::RelativePeriods(i) => {
+                let stored: Vec<Value> = match text(cells, *i) {
+                    None => vec![],
+                    Some(t) => serde_json::from_str(t).map_err(|_| bad)?,
+                };
+                Node::Bean {
+                    klass: "org.hisp.dhis.period.RelativePeriods",
+                    props: RELATIVE_PERIODS
+                        .iter()
+                        .map(|(name, constant)| {
+                            let set = stored.iter().any(|p| p == constant);
+                            ((*name).into(), Node::Scalar(Value::Bool(set)))
+                        })
+                        .collect(),
+                }
+            }
+            Source::ReportParams(columns) => {
+                let flag = |i: usize| match &cells[i] {
+                    Cell::Bool(b) => Some(*b),
+                    _ => None,
+                };
+                let [period, org_unit] = columns.map(flag);
+                if period.is_none() && org_unit.is_none() {
+                    continue;
+                }
+                let value = |b: bool| Node::Scalar(Value::Bool(b));
+                Node::Bean {
+                    klass: "org.hisp.dhis.visualization.ReportingParams",
+                    props: vec![
+                        // neither is stored
+                        ("grandParentOrganisationUnit".into(), value(false)),
+                        ("parentOrganisationUnit".into(), value(false)),
+                        ("organisationUnit".into(), value(org_unit == Some(true))),
+                        ("reportingPeriod".into(), value(period == Some(true))),
+                    ],
                 }
             }
             Source::Operators(i) => {

@@ -94,6 +94,7 @@ pub const GIST_TYPES: &[&str] = &[
     "document",
     "expressionDimensionItem",
     "user",
+    "report",
 ];
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -1055,6 +1056,16 @@ fn json_value(text: &str, kind: JsonKind) -> Option<String> {
                 })
                 .collect();
             Some(format!("[{}]", items.join(",")))
+        }
+        // ReportingParams by a plain ObjectMapper: also its derived getters
+        JsonKind::ReportParams => {
+            let [period, org_unit]: [bool; 2] = serde_json::from_str(text).ok()?;
+            let set = period || org_unit;
+            Some(format!(
+                "{{\"grandParentOrganisationUnit\":false,\"parentOrganisationUnit\":false,\
+                 \"organisationUnit\":{org_unit},\"set\":{set},\"organisationUnitSet\":{org_unit},\
+                 \"reportingPeriod\":{period}}}"
+            ))
         }
         JsonKind::NullOnly => None,
         JsonKind::AttributeValues => {

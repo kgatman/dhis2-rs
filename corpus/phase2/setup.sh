@@ -609,3 +609,27 @@ post '{"userRoles":[{"id":"Crp0Role005","name":"corpus manager role","authoritie
        "users":[{"id":"Crp0User005","username":"corpusmanager","password":"Corpus123!","firstName":"Corpus",
                  "surname":"Manager","userRoles":[{"id":"Crp0Role005"}],
                  "organisationUnits":[{"id":"Crp0OrgU002"}],"dataViewOrganisationUnits":[{"id":"Crp0OrgU003"}]}]}'
+
+# Reports (corpus/phase2/reports-*.jsonl), one of them on a visualization.
+reports=$(python3 - <<'PY'
+import json
+def sh(public, user=None):
+    return {"public": public, "users": {"Crp0User001": {"id": "Crp0User001", "access": user}} if user else {}, "userGroups": {}}
+def tr(**kv): return [{"property": k, "locale": "fr", "value": v} for k, v in kv.items()]
+m = {
+  "visualizations": [
+    {"id": "Crp0Visu001", "name": "Corpus visualization 1", "type": "PIVOT_TABLE", "columns": [{"dimension": "dx", "items": [{"id": "Crp0DEl0000"}]}],
+     "rows": [{"dimension": "pe", "items": [{"id": "LAST_12_MONTHS"}]}], "filters": [{"dimension": "ou", "items": [{"id": "USER_ORGUNIT"}]}],
+     "sharing": sh("r-------"), "translations": tr(NAME="Visualisation")}],
+  "reports": [
+    {"id": "Crp0Rept001", "name": "Corpus report 1", "code": "CORPUS_REP", "type": "HTML", "designContent": "<p a=\"1\">&amp;</p>",
+     "visualization": {"id": "Crp0Visu001"}, "cacheStrategy": "CACHE_1_HOUR", "relativePeriods": {"last3Months": True, "thisYear": True},
+     "reportParams": {"reportingPeriod": True, "organisationUnit": True, "parentOrganisationUnit": True}, "sharing": sh("r-------"),
+     "translations": tr(NAME="Rapport")},
+    {"id": "Crp0Rept002", "name": "Corpus report 2", "type": "HTML", "designContent": "<html>é</html>", "cacheStrategy": "NO_CACHE", "sharing": sh("--------")},
+    {"id": "Crp0Rept003", "name": "Corpus report 3", "type": "JASPER_JDBC", "reportParams": {"reportingPeriod": False, "organisationUnit": False},
+     "relativePeriods": {"last52Weeks": True}, "sharing": sh("--------", user="r-------")}]}
+print(json.dumps(m))
+PY
+)
+post "$reports"
