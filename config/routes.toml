@@ -2157,3 +2157,147 @@ methods = ["PUT"]
 path = "/api/dataElementGroupSets/{uid}/translations"
 backend = "rust"
 note = "DataElementGroupSetController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/optionGroups"
+backend = "rust"
+note = "OptionGroupController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/optionGroups/{uid}"
+backend = "rust"
+note = "OptionGroupController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/optionGroups/{uid}/sharing"
+backend = "rust"
+note = "OptionGroupController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/optionGroups/{uid}/translations"
+backend = "rust"
+note = "OptionGroupController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/optionGroupSets"
+backend = "rust"
+note = "OptionGroupSetController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/optionGroupSets/{uid}"
+backend = "rust"
+note = "OptionGroupSetController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/optionGroupSets/{uid}/sharing"
+backend = "rust"
+note = "OptionGroupSetController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/optionGroupSets/{uid}/translations"
+backend = "rust"
+note = "OptionGroupSetController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/categoryOptionGroups"
+backend = "rust"
+note = "CategoryOptionGroupController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/categoryOptionGroups/{uid}"
+backend = "rust"
+note = "CategoryOptionGroupController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/categoryOptionGroups/{uid}/sharing"
+backend = "rust"
+note = "CategoryOptionGroupController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/categoryOptionGroups/{uid}/translations"
+backend = "rust"
+note = "CategoryOptionGroupController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/categoryOptionGroupSets"
+backend = "rust"
+note = "CategoryOptionGroupSetController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/categoryOptionGroupSets/{uid}"
+backend = "rust"
+note = "CategoryOptionGroupSetController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/categoryOptionGroupSets/{uid}/sharing"
+backend = "rust"
+note = "CategoryOptionGroupSetController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/categoryOptionGroupSets/{uid}/translations"
+backend = "rust"
+note = "CategoryOptionGroupSetController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/organisationUnitGroups"
+backend = "rust"
+note = "OrganisationUnitGroupController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/organisationUnitGroups/{uid}"
+backend = "rust"
+note = "OrganisationUnitGroupController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/organisationUnitGroups/{uid}/sharing"
+backend = "rust"
+note = "OrganisationUnitGroupController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/organisationUnitGroups/{uid}/translations"
+backend = "rust"
+note = "OrganisationUnitGroupController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/organisationUnitGroupSets"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH"]
+path = "/api/organisationUnitGroupSets/{uid}"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#putJsonObject, #patchObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/organisationUnitGroupSets/{uid}/sharing"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/organisationUnitGroupSets/{uid}/translations"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#replaceTranslations"

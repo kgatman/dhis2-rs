@@ -47,6 +47,30 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .positions_from(1)
         .members_replaced()
         .deleted_with_members(),
+    WriteType::new("optionGroup", &[], &[]).deleted_with_members(),
+    WriteType::new("optionGroupSet", &["dataDimension"], &[])
+        .true_if_absent(&["dataDimension"])
+        .positions_from(1)
+        .unique_members()
+        .deleted_with_members(),
+    WriteType::new("categoryOptionGroup", &[], &[]).deleted_with_members(),
+    WriteType::new("categoryOptionGroupSet", &["dataDimension"], &[])
+        .true_if_absent(&["dataDimension"])
+        .positions_from(1)
+        .members_replaced()
+        .deleted_with_members(),
+    WriteType::new("organisationUnitGroup", &[], &["code", "attributeValues"]),
+    WriteType::new(
+        "organisationUnitGroupSet",
+        &[
+            "compulsory",
+            "dataDimension",
+            "includeSubhierarchyInAnalytics",
+        ],
+        &["code", "attributeValues"],
+    )
+    .true_if_absent(&["dataDimension"])
+    .never_deleted(),
 ];
 
 #[derive(Debug)]
@@ -60,6 +84,9 @@ pub struct WriteType {
     /// `@ListIndexBase`: the position of a list's first element. From any other Java cannot load
     /// the list.
     first_position: Option<i32>,
+    /// An element can be in one list only. Hibernate writes the positions one by one, so that the
+    /// constraint can refuse a new order.
+    unique_members: bool,
     /// A setter of the class puts a new collection in the place of the loaded one (`setItems`), so
     /// that every update is one of the collection.
     members_replaced: bool,
@@ -67,6 +94,8 @@ pub struct WriteType {
     audit_attributes: &'static [&'static str],
     /// No `DeletionHandler` updates the members when an object is deleted.
     deleted_with_members: bool,
+    /// A `DeletionHandler` changes what no foreign key shows (`OrgUnitProfileDeletionHandler`).
+    never_deleted: bool,
 }
 
 impl WriteType {
@@ -81,9 +110,11 @@ impl WriteType {
             true_if_absent: &[],
             false_if_absent: &[],
             first_position: None,
+            unique_members: false,
             members_replaced: false,
             audit_attributes,
             deleted_with_members: false,
+            never_deleted: false,
         }
     }
 
@@ -102,6 +133,11 @@ impl WriteType {
         self
     }
 
+    const fn unique_members(mut self) -> Self {
+        self.unique_members = true;
+        self
+    }
+
     const fn members_replaced(mut self) -> Self {
         self.members_replaced = true;
         self
@@ -109,6 +145,11 @@ impl WriteType {
 
     const fn deleted_with_members(mut self) -> Self {
         self.deleted_with_members = true;
+        self
+    }
+
+    const fn never_deleted(mut self) -> Self {
+        self.never_deleted = true;
         self
     }
 
@@ -203,13 +244,20 @@ enum Column {
     Double,
     Int,
     Bool,
+    /// The name of a constant.
+    Enum,
+    /// Another object, by uid in the payload and by id in the column.
+    Reference,
+    /// Only written when it is empty.
+    Geometry,
 }
 
 impl Column {
     /// What a primitive is when nothing is said about it.
     fn zero(self) -> Stored {
         match self {
-            Column::Text => Stored::Text(None),
+            Column::Text | Column::Enum | Column::Geometry => Stored::Text(None),
+            Column::Reference => Stored::Reference(None),
             Column::Double => Stored::Double(0.0),
             Column::Int => Stored::Int(0),
             Column::Bool => Stored::Bool(false),
@@ -226,6 +274,8 @@ struct Field {
     column: &'static str,
     kind: Column,
     primitive: bool,
+    /// For a [`Column::Reference`].
+    reference: Option<Referenced>,
 }
 
 /// The persisted properties every type has, written by rule rather than from the payload alone.
@@ -240,6 +290,29 @@ const COMMON: &[&str] = &[
     "attributeValues",
 ];
 
+/// A type that is referred to.
+#[derive(Debug, Clone, Copy)]
+struct Referenced {
+    schema: &'static RegisteredSchema,
+    entity: &'static Entity,
+    table: &'static str,
+    id: &'static str,
+    uid: &'static str,
+}
+
+impl Referenced {
+    fn of(klass: &str) -> Option<Self> {
+        let entity = hibernate::entity(klass).filter(|e| e.is_plain_class())?;
+        Some(Self {
+            schema: registered::by_klass(klass)?,
+            entity,
+            table: entity.table.as_deref()?,
+            id: &entity.id.as_ref()?.column,
+            uid: entity.properties.get("uid")?.column.as_deref()?,
+        })
+    }
+}
+
 /// The one collection of references an object of the type owns (the members of a group), in a join
 /// table.
 #[derive(Debug)]
@@ -253,8 +326,7 @@ struct Collection {
     element_column: &'static str,
     /// The position, for a list.
     index_column: Option<&'static str>,
-    element: &'static RegisteredSchema,
-    element_entity: &'static Entity,
+    element: Referenced,
     /// The field of the element that is the other side of this collection.
     inverse: Option<&'static str>,
 }
@@ -267,7 +339,7 @@ impl Collection {
     ) -> Option<Self> {
         let klass = mapped.element_class.as_deref()?;
         let field = p.field_name.as_deref()?;
-        let element_entity = hibernate::entity(klass).filter(|e| e.is_plain_class())?;
+        let element = Referenced::of(klass)?;
         let table = mapped.table.as_deref()?;
         let is_inverse = |m: &hibernate::MappedProperty| {
             m.inverse
@@ -281,9 +353,8 @@ impl Collection {
             key_column: mapped.key_column.as_deref()?,
             element_column: mapped.element_column.as_deref()?,
             index_column: mapped.index_column.as_deref(),
-            element: registered::by_klass(klass)?,
-            element_entity,
-            inverse: (element_entity.properties.iter())
+            element,
+            inverse: (element.entity.properties.iter())
                 .find(|(_, m)| is_inverse(m))
                 .map(|(name, _)| name.as_str()),
         })
@@ -329,17 +400,40 @@ impl Target {
                 }
                 continue;
             }
-            let column = mapped
-                .filter(|m| m.kind == "property" && !m.formula && m.column_table.is_none())
-                .and_then(|m| m.column.as_deref());
+            let mapped = mapped
+                .filter(|m| !m.formula && m.column_table.is_none())
+                .ok_or(NotPorted("property mapping"))?;
+            let mut reference = None;
             let kind = match p.klass.as_deref() {
+                Some(klass) if mapped.kind == "many-to-one" => {
+                    let other = Referenced::of(klass).ok_or(NotPorted("reference mapping"))?;
+                    // its other side would be in Java's cache as well
+                    let has_other_side = |m: &hibernate::MappedProperty| {
+                        m.inverse && m.element_class.as_deref() == Some(&schema.klass)
+                    };
+                    if other.entity.properties.values().any(has_other_side) {
+                        return Err(NotPorted("reference with another side"));
+                    }
+                    reference = Some(other);
+                    Column::Reference
+                }
+                _ if mapped.kind != "property" => return Err(NotPorted("property mapping")),
                 Some("java.lang.String") => Column::Text,
                 Some("java.lang.Double") => Column::Double,
                 Some("java.lang.Integer") => Column::Int,
                 Some("java.lang.Boolean") => Column::Bool,
+                Some("org.locationtech.jts.geom.Geometry") => Column::Geometry,
+                _ if mapped.hibernate_type.as_deref() == Some("enum-string")
+                    && p.constants.is_some() =>
+                {
+                    Column::Enum
+                }
                 _ => return Err(NotPorted("property type")),
             };
-            let (Some(column), true, true) = (column, p.owner, p.simple && p.writable) else {
+            let simple = p.simple || matches!(kind, Column::Reference | Column::Geometry);
+            let (Some(column), true, true) =
+                (mapped.column.as_deref(), p.owner, simple && p.writable)
+            else {
                 return Err(NotPorted("property mapping"));
             };
             fields.push(Field {
@@ -348,6 +442,7 @@ impl Target {
                 column,
                 kind,
                 primitive: write_type.primitives.contains(&p.name.as_str()),
+                reference,
             });
         }
         Ok(Self {
@@ -406,6 +501,8 @@ enum Stored {
     Double(f64),
     Int(i32),
     Bool(bool),
+    /// By uid.
+    Reference(Option<String>),
 }
 
 /// What a payload says, as far as it is stored.
@@ -460,20 +557,29 @@ fn ignored_reference(raw: &RawValue) -> Result<(), NotPorted> {
     plain.then_some(()).ok_or(NotPorted("payload: reference"))
 }
 
+/// A reference, by uid.
+fn reference(raw: &RawValue) -> Result<String, NotPorted> {
+    let bad = NotPorted("payload: reference");
+    ignored_reference(raw)?;
+    let v: BTreeMap<String, Value> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    (v.get("id").and_then(Value::as_str))
+        .filter(|uid| is_valid_uid(uid))
+        .map(str::to_string)
+        .ok_or(bad)
+}
+
 /// A collection of references, by uid. `ReferencesCheck` refuses duplicates.
 fn references(raw: &RawValue) -> Result<Vec<String>, NotPorted> {
     let bad = NotPorted("payload: collection");
     let v: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::with_capacity(v.len());
-    for reference in v {
-        ignored_reference(&reference)?;
-        let v: BTreeMap<String, Value> = serde_json::from_str(reference.get()).map_err(|_| bad)?;
-        let uid = v.get("id").and_then(Value::as_str).ok_or(bad)?;
-        if !is_valid_uid(uid) || !seen.insert(uid.to_string()) {
+    for item in v {
+        let uid = reference(&item)?;
+        if !seen.insert(uid.clone()) {
             return Err(bad);
         }
-        out.push(uid.to_string());
+        out.push(uid);
     }
     Ok(out)
 }
@@ -635,6 +741,20 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         if let Some(f) = target.fields.iter().find(|f| f.name == name) {
             let value = match f.kind {
                 Column::Text => Stored::Text(string(raw)?),
+                Column::Enum => {
+                    let value = string(raw)?;
+                    if value
+                        .as_ref()
+                        .is_some_and(|v| !f.property.constants.iter().flatten().any(|c| c == v))
+                    {
+                        return Err(NotPorted("payload: unknown constant"));
+                    }
+                    Stored::Text(value)
+                }
+                Column::Reference if is_null => Stored::Reference(None),
+                Column::Reference => Stored::Reference(Some(reference(raw)?)),
+                Column::Geometry if is_null => Stored::Text(None),
+                Column::Geometry => return Err(NotPorted("payload: geometry")),
                 kind if is_null && f.primitive => kind.zero(),
                 // Jackson takes text and fractions too
                 Column::Int => Stored::Int(
@@ -720,8 +840,11 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             None if target.write_type.false_if_absent.contains(&f.name) => {
                 out.values.insert(f.name, Stored::Bool(false));
             }
-            None | Some(Stored::Text(None)) if p.required => {
+            None | Some(Stored::Text(None) | Stored::Reference(None)) if p.required => {
                 return Err(NotPorted("payload: required property missing"));
+            }
+            None if f.kind == Column::Reference => {
+                out.values.insert(f.name, Stored::Reference(None));
             }
             None => {
                 out.values.insert(f.name, Stored::Text(None));
@@ -749,7 +872,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     return Err(NotPorted("payload: invalid value"));
                 }
             }
-            Some(Stored::Bool(_)) => {}
+            Some(Stored::Bool(_) | Stored::Reference(_)) => {}
         }
     }
     Ok(out)
@@ -967,7 +1090,7 @@ async fn write(
         (invalidation.publish_collection(&schema.klass, c.field, &[id])).await;
     }
     if let (Some(c), [first, ..]) = (&target.collection, &changed_members[..]) {
-        let element = &c.element.klass;
+        let element = &c.element.schema.klass;
         if let Some(inverse) = c.inverse {
             (invalidation.publish_collection(element, inverse, &changed_members)).await;
         }
@@ -1089,7 +1212,7 @@ impl ObjectState {
                 Some(Stored::Text(Some(s))) if f.name == "name" => {
                     json::string_literal(s.trim_matches([' ', '\t', '\n', '\r', '\x0c', '\x0b']))
                 }
-                Some(Stored::Text(Some(s))) => json::string_literal(s),
+                Some(Stored::Text(Some(s)) | Stored::Reference(Some(s))) => json::string_literal(s),
                 _ => continue,
             };
             let name = f.property.field_name.as_deref().unwrap_or(f.name);
@@ -1285,7 +1408,16 @@ impl Writer<'_> {
             self.audit(AuditType::Create, state);
         }
         // the controller clears the translations of a new object
-        let mut a = Assignments::payload(self.target, user_id, now, &sharing, &[], payload.values)?;
+        let references = self.reference_ids(&payload.values).await?;
+        let mut a = Assignments::payload(
+            self.target,
+            user_id,
+            now,
+            &sharing,
+            &[],
+            payload.values,
+            &references,
+        )?;
         a.add(self.target.column("uid")?, uid.clone(), "")?;
         a.add(self.target.column("created")?, created, "::timestamp")?;
         if let Some(column) = self.target.optional_column("createdBy") {
@@ -1359,6 +1491,7 @@ impl Writer<'_> {
                 self.audit(AuditType::Update, after);
             }
         }
+        let references = self.reference_ids(&payload.values).await?;
         let a = Assignments::payload(
             self.target,
             user_id,
@@ -1366,28 +1499,21 @@ impl Writer<'_> {
             &sharing,
             &payload.translations,
             payload.values,
+            &references,
         )?;
         self.execute_update(persisted, a).await?;
         self.set_members(persisted.id, &payload.members).await
     }
 
-    /// Makes `uids` the elements of the collection, in this order. They must exist and be readable
-    /// for the user (`ReferencesCheck`).
-    async fn set_members(&mut self, id: i64, uids: &[String]) -> Result<(), NotPorted> {
-        let Some(c) = &self.target.collection else {
-            return Ok(());
-        };
-        let column = |field: &str| {
-            (c.element_entity.properties.get(field)).and_then(|m| m.column.as_deref())
-        };
-        let (table, element_id) = match (&c.element_entity.table, &c.element_entity.id) {
-            (Some(table), Some(id)) => (table, &id.column),
-            _ => return Err(NotPorted("collection mapping")),
-        };
+    /// The ids of references. They must exist and be readable for the user (`ReferencesCheck`).
+    async fn resolve(&mut self, to: Referenced, uids: &[String]) -> Result<Vec<i64>, NotPorted> {
+        let sharing = (to.entity.properties.get("sharing")).and_then(|m| m.column.as_deref());
         let sql = format!(
-            "select e.{element_id}, e.{uid}, {sharing}::text from {table} e where e.{uid} = any($1)",
-            uid = column("uid").ok_or(NotPorted("collection mapping"))?,
-            sharing = column("sharing").map_or("null".into(), |c| format!("e.{c}")),
+            "select e.{}, e.{uid}, {}::text from {} e where e.{uid} = any($1)",
+            to.id,
+            sharing.map_or("null".into(), |c| format!("e.{c}")),
+            to.table,
+            uid = to.uid,
         );
         let found: Vec<(i64, String, Option<String>)> = sqlx::query_as(AssertSqlSafe(sql))
             .bind(uids)
@@ -1397,22 +1523,48 @@ impl Writer<'_> {
         let mut ids = BTreeMap::new();
         for (id, uid, sharing) in found {
             let sharing = acl_sharing(sharing.as_deref()).ok_or(NotPorted("sharing"))?;
-            if c.element.shareable && !dhis_acl::can_read(self.user, c.element, &sharing) {
+            if to.schema.shareable && !dhis_acl::can_read(self.user, to.schema, &sharing) {
                 return Err(NotPorted("payload: unreadable reference"));
             }
             ids.insert(uid, id);
         }
-        let new: Vec<i64> = uids
-            .iter()
-            .filter_map(|uid| ids.get(uid).copied())
-            .collect();
-        if new.len() != uids.len() {
-            return Err(NotPorted("payload: unknown reference"));
+        (uids.iter())
+            .map(|uid| ids.get(uid).copied())
+            .collect::<Option<_>>()
+            .ok_or(NotPorted("payload: unknown reference"))
+    }
+
+    /// The ids of the payload's single references, by property.
+    async fn reference_ids(
+        &mut self,
+        values: &BTreeMap<&'static str, Stored>,
+    ) -> Result<BTreeMap<&'static str, i64>, NotPorted> {
+        let mut ids = BTreeMap::new();
+        let target = self.target;
+        for f in &target.fields {
+            if let (Some(to), Some(Stored::Reference(Some(uid)))) =
+                (f.reference, values.get(f.name))
+            {
+                let found = self.resolve(to, std::slice::from_ref(uid)).await?;
+                ids.extend(found.first().map(|id| (f.name, *id)));
+            }
         }
+        Ok(ids)
+    }
+
+    /// Makes `uids` the elements of the collection, in this order.
+    async fn set_members(&mut self, id: i64, uids: &[String]) -> Result<(), NotPorted> {
+        let Some(c) = &self.target.collection else {
+            return Ok(());
+        };
+        let new = self.resolve(c.element, uids).await?;
 
         let sql = format!(
-            "select {} from {} where {} = $1",
-            c.element_column, c.table, c.key_column
+            "select {} from {} where {} = $1 order by {}",
+            c.element_column,
+            c.table,
+            c.key_column,
+            c.index_column.unwrap_or(c.element_column)
         );
         let old: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(sql))
             .bind(id)
@@ -1423,6 +1575,11 @@ impl Writer<'_> {
             std::collections::BTreeSet<i64>,
             std::collections::BTreeSet<i64>,
         ) = (new.iter().copied().collect(), old.iter().copied().collect());
+        let moves =
+            (old.iter().enumerate()).any(|(i, id)| new.get(i) != Some(id) && new_set.contains(id));
+        if self.target.write_type.unique_members && moves {
+            return Err(NotPorted("list order of unique members"));
+        }
         self.changed_members = new_set.symmetric_difference(&old_set).copied().collect();
         // a list is written anew, as positions may have changed
         let (gone, added): (Vec<i64>, Vec<i64>) = if c.index_column.is_some() {
@@ -1494,6 +1651,9 @@ impl Writer<'_> {
     }
 
     async fn delete(&mut self, persisted: &Persisted) -> Result<(), NotPorted> {
+        if self.target.write_type.never_deleted {
+            return Err(NotPorted("deletion: special handler"));
+        }
         if !dhis_acl::can_delete(self.user, self.target.schema, &persisted.sharing) {
             return Err(NotPorted("not allowed"));
         }
@@ -1601,21 +1761,21 @@ impl Writer<'_> {
         if let Some(column) = self.target.optional_column("sharing") {
             columns.push(("sharing", column));
         }
+        let references: BTreeMap<&str, Referenced> = (self.target.fields.iter())
+            .filter_map(|f| Some((f.name, f.reference?)))
+            .collect();
         let object: Vec<String> = (columns.iter())
-            .map(|(name, column)| format!("'{name}', e.{column}"))
+            .map(|(name, column)| match references.get(name) {
+                Some(o) => format!(
+                    "'{name}', (select json_build_object('id', x.{}) from {} x where x.{} = e.{column})",
+                    o.uid, o.table, o.id
+                ),
+                None => format!("'{name}', e.{column}"),
+            })
             .collect();
         let mut object = object.join(", ");
         if let Some(c) = &self.target.collection {
-            let (table, id, uid) = match (&c.element_entity.table, &c.element_entity.id) {
-                (Some(table), Some(id)) => (
-                    table,
-                    &id.column,
-                    (c.element_entity.properties.get("uid"))
-                        .and_then(|m| m.column.as_deref())
-                        .ok_or(NotPorted("collection mapping"))?,
-                ),
-                _ => return Err(NotPorted("collection mapping")),
-            };
+            let Referenced { table, id, uid, .. } = c.element;
             object.push_str(&format!(
                 ", '{}', (select coalesce(json_agg(json_build_object('id', x.{uid}) order by {}), '[]') \
                  from {} m join {table} x on x.{id} = m.{} where m.{} = e.{})",
@@ -1736,10 +1896,13 @@ impl Writer<'_> {
             let before = self.state_without_attributes(persisted).await?;
             let mut after = before.clone();
             change(&mut after);
+            let changed = after.differs(&before);
             after.last_updated = Some(time::format_iso_millis(now));
             after.last_updated_by = Some(self.user.uid.to_string());
             after.members = None;
-            if after.differs(&before) {
+            // nor does it load what the object refers to
+            (after.values).retain(|_, value| !matches!(value, Stored::Reference(_)));
+            if changed {
                 self.audit(AuditType::Update, after);
             }
         }
@@ -1803,6 +1966,7 @@ impl Assignments {
         sharing: &dhis_acl::Sharing,
         translations: &[Value],
         values: BTreeMap<&'static str, Stored>,
+        references: &BTreeMap<&'static str, i64>,
     ) -> Result<Self, NotPorted> {
         let mut a = Self::default();
         for f in &target.fields {
@@ -1810,7 +1974,13 @@ impl Assignments {
                 Some(Stored::Double(n)) => a.add(f.column, *n, "")?,
                 Some(Stored::Int(n)) => a.add(f.column, *n, "")?,
                 Some(Stored::Bool(b)) => a.add(f.column, *b, "")?,
+                Some(Stored::Text(s)) if f.kind == Column::Geometry => {
+                    a.add(f.column, s.clone(), "::geometry")?;
+                }
                 Some(Stored::Text(s)) => a.add(f.column, s.clone(), "")?,
+                Some(Stored::Reference(_)) => {
+                    a.add(f.column, references.get(f.name).copied(), "")?;
+                }
                 None => return Err(NotPorted("payload: property")),
             }
         }
