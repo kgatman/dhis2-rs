@@ -661,10 +661,23 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   nested in an item (`visualization[*]`); single properties work.
 - Evidence: `corpus/phase2/dashboards-{objects,lists,gist}.jsonl` (1667 cases, four users).
 
+## Creating, replacing and deleting metadata: `/api/constants`
+
+- `POST`, `PUT` and `DELETE` of one object (`metadata_object/write.rs`), driven by the captured schema;
+  `WRITE_TYPES` lists the enabled types. Rust takes only what will succeed (ADR 0011).
+- Off unless `dhis.conf` has the settings of ADR 0010. Also Java's: requests with an `Origin` (all
+  browser writes), any metadata audit (`audit.logger` is on by default), event hooks, import
+  parameters that change something, attribute values.
+- `ci/e2e/compare-writes.sh`: 88 scenarios (`corpus/writes/`), each once with Java and once through the
+  gateway: answer, row, and what Java then returns.
+- Findings: `PUT` always makes the creator the owner, whatever the payload says; sharing without
+  `public` is reset as a whole; an absent `value` is stored as 0.
+
 ## Next tasks (session 4)
 
 1. The remaining generic metadata types.
-2. Creating, updating and deleting metadata.
+2. Writing metadata: `PATCH`, sharing and translations, audits, same-origin browser requests, then
+   further types.
 
 ## Earlier next-tasks (session 3, done)
 

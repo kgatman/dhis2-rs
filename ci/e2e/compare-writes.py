@@ -15,14 +15,19 @@ gateway's log: an equal answer that Java gave proves nothing about Rust.
      "given": {payload created first} | null, "warm": true,
      "method": "PUT", "path": "/api/constants/...", "user": "admin", "headers": {}, "body": {...}}
 
+Scenarios run side by side, so each needs a uid and names of its own.
+
 `warm` lets Java read (and cache) the object and the list before the write.
 """
-import base64, datetime, glob, http.client, json, os, re, subprocess, sys, time
+import base64, datetime, difflib, glob, http.client, json, os, re, subprocess, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 java, gateway = urlsplit(sys.argv[1]), urlsplit(sys.argv[2])
 db, gateway_container = sys.argv[3], sys.argv[4]
 PASSWORDS = {"admin": "district"}
+# objects of corpus/phase2/setup.sh to sort the written one among
+NEIGHBOURS = "Crp0Cnst001,Crp0Cnst002"
 IGNORED_HEADERS = {"date", "set-cookie", "transfer-encoding", "connection", "keep-alive"}
 
 
@@ -77,7 +82,7 @@ def seen_by_java(s, uid):
     out = []
     for path in (f"/api/{s['type']}/{uid}?fields=:owner,access", f"/api/{s['type']}/{uid}",
                  f"/api/{s['type']}?filter=id:eq:{uid}&fields=:owner",
-                 f"/api/{s['type']}?fields=id,name&order=name:asc&paging=false"):
+                 f"/api/{s['type']}?filter=id:in:[{uid},{NEIGHBOURS}]&fields=id,name&order=name:asc"):
         status, _, text = request(java, "GET", path)
         body = json.loads(text)
         if isinstance(body.get("translations"), list):
@@ -86,7 +91,7 @@ def seen_by_java(s, uid):
     return out
 
 
-def run(s, base):
+def run(s, send):
     uid = s["uid"]
     request(java, "DELETE", f"/api/{s['type']}/{uid}")
     if s.get("given") is not None:
@@ -98,8 +103,8 @@ def run(s, base):
     if s.get("warm"):
         seen_by_java(s, uid)
     started = time.time()
-    status, headers, text = request(base, s["method"], s["path"], s.get("body"),
-                                    s.get("user", "admin"), s.get("headers"))
+    status, headers, text = send(s["method"], s["path"], s.get("body"),
+                                 s.get("user", "admin"), s.get("headers"))
     generated = None
     if s.get("generated id"):
         generated = json.loads(text)["response"]["uid"]
@@ -112,24 +117,43 @@ def run(s, base):
     return out.replace(target, "<uid>") if generated else out
 
 
-failed = 0
-root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../corpus/writes")
-scenarios = [s for f in sorted(glob.glob(root + "/*.json")) for s in json.load(open(f))]
-for s in scenarios:
-    expected = run(s, java)
-    before = len(fallbacks())
-    actual = run(s, gateway)
-    reasons = fallbacks()[before:]
+# One request to the gateway at a time: the log does not say which of several fell back.
+one_at_a_time = threading.Lock()
+
+
+def through_gateway(s):
+    reasons = []
+
+    def send(*args):
+        with one_at_a_time:
+            before = len(fallbacks())
+            answer = request(gateway, *args)
+            reasons.extend(fallbacks()[before:])
+        return answer
+    return run(s, send), reasons
+
+
+def compare(s):
+    expected = run(s, lambda *args: request(java, *args))
+    actual, reasons = through_gateway(s)
     problems = []
     if expected != actual:
-        a, b = expected.splitlines(), actual.splitlines()
-        import difflib
-        problems += [l for l in difflib.unified_diff(a, b, "java", "gateway", n=1, lineterm="")]
+        problems += difflib.unified_diff(expected.splitlines(), actual.splitlines(), "java", "gateway",
+                                         n=1, lineterm="")
     if bool(reasons) != (s.get("by", "rust") == "java"):
         problems.append(f"answered by {'Java: ' + str(reasons) if reasons else 'Rust'}")
-    failed += bool(problems)
-    print("FAIL" if problems else "PASS", s["name"], f"({reasons[0]})" if reasons else "")
-    for p in problems[:40]:
-        print("    " + p[:600])
+    return problems, reasons
+
+
+root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../corpus/writes")
+scenarios = [s for f in sorted(glob.glob(root + "/*.json")) for s in json.load(open(f))]
+assert len({s["uid"] for s in scenarios}) == len(scenarios), "a uid is used twice"
+failed = 0
+with ThreadPoolExecutor(6) as pool:
+    for s, (problems, reasons) in zip(scenarios, pool.map(compare, scenarios)):
+        failed += bool(problems)
+        print("FAIL" if problems else "PASS", s["name"], f"({reasons[0]})" if reasons else "")
+        for p in problems[:40]:
+            print("    " + p[:600])
 print(f"writes: {len(scenarios) - failed} of {len(scenarios)} equal")
 sys.exit(failed > 0)
