@@ -2613,3 +2613,39 @@ methods = ["PUT"]
 path = "/api/optionSets/{uid}/translations"
 backend = "rust"
 note = "OptionSetController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/categories"
+backend = "rust"
+note = "CategoryController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/categories/{uid}"
+backend = "rust"
+note = "CategoryController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/categories/{uid}/sharing"
+backend = "rust"
+note = "CategoryController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/categories/{uid}/translations"
+backend = "rust"
+note = "CategoryController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/categories/{uid}/{property}"
+backend = "rust"
+note = "CategoryController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categories/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "CategoryController#addCollectionItem, #deleteCollectionItem"

@@ -183,6 +183,10 @@ def seen_by_java(s, uid):
             # others change the same elements meanwhile
             body = json.dumps(body).count(f'"{uid}"')
         else:
+            # Java makes up their ids; row() has their names
+            for combo in (body, *body.get("categoryCombos", [])):
+                if "categoryOptionCombos" in combo:
+                    combo["categoryOptionCombos"] = len(combo["categoryOptionCombos"])
             if s.get("sets"):
                 sort_references(body)
                 body.pop("aggregationType", None)  # of a group: that of its first member
@@ -193,6 +197,12 @@ def seen_by_java(s, uid):
 def run(s, send):
     uid = s["uid"]
     prepared = time.time()
+
+    def delete_users():  # those of the object, which it cannot be deleted before
+        for path, body in s.get("after", []) if s.get("used") else []:
+            status, _, text = request(java, "DELETE", f"{path}/{body['id']}")
+            assert status in (200, 404), (s["name"], body["id"], status, text[:300])
+    delete_users()
     request(java, "DELETE", f"/api/{s['type']}/{uid}")
     # objects around it, which the write may change too
     others = s.get("others", [])
@@ -246,6 +256,7 @@ def run(s, send):
         time.sleep(0.3)
     out["others"] = [{"row": row(other, other["uid"]), "java": seen_by_java(other, other["uid"]),
                       "audits": audits(other, other["uid"], started, None) if audit_log else None} for other in others]
+    delete_users()
     cleanup, _, answer = request(java, "DELETE", f"/api/{s['type']}/{target}")
     assert cleanup in (200, 404), (s["name"], "deleted afterwards", cleanup, answer[:300])
     deleted = cleanup == 200
@@ -342,7 +353,8 @@ def create_attributes():
             ("Crp0Attr096", "TEXT", False, "categoryOption", "--------"),
             ("Crp0Attr097", "TEXT", False, "dataElement", "--------"),
             ("Crp0Attr098", "TEXT", False, "option", "--------"),
-            ("Crp0Attr099", "TEXT", False, "optionSet", "--------")):
+            ("Crp0Attr099", "TEXT", False, "optionSet", "--------"),
+            ("Crp0Attr090", "TEXT", False, "category", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,
             f"{of}Attribute": True, "sharing": {"public": public}})

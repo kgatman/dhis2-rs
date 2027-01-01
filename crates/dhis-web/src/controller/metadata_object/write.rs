@@ -89,6 +89,10 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .only_empty(&["fieldMask", "valueTypeOptions", "aggregationLevels"])
     .style_not_audited()
     .never_deleted(),
+    WriteType::new(CATEGORY, &["dataDimension"], &[])
+        .true_if_absent(&["dataDimension"])
+        .positions_from(1)
+        .never_deleted(),
     WriteType::new(OPTION, &[], &["code", "attributeValues"])
         .created_updatable()
         .style_not_audited()
@@ -98,6 +102,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .never_deleted(),
 ];
 
+const CATEGORY: &str = "category";
 const OPTION: &str = "option";
 const OPTION_SET: &str = "optionSet";
 
@@ -1414,6 +1419,7 @@ async fn write_items(
         audits: Vec::new(),
         changed_members: Vec::new(),
         option_sets: Vec::new(),
+        max_members: None,
     };
     let persisted = w.lock(uid).await?;
     w.can_update(&persisted)?;
@@ -1494,6 +1500,7 @@ async fn write(
         audits: Vec::new(),
         changed_members: Vec::new(),
         option_sets: Vec::new(),
+        max_members: max_members(state, schema)?,
     };
     let (id, uid) = match (uid, given) {
         (None, Some(p)) => w.insert(p).await?,
@@ -1562,6 +1569,19 @@ async fn write(
         (invalidation.publish_collection(OPTION_SET_CLASS, "options", &[id])).await;
     }
     Ok(answer(operation, schema, &uid, parts))
+}
+
+/// `CategoryService#validate`, which the endpoints for single members do not ask.
+fn max_members(state: &AppState, schema: &RegisteredSchema) -> Result<Option<usize>, NotPorted> {
+    if schema.singular != CATEGORY {
+        return Ok(None);
+    }
+    (state.config)
+        .get_int_property(K::METADATA_CATEGORIES_MAX_OPTIONS)
+        .ok()
+        .and_then(|max| usize::try_from(max).ok())
+        .map(Some)
+        .ok_or(NotPorted("maximum of category options"))
 }
 
 /// Whether the write also audits an update of something else.
@@ -1830,6 +1850,7 @@ struct Writer<'a> {
     changed_members: Vec<i64>,
     /// The ids of the option sets an option was or is in: Java caches their options.
     option_sets: Vec<i64>,
+    max_members: Option<usize>,
 }
 
 impl Writer<'_> {
@@ -2036,6 +2057,7 @@ impl Writer<'_> {
             audits: Vec::new(),
             changed_members: Vec::new(),
             option_sets: Vec::new(),
+            max_members: None,
         };
         let persisted = w.lock(set).await?;
         let state = w.state_with_attributes(&persisted).await?;
@@ -2547,6 +2569,11 @@ impl Writer<'_> {
             .fetch_all(&mut *self.tx)
             .await
             .map_err(db)?;
+        // without any Java counts the stored ones
+        let count = if new.is_empty() { old.len() } else { new.len() };
+        if self.max_members.is_some_and(|max| count > max) {
+            return Err(NotPorted("too many members"));
+        }
         let (new_set, old_set): (
             std::collections::BTreeSet<i64>,
             std::collections::BTreeSet<i64>,
