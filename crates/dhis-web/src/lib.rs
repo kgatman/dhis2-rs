@@ -11,6 +11,7 @@ pub mod cache_invalidation;
 pub mod controller;
 pub mod http;
 pub mod java;
+pub mod metadata_audit;
 pub mod params;
 
 use std::sync::Arc;

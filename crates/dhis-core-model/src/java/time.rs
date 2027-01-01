@@ -112,6 +112,13 @@ pub fn now_millis() -> i64 {
     Timestamp::now().as_millisecond()
 }
 
+/// `LocalDateTime.now()` in the server time zone as Jackson writes it: as many digits of the
+/// second's fraction as needed.
+pub fn local_date_time_now() -> String {
+    let now = Timestamp::now().to_zoned(SYSTEM_TZ.clone());
+    now.strftime("%Y-%m-%dT%H:%M:%S%.f").to_string()
+}
+
 /// DHIS2's JSON date format: `yyyy-MM-dd'T'HH:mm:ss.SSS` in the server time zone.
 pub fn format_iso_millis(epoch_millis: i64) -> String {
     format_iso_millis_in(epoch_millis, &SYSTEM_TZ)

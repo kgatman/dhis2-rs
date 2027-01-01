@@ -24,6 +24,7 @@ form_urlencoded.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 md-5.workspace = true
+flate2.workspace = true
 redis.workspace = true
 regex.workspace = true
 serde.workspace = true

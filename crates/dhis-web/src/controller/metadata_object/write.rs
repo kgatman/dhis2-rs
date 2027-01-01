@@ -23,6 +23,7 @@ use sqlx::{Arguments, AssertSqlSafe, PgConnection};
 
 use super::*;
 use crate::cache_invalidation::{CacheInvalidation, Change};
+use crate::metadata_audit::{Audit, AuditType, Sinks};
 
 /// The types Rust writes: no import hook, no deletion handler and no property beyond the kinds in
 /// [`Column`]. With each, the properties that are primitives in Java: absent or `null` in the
@@ -46,6 +47,14 @@ impl Operation {
             Operation::Create => Change::Insert,
             Operation::Delete => Change::Delete,
             _ => Change::Update,
+        }
+    }
+
+    fn audit_type(self) -> AuditType {
+        match self {
+            Operation::Create => AuditType::Create,
+            Operation::Delete => AuditType::Delete,
+            _ => AuditType::Update,
         }
     }
 }
@@ -486,18 +495,6 @@ fn check_settings(state: &AppState) -> Result<&CacheInvalidation, NotPorted> {
         .as_ref()
         .ok_or(NotPorted("no cache invalidation"))?;
     let c = &state.config;
-    // MetadataObject is @Auditable; `audit.metadata = DISABLED` switches its scope off
-    let audit = c.is_enabled(K::AUDIT_LOGGER)
-        || c.is_enabled(K::AUDIT_DATABASE)
-        || !c
-            .get_property(K::ARTEMIS_MODE)
-            .is_none_or(|m| m.eq_ignore_ascii_case("EMBEDDED"));
-    let scope_off = c
-        .get_property(K::AUDIT_METADATA_MATRIX)
-        .is_some_and(|m| m.trim() == "DISABLED");
-    if audit && !scope_off {
-        return Err(NotPorted("metadata audit"));
-    }
     if c.is_enabled(K::EVENT_HOOKS_ENABLED) {
         return Err(NotPorted("event hooks"));
     }
@@ -596,6 +593,8 @@ async fn write(
 ) -> Result<Response, NotPorted> {
     let invalidation = check_settings(state)?;
     check_request(operation, &parts.headers, parts.query.as_deref())?;
+    // MetadataObject is @Auditable
+    let sinks = Sinks::of(&state.config, operation.audit_type()).map_err(NotPorted)?;
     if uid.as_deref().is_some_and(|u| !is_valid_uid(u)) {
         return Err(NotPorted("not an object id"));
     }
@@ -629,6 +628,9 @@ async fn write(
         tx: &mut tx,
         target: &target,
         user: &acl_user,
+        audited: sinks.is_some(),
+        audit: None,
+        before: None,
     };
     let (id, uid) = match (uid, given) {
         (None, Some(p)) => w.insert(p).await?,
@@ -638,9 +640,20 @@ async fn write(
             match (operation, given) {
                 (_, Some(p)) => w.update(&persisted, p).await?,
                 (Operation::Patch, _) => {
-                    let object = w.members(&persisted).await?;
+                    let (object, attribute_values) = w.members(&persisted).await?;
+                    if attribute_values == Some(true) {
+                        return Err(NotPorted("patch: object with attribute values"));
+                    }
+                    // Java loads null as empty, and audits that as a change of its own
+                    if attribute_values.is_none() && w.audited {
+                        return Err(NotPorted("metadata audit: attribute values"));
+                    }
                     let p = payload(&target, &patched(&target, object, body)?)?;
                     w.update(&persisted, p).await?;
+                    // the patched object came with its own
+                    if let Some(after) = &mut w.audit {
+                        after.created = w.before.take().and_then(|before| before.created);
+                    }
                 }
                 (Operation::Delete, _) => w.delete(&persisted).await?,
                 (Operation::Sharing, _) => w.set_sharing(&persisted, body).await?,
@@ -649,7 +662,25 @@ async fn write(
             (persisted.id, uid)
         }
     };
+    let audited = w.audit.take();
+    let audit = audited.as_ref().zip(sinks.as_ref()).map(|(state, sinks)| {
+        let audit = Audit {
+            audit_type: operation.audit_type(),
+            created_by: &identity.username,
+            klass: &schema.klass,
+            uid: &uid,
+            code: state.code(),
+            data: state.audit_data(&target, &uid),
+        };
+        (audit, sinks)
+    });
+    if let Some((audit, sinks)) = &audit {
+        audit.insert(sinks, &mut tx).await.map_err(db)?;
+    }
     tx.commit().await.map_err(db)?;
+    if let Some((audit, sinks)) = &audit {
+        audit.log(sinks);
+    }
     invalidation
         .publish(operation.change(), &schema.klass, id)
         .await;
@@ -698,11 +729,88 @@ struct Persisted {
     creator: Option<String>,
 }
 
+/// An object's state, as Java audits it. Times in milliseconds, users by uid.
+#[derive(Debug, Clone)]
+struct ObjectState {
+    values: BTreeMap<&'static str, Stored>,
+    sharing: dhis_acl::Sharing,
+    translations: Vec<Value>,
+    /// Whether it has attribute values, or null in their place; what is written never has.
+    attribute_values: bool,
+    created: Option<String>,
+    created_by: Option<String>,
+    last_updated: Option<String>,
+    last_updated_by: Option<String>,
+}
+
+impl ObjectState {
+    /// Changed in Hibernate's eyes, without what `PostUpdateAuditListener` ignores. (`created` and
+    /// `createdBy` are not updatable.)
+    fn differs(&self, other: &Self) -> bool {
+        self.values != other.values
+            || sharing_json(&self.sharing) != sharing_json(&other.sharing)
+            || self.translations != other.translations
+            || self.attribute_values != other.attribute_values
+    }
+
+    fn code(&self) -> Option<&str> {
+        match self.values.get("code") {
+            Some(Stored::Text(code)) => code.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// `AbstractHibernateListener#createAuditEntry`: what is set, by field name.
+    fn audit_data(&self, target: &Target, uid: &str) -> BTreeMap<String, String> {
+        let mut data = BTreeMap::from([
+            ("uid".to_string(), json::string_literal(uid)),
+            ("attributeValues".to_string(), "[]".to_string()),
+            (
+                "sharing".to_string(),
+                sharing_json(&self.sharing).to_string(),
+            ),
+            (
+                "translations".to_string(),
+                Value::from(self.translations.clone()).to_string(),
+            ),
+        ]);
+        for (name, value) in [
+            ("created", &self.created),
+            ("createdBy", &self.created_by),
+            ("lastUpdated", &self.last_updated),
+            ("lastUpdatedBy", &self.last_updated_by),
+        ] {
+            if let Some(value) = value {
+                data.insert(name.into(), json::string_literal(value));
+            }
+        }
+        for f in &target.fields {
+            let value = match self.values.get(f.name) {
+                Some(Stored::Double(n)) => json::double_to_string(*n),
+                // TrimNameEventListener, and the trigger trg_trim_name for the row
+                Some(Stored::Text(Some(s))) if f.name == "name" => {
+                    json::string_literal(s.trim_matches([' ', '\t', '\n', '\r', '\x0c', '\x0b']))
+                }
+                Some(Stored::Text(Some(s))) => json::string_literal(s),
+                _ => continue,
+            };
+            let name = f.property.field_name.as_deref().unwrap_or(f.name);
+            data.insert(name.into(), value);
+        }
+        data
+    }
+}
+
 /// One write: its transaction, the type and the current user.
 struct Writer<'a> {
     tx: &'a mut PgConnection,
     target: &'a Target,
     user: &'a dhis_acl::User<'a>,
+    /// Whether what is written has to be audited.
+    audited: bool,
+    /// The state to audit, and for an update the one before.
+    audit: Option<ObjectState>,
+    before: Option<ObjectState>,
 }
 
 impl Writer<'_> {
@@ -844,11 +952,23 @@ impl Writer<'_> {
         sharing
             .owner
             .get_or_insert_with(|| self.user.uid.to_string());
-        let now = now_millis();
+        let now = time::now_millis();
+        let created = time::format_iso_millis(payload.created.unwrap_or(now));
+        if self.audited {
+            self.audit = Some(ObjectState {
+                values: payload.values.clone(),
+                sharing: sharing.clone(),
+                translations: Vec::new(),
+                attribute_values: false,
+                created: Some(created.clone()),
+                created_by: Some(self.user.uid.to_string()),
+                last_updated: Some(time::format_iso_millis(now)),
+                last_updated_by: Some(self.user.uid.to_string()),
+            });
+        }
         // the controller clears the translations of a new object
         let mut a = Assignments::payload(self.target, user_id, now, &sharing, &[], payload.values)?;
         a.add(self.target.column("uid")?, uid.clone(), "")?;
-        let created = time::format_iso_millis(payload.created.unwrap_or(now));
         a.add(self.target.column("created")?, created, "::timestamp")?;
         a.add(self.target.column("createdBy")?, user_id, "")?;
         let sql = format!(
@@ -878,10 +998,27 @@ impl Writer<'_> {
             .ok_or(NotPorted("object without creator"))?;
         let user_id = self.prepare_write().await?;
         let sharing = self.new_sharing(payload.sharing, Some(creator)).await?;
+        let now = time::now_millis();
+        if self.audited {
+            let before = self.state(persisted).await?;
+            let after = ObjectState {
+                values: payload.values.clone(),
+                sharing: sharing.clone(),
+                translations: payload.translations.clone(),
+                attribute_values: false,
+                // not stored, but this is what Java audits
+                created: Some(time::format_iso_millis(payload.created.unwrap_or(now))),
+                created_by: Some(creator.to_string()),
+                last_updated: Some(time::format_iso_millis(now)),
+                last_updated_by: Some(self.user.uid.to_string()),
+            };
+            self.audit = after.differs(&before).then_some(after);
+            self.before = Some(before);
+        }
         let a = Assignments::payload(
             self.target,
             user_id,
-            now_millis(),
+            now,
             &sharing,
             &payload.translations,
             payload.values,
@@ -918,6 +1055,12 @@ impl Writer<'_> {
         if !dhis_acl::can_delete(self.user, self.target.schema, &persisted.sharing) {
             return Err(NotPorted("not allowed"));
         }
+        if self.audited {
+            let mut state = self.state_without_attributes(persisted).await?;
+            // set on the object before it goes
+            state.last_updated_by = Some(self.user.uid.to_string());
+            self.audit = Some(state);
+        }
         let sql = format!(
             "delete from {} where {} = $1",
             self.target.table, self.target.id_column
@@ -930,9 +1073,60 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// The stored state.
+    async fn state(&mut self, persisted: &Persisted) -> Result<ObjectState, NotPorted> {
+        let (object, attribute_values) = self.members(persisted).await?;
+        // read from a payload it would be null
+        if object.0.iter().any(|(_, v)| v.get() == r#""""#) {
+            return Err(NotPorted("metadata audit: empty string stored"));
+        }
+        let stored = payload(self.target, &object)?;
+        let sql = format!(
+            "select date_trunc('milliseconds', e.{})::text, date_trunc('milliseconds', e.{})::text, \
+             u.uid from {} e left join userinfo u on u.userinfoid = e.{} where e.{} = $1",
+            self.target.column("created")?,
+            self.target.column("lastUpdated")?,
+            self.target.table,
+            self.target.column("lastUpdatedBy")?,
+            self.target.id_column
+        );
+        type Row = (Option<String>, Option<String>, Option<String>);
+        let (created, last_updated, last_updated_by): Row = sqlx::query_as(AssertSqlSafe(sql))
+            .bind(persisted.id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        Ok(ObjectState {
+            values: stored.values,
+            sharing: persisted.sharing.clone(),
+            translations: stored.translations,
+            attribute_values: attribute_values != Some(false),
+            created: created.as_deref().map(iso_millis),
+            created_by: persisted.creator.clone(),
+            last_updated: last_updated.as_deref().map(iso_millis),
+            last_updated_by,
+        })
+    }
+
+    /// The stored state, for an audit that would have to show attribute values.
+    async fn state_without_attributes(
+        &mut self,
+        persisted: &Persisted,
+    ) -> Result<ObjectState, NotPorted> {
+        let state = self.state(persisted).await?;
+        if state.attribute_values {
+            return Err(NotPorted("metadata audit: attribute values"));
+        }
+        Ok(state)
+    }
+
     /// The object as the JSON `JsonPatchManager` applies a patch to, without what an update
-    /// keeps anyway.
-    async fn members(&mut self, persisted: &Persisted) -> Result<Members, NotPorted> {
+    /// keeps anyway; and whether it has attribute values
+    /// (`None` where the column is null).
+    async fn members(
+        &mut self,
+        persisted: &Persisted,
+    ) -> Result<(Members, Option<bool>), NotPorted> {
         let mut columns: Vec<(&str, &str)> = (self.target.fields.iter())
             .map(|f| (f.name, f.column))
             .collect();
@@ -943,21 +1137,18 @@ impl Writer<'_> {
             .map(|(name, column)| format!("'{name}', e.{column}"))
             .collect();
         let sql = format!(
-            "select json_build_object({})::text, coalesce(e.{}, '{{}}') = '{{}}' from {} e where e.{} = $1",
+            "select json_build_object({})::text, e.{} <> '{{}}' from {} e where e.{} = $1",
             object.join(", "),
             self.target.column("attributeValues")?,
             self.target.table,
             self.target.id_column
         );
-        let (text, no_attributes): (String, bool) = sqlx::query_as(AssertSqlSafe(sql))
+        let (text, attribute_values): (String, Option<bool>) = sqlx::query_as(AssertSqlSafe(sql))
             .bind(persisted.id)
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db)?;
-        if !no_attributes {
-            return Err(NotPorted("patch: object with attribute values"));
-        }
-        members(text.as_bytes())
+        Ok((members(text.as_bytes())?, attribute_values))
     }
 
     /// `setSharing`/`DefaultSharingService#saveSharing`.
@@ -986,7 +1177,8 @@ impl Writer<'_> {
             sharing_json(&sharing).to_string(),
             "::jsonb",
         )?;
-        self.store(persisted, a).await
+        self.store(persisted, a, |state| state.sharing = sharing)
+            .await
     }
 
     /// `replaceTranslations`.
@@ -1010,10 +1202,11 @@ impl Writer<'_> {
         let mut a = Assignments::default();
         a.add(
             self.target.column("translations")?,
-            Value::from(translations).to_string(),
+            Value::from(translations.clone()).to_string(),
             "::jsonb",
         )?;
-        self.store(persisted, a).await
+        self.store(persisted, a, |state| state.translations = translations)
+            .await
     }
 
     fn can_update(&self, persisted: &Persisted) -> Result<(), NotPorted> {
@@ -1035,9 +1228,23 @@ impl Writer<'_> {
     }
 
     /// `HibernateIdentifiableObjectStore#update`: the changed columns and who changed them.
-    async fn store(&mut self, persisted: &Persisted, mut a: Assignments) -> Result<(), NotPorted> {
+    async fn store(
+        &mut self,
+        persisted: &Persisted,
+        mut a: Assignments,
+        change: impl FnOnce(&mut ObjectState),
+    ) -> Result<(), NotPorted> {
         let user_id = self.user_id().await?;
-        a.changed(self.target, user_id, now_millis())?;
+        let now = time::now_millis();
+        a.changed(self.target, user_id, now)?;
+        if self.audited {
+            let before = self.state_without_attributes(persisted).await?;
+            let mut after = before.clone();
+            change(&mut after);
+            after.last_updated = Some(time::format_iso_millis(now));
+            after.last_updated_by = Some(self.user.uid.to_string());
+            self.audit = after.differs(&before).then_some(after);
+        }
         self.execute_update(persisted, a).await
     }
 }
@@ -1123,10 +1330,10 @@ impl Assignments {
     }
 }
 
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+/// PostgreSQL's `2027-01-01 06:08:58.84` as the API writes it.
+fn iso_millis(timestamp: &str) -> String {
+    let (seconds, fraction) = timestamp.split_once('.').unwrap_or((timestamp, ""));
+    format!("{}.{fraction:0<3}", seconds.replacen(' ', "T", 1))
 }
 
 #[cfg(test)]
@@ -1240,6 +1447,15 @@ mod tests {
         ] {
             assert_eq!(patch(body), Err(reason), "{body}");
         }
+    }
+
+    #[test]
+    fn database_times() {
+        assert_eq!(iso_millis("2027-01-01 06:08:58"), "2027-01-01T06:08:58.000");
+        assert_eq!(
+            iso_millis("2027-01-01 06:08:58.84"),
+            "2027-01-01T06:08:58.840"
+        );
     }
 
     #[test]
