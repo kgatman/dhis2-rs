@@ -20,7 +20,7 @@ audits of the write are compared as well: the rows in the table `audit` and the 
 
 Scenarios run side by side, so each needs a uid and names of its own.
 
-`ONLY=<text>` runs those with the text in their name.
+`ONLY=<text>` runs those with the text in their type or name.
 
 `warm` lets Java read (and cache) the object and the list before the write.
 """
@@ -265,7 +265,8 @@ def create_editor(types):
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../corpus/writes")
 scenarios = [s for f in sorted(glob.glob(root + "/*.json")) for s in json.load(open(f))
-             if os.environ.get("ONLY", "") in s["name"]]
+             if os.environ.get("ONLY", "") in f"{s['type']}: {s['name']}"]
+assert scenarios, "no scenarios"
 assert len({s["uid"] for s in scenarios}) == len(scenarios), "a uid is used twice"
 copy_objects()
 create_editor({s["type"] for s in scenarios})

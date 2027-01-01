@@ -1855,11 +1855,14 @@ mod tests {
         for WriteType {
             singular,
             primitives,
+            first_position,
             ..
         } in WRITE_TYPES
         {
             let schema = registered::by_singular(singular).unwrap();
             let target = Target::of(schema).unwrap_or_else(|e| panic!("{singular}: {}", e.0));
+            let list = (target.collection.as_ref()).is_some_and(|c| c.index_column.is_some());
+            assert_eq!(list, first_position.is_some(), "{singular}: first position");
             for p in *primitives {
                 assert!(target.fields.iter().any(|f| f.name == *p && f.primitive));
             }
@@ -1951,6 +1954,56 @@ mod tests {
             ),
         ] {
             assert_eq!(patch(body), Err(reason), "{body}");
+        }
+    }
+
+    #[test]
+    fn member_lists() {
+        let set = Target::of(registered::by_singular("dataElementGroupSet").unwrap()).unwrap();
+        let read = |members_json: &str| {
+            let json =
+                format!(r#"{{"name":"a","shortName":"b","dataElementGroups":{members_json}}}"#);
+            members(json.as_bytes())
+                .and_then(|m| payload(&set, &m))
+                .map_err(|e| e.0)
+        };
+        let p = read(r#"[{"id":"Crp0DEGr002","name":"x"},{"id":"Crp0DEGr001"}]"#).unwrap();
+        assert_eq!(p.members, ["Crp0DEGr002", "Crp0DEGr001"]);
+        assert_eq!(p.values["dataDimension"], Stored::Bool(true));
+        assert_eq!(p.values["compulsory"], Stored::Bool(false));
+        for bad in [
+            "null",
+            "{}",
+            "[null]",
+            r#"["Crp0DEGr001"]"#,
+            r#"[{"code":"x"}]"#,
+            r#"[{"id":"x"}]"#,
+            r#"[{"id":"Crp0DEGr001"},{"id":"Crp0DEGr001"}]"#,
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+
+        let patch = |body: &str| {
+            let object =
+                members(br#"{"dataElementGroups":[{"id":"Crp0DEGr001"},{"id":"Crp0DEGr002"}]}"#);
+            patched(&set, object.unwrap(), body.as_bytes())
+                .map(|Members(m)| m[0].1.get().to_string())
+                .map_err(|e| e.0)
+        };
+        assert_eq!(
+            patch(r#"[{"op":"remove-by-id","path":"/dataElementGroups","id":"Crp0DEGr001"}]"#),
+            Ok(r#"[{"id":"Crp0DEGr002"}]"#.into())
+        );
+        assert_eq!(
+            patch(r#"[{"op":"add","path":"/dataElementGroups/-","value":{"id":"Crp0DEGr003"}}]"#),
+            Ok(r#"[{"id":"Crp0DEGr001"},{"id":"Crp0DEGr002"},{"id":"Crp0DEGr003"}]"#.into())
+        );
+        for bad in [
+            r#"[{"op":"replace","path":"/dataElementGroups/-","value":{"id":"Crp0DEGr003"}}]"#,
+            r#"[{"op":"add","path":"/dataElementGroups/0","value":{"id":"Crp0DEGr003"}}]"#,
+            r#"[{"op":"remove-by-id","path":"/name","id":"Crp0DEGr003"}]"#,
+        ] {
+            assert!(patch(bad).is_err(), "{bad}");
         }
     }
 
