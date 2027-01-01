@@ -2841,3 +2841,39 @@ methods = ["PUT"]
 path = "/api/reports/{uid}/translations"
 backend = "rust"
 note = "ReportController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/programIndicators"
+backend = "rust"
+note = "ProgramIndicatorController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/programIndicators/{uid}"
+backend = "rust"
+note = "ProgramIndicatorController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programIndicators/{uid}/sharing"
+backend = "rust"
+note = "ProgramIndicatorController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programIndicators/{uid}/translations"
+backend = "rust"
+note = "ProgramIndicatorController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/programIndicators/{uid}/{property}"
+backend = "rust"
+note = "ProgramIndicatorController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programIndicators/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ProgramIndicatorController#addCollectionItem, #deleteCollectionItem"
