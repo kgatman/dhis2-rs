@@ -162,8 +162,10 @@ def recorded_deletion(uid):
     return json.loads(text) if text else None
 
 
-def seen_by_java(s, uid):
+def seen_by_java(s, uid, made_up=None):
+    """`made_up` gets the ids nobody gave, by name."""
     out = []
+    made_up = [] if made_up is None else made_up
     # the other side of a collection, which Java caches with each element
     inverse = [f"/api/{path}" for path in s.get("inverse", [])]
     for path in (*inverse, f"/api/{s['type']}/{uid}?fields=:owner,access", f"/api/{s['type']}/{uid}",
@@ -183,6 +185,11 @@ def seen_by_java(s, uid):
             # others change the same elements meanwhile
             body = json.dumps(body).count(f'"{uid}"')
         else:
+            for legend_set in (body, *body.get("legendSets", [])):  # a set
+                if "legends" in legend_set:
+                    legend_set["legends"].sort(key=lambda v: (v.get("name", ""), v["id"]))
+                    if s.get("random ids"):
+                        made_up.extend(v["id"] for v in legend_set["legends"] if v["id"] not in made_up)
             # Java makes up their ids; row() has their names
             for combo in (body, *body.get("categoryCombos", [])):
                 if "categoryOptionCombos" in combo:
@@ -243,14 +250,17 @@ def run(s, send):
     if s.get("generated id"):
         generated = json.loads(text)["response"]["uid"]
         assert re.fullmatch("[a-zA-Z][a-zA-Z0-9]{10}", generated), generated
+    # of a constraint's message: ids and times
+    text = re.sub(r"Failing row contains \([^)]*\)", "Failing row contains (…)", text)
     try:
         # Java orders the members of its reports differently after a restart (by reflection)
         text = json.loads(text)
     except ValueError:
         pass
     target = generated or uid
+    made_up = []
     out = {"status": status, "headers": headers, "body": text, "row": row(s, target),
-           "deletion": recorded_deletion(target), "java": seen_by_java(s, target)}
+           "deletion": recorded_deletion(target), "java": seen_by_java(s, target, made_up)}
     if audit_log and others:
         audits(s, target, started, s.get("audited"))
         time.sleep(0.3)
@@ -265,12 +275,17 @@ def run(s, send):
         if status == 404:
             last = None
         out["audits"] = audits(s, target, started, last)
+        if made_up:
+            for entry in out["audits"]["rows"] + out["audits"]["lines"]:
+                entry["data"]["legends"].sort(key=lambda u: made_up.index(u) if u in made_up else -1)
     for other in others:  # a set takes its options with it
         status = request(java, "DELETE", f"/api/{other['type']}/{other['uid']}")[0]
         assert status in (200, 404), (s["name"], other["uid"], status)
     for path, body in s.get("before", []) + s.get("after", []):  # what is no longer in a set
         request(java, "DELETE", f"{path}/{body['id']}")
     out = fresh(json.dumps(out, sort_keys=True, indent=1), prepared, started)
+    for i, made in enumerate(made_up):
+        out = out.replace(made, f"<made up {i}>")
     return out.replace(target, "<uid>") if generated else out
 
 
@@ -354,7 +369,8 @@ def create_attributes():
             ("Crp0Attr097", "TEXT", False, "dataElement", "--------"),
             ("Crp0Attr098", "TEXT", False, "option", "--------"),
             ("Crp0Attr099", "TEXT", False, "optionSet", "--------"),
-            ("Crp0Attr090", "TEXT", False, "category", "--------")):
+            ("Crp0Attr090", "TEXT", False, "category", "--------"),
+            ("Crp0Attr089", "TEXT", False, "legendSet", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,
             f"{of}Attribute": True, "sharing": {"public": public}})
