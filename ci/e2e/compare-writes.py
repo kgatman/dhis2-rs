@@ -240,7 +240,8 @@ def run(s, send):
     for statement in s.get("sql afterwards", []):  # of a run that was interrupted
         sql(statement)
     delete_users()
-    request(java, "DELETE", f"/api/{s['type']}/{uid}")
+    if request(java, "DELETE", f"/api/{s['type']}/{uid}")[0] == 200:  # so is this
+        sql(f"delete from deletedobject where uid = '{uid}'")
     # objects around it, which the write may change too
     others = s.get("others", [])
     for other in others:
