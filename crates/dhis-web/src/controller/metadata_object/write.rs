@@ -517,6 +517,55 @@ struct Payload {
     translations: Vec<Value>,
     /// The uids in the collection.
     members: Vec<String>,
+    attribute_values: AttributeValues,
+}
+
+/// Values by the uid of the attribute (`LazyAttributeValues` sorts them so).
+type AttributeValues = BTreeMap<String, String>;
+
+/// `AttributeValuesDeserializer`, for texts that are not empty. (Java audits empty ones, but does
+/// not store them.)
+fn attribute_values(raw: &RawValue) -> Result<AttributeValues, NotPorted> {
+    let bad = NotPorted("payload: attribute values");
+    let v: Vec<BTreeMap<String, Value>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    let mut out = AttributeValues::new();
+    for item in v {
+        let uid = (item.get("attribute"))
+            .and_then(|a| a.get("id")?.as_str())
+            .filter(|uid| is_valid_uid(uid));
+        let value = (item.get("value").and_then(Value::as_str))
+            .filter(|v| !v.is_empty() && !v.chars().any(char::is_control));
+        let (Some(uid), Some(value)) = (uid, value) else {
+            return Err(bad);
+        };
+        if out.insert(uid.into(), value.into()).is_some() {
+            return Err(bad);
+        }
+    }
+    Ok(out)
+}
+
+/// `LazyAttributeValues#toObjectJson`.
+fn attribute_values_json(values: &AttributeValues) -> String {
+    let members: Vec<String> = (values.iter())
+        .map(|(uid, v)| format!(r#""{uid}":{{"value":{}}}"#, json::string_literal(v)))
+        .collect();
+    format!("{{{}}}", members.join(","))
+}
+
+/// `DefaultAttributeValidator`, as far as it says yes.
+fn is_valid_attribute_value(value_type: &str, value: &str) -> bool {
+    let whole = || value.parse().ok().filter(|n: &i32| n.to_string() == value);
+    match value_type {
+        "TEXT" | "LONG_TEXT" | "MULTI_TEXT" | "LETTER" | "URL" => true,
+        "BOOLEAN" => value == "true" || value == "false",
+        "TRUE_ONLY" => value == "true",
+        "INTEGER" => whole().is_some(),
+        "INTEGER_POSITIVE" => whole().is_some_and(|n| n > 0),
+        "INTEGER_NEGATIVE" => whole().is_some_and(|n| n < 0),
+        "INTEGER_ZERO_OR_POSITIVE" => whole().is_some_and(|n| n >= 0),
+        _ => false,
+    }
 }
 
 /// `EmptyStringToNullStdDeserializer`, for JSON strings and `null` only.
@@ -719,6 +768,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
             .filter(|n| {
                 target.fields.iter().any(|f| f.name == *n)
                     || ["sharing", "translations"].contains(n)
+                    || *n == "attributeValues" && target.has(n)
                     || members == Some(n)
             })
             .ok_or(NotPorted("patch: path"))?;
@@ -791,7 +841,12 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             "createdBy" | "lastUpdatedBy" => ignored_reference(raw)?,
             "sharing" => out.sharing = sharing(raw)?,
             "translations" => out.translations = translations(raw, true)?,
-            "attributeValues" if is_null || raw.get().replace(char::is_whitespace, "") == "[]" => {}
+            "attributeValues" if is_null || raw.get().replace(char::is_whitespace, "") == "[]" => {
+                out.attribute_values.clear();
+            }
+            "attributeValues" if target.has("attributeValues") => {
+                out.attribute_values = attribute_values(raw)?;
+            }
             "attributeValues" => return Err(NotPorted("payload: attribute values")),
             "user" if is_null => {}
             "user" => return Err(NotPorted("payload: user")),
@@ -1039,12 +1094,9 @@ async fn write(
             match (operation, given) {
                 (_, Some(p)) => w.update(&persisted, p, false).await?,
                 (Operation::Patch, _) => {
-                    let (object, attribute_values) = w.members(&persisted).await?;
-                    if attribute_values == Some(true) {
-                        return Err(NotPorted("patch: object with attribute values"));
-                    }
+                    let (object, without_attribute_values) = w.members(&persisted).await?;
                     // Java loads null as empty, and audits that as a change of its own
-                    if attribute_values.is_none() && w.audited {
+                    if without_attribute_values && w.audited {
                         return Err(NotPorted("metadata audit: attribute values"));
                     }
                     let p = payload(&target, &patched(&target, object, body)?)?;
@@ -1060,21 +1112,22 @@ async fn write(
     let changed_members = std::mem::take(&mut w.changed_members);
     let audited = std::mem::take(&mut w.audits);
     let mut audits = Vec::new();
-    for (audit_type, state, code) in &audited {
-        let sinks = if *audit_type == operation.audit_type() {
+    for entry in &audited {
+        let sinks = if entry.audit_type == operation.audit_type() {
             &sinks
         } else {
             &update_sinks
         };
         let Some(sinks) = sinks else { continue };
         let audit = Audit {
-            audit_type: *audit_type,
+            audit_type: entry.audit_type,
             created_by: &identity.username,
             klass: &schema.klass,
             uid: &uid,
-            code: code.as_deref(),
+            code: entry.code.as_deref(),
             attributes: target.write_type.audit_attributes,
-            data: state.audit_data(&target, &uid),
+            attribute_values: &entry.attribute_values,
+            data: entry.state.audit_data(&target, &uid),
         };
         audit.insert(sinks, &mut tx).await.map_err(db)?;
         audits.push((audit, sinks));
@@ -1150,8 +1203,8 @@ struct ObjectState {
     translations: Vec<Value>,
     /// `None` when Java does not load them for the operation.
     members: Option<Vec<String>>,
-    /// Whether it has attribute values, or null in their place; what is written never has.
-    attribute_values: bool,
+    /// `None`: null in the database, which is a change for every update.
+    attribute_values: Option<AttributeValues>,
     created: Option<String>,
     created_by: Option<String>,
     last_updated: Option<String>,
@@ -1165,7 +1218,12 @@ impl ObjectState {
         self.values != other.values
             || sharing_json(&self.sharing) != sharing_json(&other.sharing)
             || self.translations != other.translations
-            || self.attribute_values != other.attribute_values
+            || self.attributes() != other.attributes()
+    }
+
+    /// Which attributes have a value. Hibernate does not see that a value itself has changed.
+    fn attributes(&self) -> Option<Vec<&String>> {
+        (self.attribute_values.as_ref()).map(|values| values.keys().collect())
     }
 
     fn code(&self) -> Option<&str> {
@@ -1185,7 +1243,11 @@ impl ObjectState {
             ),
         ]);
         if target.has("attributeValues") {
-            data.insert("attributeValues".into(), "[]".into());
+            // Java writes the values of this one as empty objects
+            let values: Vec<String> = (self.attribute_values.iter().flatten())
+                .map(|(uid, _)| format!(r#"{{"{uid}":{{}}}}"#))
+                .collect();
+            data.insert("attributeValues".into(), format!("[{}]", values.join(",")));
         }
         if target.has("sharing") {
             data.insert("sharing".into(), sharing_json(&self.sharing).to_string());
@@ -1222,6 +1284,28 @@ impl ObjectState {
     }
 }
 
+/// An audit to write.
+struct Entry {
+    audit_type: AuditType,
+    state: ObjectState,
+    /// Taken from the object itself, as it is in the end, not from the state.
+    code: Option<String>,
+    attribute_values: String,
+}
+
+impl Entry {
+    fn new(audit_type: AuditType, state: ObjectState, object: &ObjectState) -> Self {
+        Self {
+            audit_type,
+            code: object.code().map(str::to_string),
+            attribute_values: attribute_values_json(
+                object.attribute_values.as_ref().unwrap_or(&BTreeMap::new()),
+            ),
+            state,
+        }
+    }
+}
+
 /// One write: its transaction, the type and the current user.
 struct Writer<'a> {
     tx: &'a mut PgConnection,
@@ -1229,16 +1313,16 @@ struct Writer<'a> {
     user: &'a dhis_acl::User<'a>,
     /// Whether what is written has to be audited.
     audited: bool,
-    /// What to audit, in this order: the state and the object's code at the end.
-    audits: Vec<(AuditType, ObjectState, Option<String>)>,
+    /// What to audit, in this order.
+    audits: Vec<Entry>,
     /// The ids of the elements added to or taken from the collection.
     changed_members: Vec<i64>,
 }
 
 impl Writer<'_> {
     fn audit(&mut self, audit_type: AuditType, state: ObjectState) {
-        let code = state.code().map(str::to_string);
-        self.audits.push((audit_type, state, code));
+        let object = state.clone();
+        self.audits.push(Entry::new(audit_type, state, &object));
     }
 
     /// `getEntity`: the object, if the user can read it; locked until the transaction ends.
@@ -1346,9 +1430,9 @@ impl Writer<'_> {
         Ok(sharing)
     }
 
-    /// The current user's database id, unless an attribute is mandatory for the type
-    /// (`MandatoryAttributesCheck`; the payload has no attribute values).
-    async fn prepare_write(&mut self) -> Result<i64, NotPorted> {
+    /// The current user's database id, if the attribute values are what the attributes of the type
+    /// ask for (`MandatoryAttributesCheck`, `UniqueAttributesCheck`, `MetadataAttributeCheck`).
+    async fn prepare_write(&mut self, values: &AttributeValues) -> Result<i64, NotPorted> {
         if !self.target.has("attributeValues") {
             return self.user_id().await;
         }
@@ -1360,32 +1444,50 @@ impl Writer<'_> {
             .find(|t| upper(t) == upper(&self.target.schema.singular))
             .ok_or(NotPorted("attribute types"))?;
         let sql = format!(
-            "select (select userinfoid from userinfo where uid = $1), \
-         exists(select 1 from attribute a where a.mandatory and {})",
+            "select a.uid, a.valuetype, a.mandatory, coalesce(a.isunique, false), a.sharing::text \
+             from attribute a \
+             where {} and (a.mandatory or a.uid = any($1))",
             flag(constant)?
         );
-        let (id, mandatory): (Option<i64>, bool) = sqlx::query_as(AssertSqlSafe(sql))
-            .bind(self.user.uid)
-            .fetch_one(&mut *self.tx)
-            .await
-            .map_err(db)?;
-        if mandatory {
-            return Err(NotPorted("mandatory attribute"));
+        let uids: Vec<&str> = values.keys().map(String::as_str).collect();
+        let attributes: Vec<(String, String, bool, bool, Option<String>)> =
+            sqlx::query_as(AssertSqlSafe(sql))
+                .bind(&uids)
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(db)?;
+        let schema = registered::by_klass(ATTRIBUTE).ok_or(NotPorted("attribute types"))?;
+        let mut known = 0;
+        for (uid, value_type, mandatory, unique, sharing) in attributes {
+            let sharing = acl_sharing(sharing.as_deref()).ok_or(NotPorted("sharing"))?;
+            match values.get(&uid) {
+                None if mandatory => return Err(NotPorted("mandatory attribute")),
+                None => {}
+                Some(_) if !dhis_acl::can_read(self.user, schema, &sharing) => {
+                    return Err(NotPorted("unreadable attribute"));
+                }
+                Some(_) if unique => return Err(NotPorted("unique attribute")),
+                Some(v) if is_valid_attribute_value(&value_type, v) => known += 1,
+                Some(_) => return Err(NotPorted("attribute value")),
+            }
         }
-        id.ok_or(NotPorted("current user not found"))
+        if known != values.len() {
+            return Err(NotPorted("attribute of another type"));
+        }
+        self.user_id().await
     }
 
     /// `handleCreates` with `IdentifiableObjectBundleHook#preCreate`.
-    async fn insert(&mut self, payload: Payload) -> Result<(i64, String), NotPorted> {
+    async fn insert(&mut self, mut payload: Payload) -> Result<(i64, String), NotPorted> {
         if !dhis_acl::can_create(self.user, self.target.schema) {
             return Err(NotPorted("not allowed"));
         }
-        let uid = payload.uid.unwrap_or_else(generate_uid);
+        let uid = payload.uid.take().unwrap_or_else(generate_uid);
         if !is_valid_uid(&uid) {
             return Err(NotPorted("payload: id"));
         }
-        let user_id = self.prepare_write().await?;
-        let mut sharing = self.new_sharing(payload.sharing, None).await?;
+        let user_id = self.prepare_write(&payload.attribute_values).await?;
+        let mut sharing = self.new_sharing(payload.sharing.take(), None).await?;
         if self.target.has("sharing") {
             sharing
                 .owner
@@ -1399,7 +1501,7 @@ impl Writer<'_> {
                 sharing: sharing.clone(),
                 translations: Vec::new(),
                 members: Some(payload.members.clone()),
-                attribute_values: false,
+                attribute_values: Some(payload.attribute_values.clone()),
                 created: Some(created.clone()),
                 created_by: (self.target.has("createdBy")).then(|| self.user.uid.to_string()),
                 last_updated: Some(time::format_iso_millis(now)),
@@ -1408,16 +1510,10 @@ impl Writer<'_> {
             self.audit(AuditType::Create, state);
         }
         // the controller clears the translations of a new object
+        payload.translations.clear();
         let references = self.reference_ids(&payload.values).await?;
-        let mut a = Assignments::payload(
-            self.target,
-            user_id,
-            now,
-            &sharing,
-            &[],
-            payload.values,
-            &references,
-        )?;
+        let mut a =
+            Assignments::payload(self.target, user_id, now, &sharing, &payload, &references)?;
         a.add(self.target.column("uid")?, uid.clone(), "")?;
         a.add(self.target.column("created")?, created, "::timestamp")?;
         if let Some(column) = self.target.optional_column("createdBy") {
@@ -1446,13 +1542,13 @@ impl Writer<'_> {
     async fn update(
         &mut self,
         persisted: &Persisted,
-        payload: Payload,
+        mut payload: Payload,
         patch: bool,
     ) -> Result<(), NotPorted> {
         self.can_update(persisted)?;
-        let user_id = self.prepare_write().await?;
+        let user_id = self.prepare_write(&payload.attribute_values).await?;
         let sharing = self
-            .new_sharing(payload.sharing, persisted.creator.as_deref())
+            .new_sharing(payload.sharing.take(), persisted.creator.as_deref())
             .await?;
         let now = time::now_millis();
         if self.audited {
@@ -1462,7 +1558,7 @@ impl Writer<'_> {
                 sharing: sharing.clone(),
                 translations: payload.translations.clone(),
                 members: Some(payload.members.clone()),
-                attribute_values: false,
+                attribute_values: Some(payload.attribute_values.clone()),
                 created: if patch {
                     before.created.clone()
                 } else {
@@ -1484,23 +1580,15 @@ impl Writer<'_> {
                 // `resetNonOwnerProperties`, saved with the values from before; the members are
                 // the new ones already
                 before.members.clone_from(&after.members);
-                let code = after.code().map(str::to_string);
-                self.audits.push((AuditType::Update, before, code));
+                self.audits
+                    .push(Entry::new(AuditType::Update, before, &after));
             }
             if changed {
                 self.audit(AuditType::Update, after);
             }
         }
         let references = self.reference_ids(&payload.values).await?;
-        let a = Assignments::payload(
-            self.target,
-            user_id,
-            now,
-            &sharing,
-            &payload.translations,
-            payload.values,
-            &references,
-        )?;
+        let a = Assignments::payload(self.target, user_id, now, &sharing, &payload, &references)?;
         self.execute_update(persisted, a).await?;
         self.set_members(persisted.id, &payload.members).await
     }
@@ -1660,7 +1748,7 @@ impl Writer<'_> {
         // The deletion handlers also update each member; those of the sets this object is in have
         // foreign keys.
         let audited = match self.audited {
-            true => Some(self.state_without_attributes(persisted).await?),
+            true => Some(self.state_with_attributes(persisted).await?),
             false => None,
         };
         if let Some(c) = &self.target.collection {
@@ -1699,9 +1787,22 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// The stored state, unless there is null in the place of the attribute values, which Java
+    /// audits as a change of its own.
+    async fn state_with_attributes(
+        &mut self,
+        persisted: &Persisted,
+    ) -> Result<ObjectState, NotPorted> {
+        let state = self.state(persisted).await?;
+        if state.attribute_values.is_none() {
+            return Err(NotPorted("metadata audit: attribute values"));
+        }
+        Ok(state)
+    }
+
     /// The stored state.
     async fn state(&mut self, persisted: &Persisted) -> Result<ObjectState, NotPorted> {
-        let (object, attribute_values) = self.members(persisted).await?;
+        let (object, without_attribute_values) = self.members(persisted).await?;
         // read from a payload it would be null
         if object.0.iter().any(|(_, v)| v.get() == r#""""#) {
             return Err(NotPorted("metadata audit: empty string stored"));
@@ -1727,7 +1828,7 @@ impl Writer<'_> {
             sharing: persisted.sharing.clone(),
             translations: stored.translations,
             members: Some(stored.members),
-            attribute_values: attribute_values != Some(false),
+            attribute_values: (!without_attribute_values).then_some(stored.attribute_values),
             created: created.as_deref().map(iso_millis),
             created_by: persisted.creator.clone(),
             last_updated: last_updated.as_deref().map(iso_millis),
@@ -1735,25 +1836,10 @@ impl Writer<'_> {
         })
     }
 
-    /// The stored state, for an audit that would have to show attribute values.
-    async fn state_without_attributes(
-        &mut self,
-        persisted: &Persisted,
-    ) -> Result<ObjectState, NotPorted> {
-        let state = self.state(persisted).await?;
-        if state.attribute_values {
-            return Err(NotPorted("metadata audit: attribute values"));
-        }
-        Ok(state)
-    }
-
     /// The object as the JSON `JsonPatchManager` applies a patch to, without what an update
     /// keeps anyway; and whether it has attribute values
     /// (`None` where the column is null).
-    async fn members(
-        &mut self,
-        persisted: &Persisted,
-    ) -> Result<(Members, Option<bool>), NotPorted> {
+    async fn members(&mut self, persisted: &Persisted) -> Result<(Members, bool), NotPorted> {
         let mut columns: Vec<(&str, &str)> = (self.target.fields.iter())
             .map(|f| (f.name, f.column))
             .collect();
@@ -1787,20 +1873,27 @@ impl Writer<'_> {
                 self.target.id_column
             ));
         }
+        let attribute_values = self.target.optional_column("attributeValues");
+        if let Some(column) = attribute_values {
+            object.push_str(&format!(
+                ", 'attributeValues', (select coalesce(json_agg(json_build_object(\
+                 'attribute', json_build_object('id', v.key), 'value', v.value -> 'value')), '[]') \
+                 from jsonb_each(e.{column}) v)"
+            ));
+        }
         let sql = format!(
             "select json_build_object({})::text, {} from {} e where e.{} = $1",
             object,
-            (self.target.optional_column("attributeValues"))
-                .map_or("false".into(), |column| format!("e.{column} <> '{{}}'")),
+            attribute_values.map_or("false".into(), |column| format!("e.{column} is null")),
             self.target.table,
             self.target.id_column
         );
-        let (text, attribute_values): (String, Option<bool>) = sqlx::query_as(AssertSqlSafe(sql))
+        let (text, without_attribute_values): (String, bool) = sqlx::query_as(AssertSqlSafe(sql))
             .bind(persisted.id)
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db)?;
-        Ok((members(text.as_bytes())?, attribute_values))
+        Ok((members(text.as_bytes())?, without_attribute_values))
     }
 
     /// `setSharing`/`DefaultSharingService#saveSharing`.
@@ -1893,7 +1986,7 @@ impl Writer<'_> {
         let now = time::now_millis();
         a.changed(self.target, user_id, now)?;
         if self.audited {
-            let before = self.state_without_attributes(persisted).await?;
+            let before = self.state_with_attributes(persisted).await?;
             let mut after = before.clone();
             change(&mut after);
             let changed = after.differs(&before);
@@ -1964,13 +2057,12 @@ impl Assignments {
         user_id: i64,
         now: i64,
         sharing: &dhis_acl::Sharing,
-        translations: &[Value],
-        values: BTreeMap<&'static str, Stored>,
+        payload: &Payload,
         references: &BTreeMap<&'static str, i64>,
     ) -> Result<Self, NotPorted> {
         let mut a = Self::default();
         for f in &target.fields {
-            match values.get(f.name) {
+            match payload.values.get(f.name) {
                 Some(Stored::Double(n)) => a.add(f.column, *n, "")?,
                 Some(Stored::Int(n)) => a.add(f.column, *n, "")?,
                 Some(Stored::Bool(b)) => a.add(f.column, *b, "")?,
@@ -1990,11 +2082,15 @@ impl Assignments {
         }
         a.add(
             target.column("translations")?,
-            Value::from(translations.to_vec()).to_string(),
+            Value::from(payload.translations.clone()).to_string(),
             "::jsonb",
         )?;
         if let Some(column) = target.optional_column("attributeValues") {
-            a.add(column, "{}", "::jsonb")?;
+            a.add(
+                column,
+                attribute_values_json(&payload.attribute_values),
+                "::jsonb",
+            )?;
         }
         Ok(a)
     }
@@ -2175,6 +2271,57 @@ mod tests {
         ] {
             assert!(patch(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn attribute_values_of_a_payload() {
+        let read = |values: &str| {
+            let raw = RawValue::from_string(values.into()).unwrap();
+            attribute_values(&raw).map(|v| attribute_values_json(&v))
+        };
+        let given = r#"[{"value":"b \"","attribute":{"id":"Crp0Attr002","name":"x"}},
+            {"attribute":{"id":"Crp0Attr001"},"value":"7"}]"#;
+        let stored = r#"{"Crp0Attr001":{"value":"7"},"Crp0Attr002":{"value":"b \""}}"#;
+        assert_eq!(read(given).ok().as_deref(), Some(stored));
+        for bad in [
+            r#"{}"#,
+            r#"[{"attribute":{"id":"Crp0Attr001"}}]"#,
+            r#"[{"attribute":{"id":"Crp0Attr001"},"value":""}]"#,
+            r#"[{"attribute":{"id":"Crp0Attr001"},"value":7}]"#,
+            r#"[{"attribute":{"code":"x"},"value":"7"}]"#,
+            r#"[{"attribute":{"id":"Crp0Attr001"},"value":"1"},
+                {"attribute":{"id":"Crp0Attr001"},"value":"1"}]"#,
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn attribute_value_types() {
+        for (value_type, yes, no) in [
+            ("TEXT", "a", None),
+            ("INTEGER", "-5", Some("05")),
+            ("INTEGER", "0", Some("-0")),
+            ("INTEGER_POSITIVE", "5", Some("0")),
+            ("INTEGER_NEGATIVE", "-5", Some("5")),
+            ("INTEGER_ZERO_OR_POSITIVE", "0", Some("+1")),
+            ("INTEGER", "2147483647", Some("2147483648")),
+            ("BOOLEAN", "false", Some("False")),
+            ("TRUE_ONLY", "true", Some("false")),
+        ] {
+            assert!(
+                is_valid_attribute_value(value_type, yes),
+                "{value_type} {yes}"
+            );
+            if let Some(no) = no {
+                assert!(
+                    !is_valid_attribute_value(value_type, no),
+                    "{value_type} {no}"
+                );
+            }
+        }
+        assert!(!is_valid_attribute_value("DATE", "2020-01-01"));
+        assert!(!is_valid_attribute_value("GEOJSON", "{}"));
     }
 
     #[test]

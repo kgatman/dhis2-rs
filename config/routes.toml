@@ -2285,10 +2285,10 @@ backend = "rust"
 note = "OrganisationUnitGroupSetController#postJsonObject"
 
 [[route]]
-methods = ["PUT", "PATCH"]
+methods = ["PUT", "PATCH", "DELETE"]
 path = "/api/organisationUnitGroupSets/{uid}"
 backend = "rust"
-note = "OrganisationUnitGroupSetController#putJsonObject, #patchObject"
+note = "OrganisationUnitGroupSetController#putJsonObject, #patchObject, #deleteObject"
 
 [[route]]
 methods = ["PUT"]

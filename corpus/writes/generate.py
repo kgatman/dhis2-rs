@@ -21,7 +21,9 @@ class Type:
 
     def __init__(self, name, table, prefix, values, others, invalid=(), zero=(), has=(), members=None, inverse=None, handler=False, boxed=(),
                  free=False, shared_members=True, id_column=None, never_deleted=False,
-                 by_turns=False, editor_without=(), random_ids=False):
+                 by_turns=False, editor_without=(), random_ids=False, attribute=None):
+        # attribute: the uid of a private one for texts of this type
+        self.attribute = attribute
         # by_turns: an element can be in one object only; editor_without: properties corpuseditor cannot
         # use; random_ids: Java makes up the uid of an element without one
         self.by_turns, self.editor_without, self.random_ids = by_turns, editor_without, random_ids
@@ -126,7 +128,44 @@ class Type:
         add("delete as corpusbasic", "DELETE", user="corpusbasic", by="java")
         if self.members:
             self.build_members()
+        if self.attribute:
+            self.build_attributes()
         return self.scenarios
+
+    def build_attributes(self):
+        add = self.add
+        of = lambda **values: {"attributeValues": [{"value": v, "attribute": {"id": k}} for k, v in values.items()]}
+        a = self.attribute
+        one, other = of(**{a: "ä \"q\" <b>/\\"}), of(**{a: "other"})
+        add("create with an attribute value", "POST", one)
+        add("create with an attribute value and more about the attribute", "POST",
+            {"attributeValues": [{"attribute": {"id": a, "name": "x"}, "value": "y", "created": "2020-01-01"}]})
+        add("create with an empty attribute value", "POST", of(**{a: ""}), by="java")
+        add("create with a numeric attribute value", "POST", of(**{a: 7}), by="java")
+        add("create with an unknown attribute", "POST", of(Crp0Nosuch1="x"), by="java")
+        add("create with an attribute of another type", "POST", of(Crp0Attr003="x"), by="java")
+        add("create with a private attribute", "POST", one, user="corpuseditor", by="java")
+        add("replace: an attribute value", "PUT", one)
+        add("replace: another attribute value", "PUT", other, one)
+        add("replace: the same attribute value", "PUT", one, one)
+        add("replace: no attribute value", "PUT", None, one)
+        add("patch something else, with an attribute value", "PATCH", [put("name", f"Patched {self.uid()}")], one)
+        add("patch nothing, with an attribute value", "PATCH", [], one)
+        add("patch: an attribute value", "PATCH", [put("attributeValues", other["attributeValues"])], one)
+        add("patch: remove the attribute values", "PATCH", [{"op": "remove", "path": "/attributeValues"}], one)
+        add("set the sharing, with an attribute value", "PUT", {"public": "r-------"}, one, sub="/sharing")
+        add("set the translations, with an attribute value", "PUT", {"translations": TRANSLATIONS}, one,
+            sub="/translations")
+        deletes = "java" if self.never_deleted else "rust"
+        add("delete with an attribute value", "DELETE", None, one, by=deletes)
+        add("delete with an attribute value as another user", "DELETE", None, one, user="corpussuper", by=deletes)
+        if self.name == "indicatorGroups":
+            add("create with several attribute values", "POST",
+                of(Crp0Attr093="true", **{a: "text"}, Crp0Attr092="12"))
+            add("create with a unique attribute value", "POST", of(Crp0Attr091="only one"), by="java")
+            add("create with a date", "POST", of(Crp0Attr094="2020-02-03"), by="java")
+            for uid, value in (("092", "0"), ("092", "01"), ("092", "+1"), ("092", "3000000000"), ("093", "True")):
+                add(f"create with {value} for attribute {uid}", "POST", of(**{f"Crp0Attr{uid}": value}), by="java")
 
     def build_members(self):
         add, (name, _, _, (a, b, c)) = self.add, self.members
@@ -177,7 +216,7 @@ TYPES = [
          {"factor": -2147483648, "number": False}, zero=("factor", "number"),
          invalid=(("factor", 2147483648), ("factor", 1.5), ("factor", "7"), ("number", "true"), ("number", 1))),
     Type("indicatorGroups", "indicatorgroup", "CrpWrInG", {"description": "about"}, {"description": "else"},
-         handler=True, has=("sharing", "attributes"), inverse=("indicators", "indicatorGroups"),
+         handler=True, attribute="Crp0Attr004", has=("sharing", "attributes"), inverse=("indicators", "indicatorGroups"),
          members=("indicators", ["indicatorgroupmembers", "indicatorgroupid", "indicatorid"], "members",
                   ("Crp0Ind0000", "Crp0Ind0001", "Crp0Ind0002"))),
     Type("dataElementGroups", "dataelementgroup", "CrpWrDEG", {"description": "about"}, {"description": "else"},
@@ -202,7 +241,7 @@ TYPES = [
                   "members", ("Crp0InGr003", "Crp0InGr001", "Crp0InGr002"))),
     Type("dataElementGroupSets", "dataelementgroupset", "CrpWrDGS", {"description": "about", "dataDimension": True},
          {"description": "else", "compulsory": True, "dataDimension": False}, boxed=("compulsory",), zero=("compulsory", "dataDimension"),
-         has=("sharing", "attributes", "shortName"), inverse=("dataElementGroups", "groupSets"),
+         attribute="Crp0Attr004", has=("sharing", "attributes", "shortName"), inverse=("dataElementGroups", "groupSets"),
          members=("dataElementGroups", ["dataelementgroupsetmembers", "dataelementgroupsetid", "dataelementgroupid", "sort_order"],
                   "members", ("Crp0DEGr009", "Crp0DEGr001", "Crp0DEGr002"))),
     Type("optionGroups", "optiongroup", "CrpWrOpG", {"description": "about", "optionSet": {"id": "Crp0OSet001"}},
@@ -222,13 +261,13 @@ TYPES = [
          {"description": "about", "dataDimensionType": "DISAGGREGATION"},
          {"description": "else", "dataDimensionType": "ATTRIBUTE"},
          invalid=(("dataDimensionType", "NOSUCH"), ("dataDimensionType", None), ("dataDimensionType", 1)),
-         has=("sharing", "attributes", "shortName"), inverse=("categoryOptions", "categoryOptionGroups"),
+         attribute="Crp0Attr004", has=("sharing", "attributes", "shortName"), inverse=("categoryOptions", "categoryOptionGroups"),
          members=("categoryOptions", ["categoryoptiongroupmembers", "categoryoptiongroupid", "categoryoptionid"], "members",
                   ("Crp0COpt000", "Crp0COpt001", "Crp0COpt002"))),
     Type("categoryOptionGroupSets", "categoryoptiongroupset", "CrpWrCGS",
          {"description": "about", "dataDimension": True, "dataDimensionType": "DISAGGREGATION"},
          {"description": "else", "dataDimension": False, "dataDimensionType": "ATTRIBUTE"}, zero=("dataDimension",),
-         has=("sharing", "attributes", "shortName"), inverse=("categoryOptionGroups", "groupSets"),
+         attribute="Crp0Attr004", has=("sharing", "attributes", "shortName"), inverse=("categoryOptionGroups", "groupSets"),
          members=("categoryOptionGroups", ["categoryoptiongroupsetmembers", "categoryoptiongroupsetid",
                                            "categoryoptiongroupid", "sort_order"], "members",
                   ("Crp0COGr003", "Crp0COGr001", "Crp0COGr002"))),
@@ -241,7 +280,7 @@ TYPES = [
     Type("organisationUnitGroupSets", "orgunitgroupset", "CrpWrUGS", {"description": "about", "compulsory": True},
          {"description": "else", "dataDimension": False, "includeSubhierarchyInAnalytics": True},
          zero=("compulsory", "dataDimension", "includeSubhierarchyInAnalytics"), never_deleted=True,
-         has=("sharing", "attributes", "shortName"), inverse=("organisationUnitGroups", "groupSets"),
+         attribute="Crp0Attr004", has=("sharing", "attributes", "shortName"), inverse=("organisationUnitGroups", "groupSets"),
          members=("organisationUnitGroups", ["orgunitgroupsetmembers", "orgunitgroupsetid", "orgunitgroupid"],
                   "organisationUnitGroups", ("Crp0OUGr001", "Crp0OUGr009", "Crp0OUGr002"))),
 ]

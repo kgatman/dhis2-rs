@@ -87,6 +87,8 @@ pub struct Audit<'a> {
     pub code: Option<&'a str>,
     /// The fields with `@AuditAttribute`, besides `uid`.
     pub attributes: &'a [&'a str],
+    /// `LazyAttributeValues#toObjectJson`.
+    pub attribute_values: &'a str,
     /// By field name, as JSON.
     pub data: BTreeMap<String, String>,
 }
@@ -99,7 +101,10 @@ impl Audit<'_> {
         }
         let mut members = BTreeMap::from([("uid".to_string(), json::string_literal(self.uid))]);
         if self.attributes.contains(&"attributeValues") {
-            members.insert("attributeValues".into(), r#""{}""#.into());
+            members.insert(
+                "attributeValues".into(),
+                json::string_literal(self.attribute_values),
+            );
         }
         if let Some(code) = self.code.filter(|_| self.attributes.contains(&"code")) {
             members.insert("code".into(), json::string_literal(code));
@@ -237,6 +242,7 @@ mod tests {
             uid: "AudMeas0001",
             code: Some("AC"),
             attributes: &["code", "attributeValues"],
+            attribute_values: "{}",
             data: BTreeMap::from([
                 ("name".into(), r#""a""#.into()),
                 ("value".into(), "1.0E20".into()),

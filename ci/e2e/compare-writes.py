@@ -262,6 +262,16 @@ def copy_objects():
         assert status == 201 or status == 409 and "E5000" in text, (status, text)
 
 
+def create_attributes():
+    """Of indicator groups, by value type."""
+    for uid, value_type, unique in (("Crp0Attr091", "TEXT", True), ("Crp0Attr092", "INTEGER_POSITIVE", False),
+                                    ("Crp0Attr093", "BOOLEAN", False), ("Crp0Attr094", "DATE", False)):
+        status, _, text = request(java, "POST", "/api/attributes", {
+            "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,
+            "indicatorGroupAttribute": True})
+        assert status == 201 or status == 409 and "E5000" in text, (status, text)
+
+
 def create_editor(types):
     """`corpuseditor`, who may create and delete the types but is no superuser."""
     authorities = set()
@@ -285,6 +295,7 @@ scenarios = [s for f in sorted(glob.glob(root + "/*.json")) for s in json.load(o
 assert scenarios, "no scenarios"
 assert len({s["uid"] for s in scenarios}) == len(scenarios), "a uid is used twice"
 copy_objects()
+create_attributes()
 create_editor({s["type"] for s in scenarios})
 failed = 0
 with ThreadPoolExecutor(12) as pool:
