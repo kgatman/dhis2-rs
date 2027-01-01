@@ -1965,3 +1965,27 @@ methods = ["PUT"]
 path = "/api/constants/{uid}/translations"
 backend = "rust"
 note = "ConstantController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/indicatorTypes"
+backend = "rust"
+note = "IndicatorTypeController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/indicatorTypes/{uid}"
+backend = "rust"
+note = "IndicatorTypeController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/indicatorTypes/{uid}/sharing"
+backend = "rust"
+note = "IndicatorTypeController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/indicatorTypes/{uid}/translations"
+backend = "rust"
+note = "IndicatorTypeController#replaceTranslations"

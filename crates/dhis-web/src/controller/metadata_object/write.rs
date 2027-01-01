@@ -28,7 +28,10 @@ use crate::metadata_audit::{Audit, AuditType, Sinks};
 /// The types Rust writes: no import hook, no deletion handler and no property beyond the kinds in
 /// [`Column`]. With each, the properties that are primitives in Java: absent or `null` in the
 /// payload they are 0, not missing.
-pub const WRITE_TYPES: &[(&str, &[&str])] = &[("constant", &["value"])];
+pub const WRITE_TYPES: &[(&str, &[&str])] = &[
+    ("constant", &["value"]),
+    ("indicatorType", &["factor", "number"]),
+];
 
 /// What a request asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +117,20 @@ pub fn is_write_path(normalized_path: &str) -> bool {
 enum Column {
     Text,
     Double,
+    Int,
+    Bool,
+}
+
+impl Column {
+    /// What a primitive is when nothing is said about it.
+    fn zero(self) -> Stored {
+        match self {
+            Column::Text => Stored::Text(None),
+            Column::Double => Stored::Double(0.0),
+            Column::Int => Stored::Int(0),
+            Column::Bool => Stored::Bool(false),
+        }
+    }
 }
 
 /// A property of [`WRITE_TYPES`] with a column of its own.
@@ -170,6 +187,8 @@ impl Target {
             let kind = match p.klass.as_deref() {
                 Some("java.lang.String") => Column::Text,
                 Some("java.lang.Double") => Column::Double,
+                Some("java.lang.Integer") => Column::Int,
+                Some("java.lang.Boolean") => Column::Bool,
                 _ => return Err(NotPorted("property type")),
             };
             let (Some(column), true, true) = (column, p.owner, p.simple && p.writable) else {
@@ -193,11 +212,17 @@ impl Target {
     }
 
     fn column(&self, field: &str) -> Result<&'static str, NotPorted> {
-        self.entity
-            .properties
-            .get(field)
-            .and_then(|m| m.column.as_deref())
+        self.optional_column(field)
             .ok_or(NotPorted("unmapped column"))
+    }
+
+    /// Of `sharing`, `createdBy` and `attributeValues`, which not every type has.
+    fn optional_column(&self, field: &str) -> Option<&'static str> {
+        (self.entity.properties.get(field)).and_then(|m| m.column.as_deref())
+    }
+
+    fn has(&self, field: &str) -> bool {
+        self.optional_column(field).is_some()
     }
 }
 
@@ -228,6 +253,8 @@ impl<'de> serde::Deserialize<'de> for Members {
 enum Stored {
     Text(Option<String>),
     Double(f64),
+    Int(i32),
+    Bool(bool),
 }
 
 /// What a payload says, as far as it is stored.
@@ -399,7 +426,16 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         if let Some(f) = target.fields.iter().find(|f| f.name == name) {
             let value = match f.kind {
                 Column::Text => Stored::Text(string(raw)?),
-                Column::Double if is_null && f.primitive => Stored::Double(0.0),
+                kind if is_null && f.primitive => kind.zero(),
+                // Jackson takes text and fractions too
+                Column::Int => Stored::Int(
+                    serde_json::from_str(raw.get())
+                        .map_err(|_| NotPorted("payload: not an integer"))?,
+                ),
+                Column::Bool => Stored::Bool(
+                    serde_json::from_str(raw.get())
+                        .map_err(|_| NotPorted("payload: not a boolean"))?,
+                ),
                 Column::Double => {
                     // a JSON number: Java reads the same nearest double
                     let n: f64 = Some(raw.get())
@@ -458,7 +494,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         let p = f.property;
         match out.values.get(f.name) {
             None if f.primitive => {
-                out.values.insert(f.name, Stored::Double(0.0));
+                out.values.insert(f.name, f.kind.zero());
             }
             None | Some(Stored::Text(None)) if p.required => {
                 return Err(NotPorted("payload: required property missing"));
@@ -483,6 +519,13 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     return Err(NotPorted("payload: invalid value"));
                 }
             }
+            Some(Stored::Int(n)) => {
+                let n = f64::from(*n);
+                if p.min.is_some_and(|min| n < min) || p.max.is_some_and(|max| n > max) {
+                    return Err(NotPorted("payload: invalid value"));
+                }
+            }
+            Some(Stored::Bool(_)) => {}
         }
     }
     Ok(out)
@@ -674,6 +717,7 @@ async fn write(
             klass: &schema.klass,
             uid: &uid,
             code: state.code(),
+            attribute_values: target.has("attributeValues"),
             data: state.audit_data(&target, &uid),
         };
         (audit, sinks)
@@ -768,16 +812,17 @@ impl ObjectState {
     fn audit_data(&self, target: &Target, uid: &str) -> BTreeMap<String, String> {
         let mut data = BTreeMap::from([
             ("uid".to_string(), json::string_literal(uid)),
-            ("attributeValues".to_string(), "[]".to_string()),
-            (
-                "sharing".to_string(),
-                sharing_json(&self.sharing).to_string(),
-            ),
             (
                 "translations".to_string(),
                 Value::from(self.translations.clone()).to_string(),
             ),
         ]);
+        if target.has("attributeValues") {
+            data.insert("attributeValues".into(), "[]".into());
+        }
+        if target.has("sharing") {
+            data.insert("sharing".into(), sharing_json(&self.sharing).to_string());
+        }
         for (name, value) in [
             ("created", &self.created),
             ("createdBy", &self.created_by),
@@ -791,6 +836,8 @@ impl ObjectState {
         for f in &target.fields {
             let value = match self.values.get(f.name) {
                 Some(Stored::Double(n)) => json::double_to_string(*n),
+                Some(Stored::Int(n)) => n.to_string(),
+                Some(Stored::Bool(b)) => b.to_string(),
                 // TrimNameEventListener, and the trigger trg_trim_name for the row
                 Some(Stored::Text(Some(s))) if f.name == "name" => {
                     json::string_literal(s.trim_matches([' ', '\t', '\n', '\r', '\x0c', '\x0b']))
@@ -820,12 +867,16 @@ struct Writer<'a> {
 impl Writer<'_> {
     /// `getEntity`: the object, if the user can read it; locked until the transaction ends.
     async fn lock(&mut self, uid: &str) -> Result<Persisted, NotPorted> {
+        let optional = |field| match self.target.optional_column(field) {
+            Some(column) => format!("e.{column}"),
+            None => "null".into(),
+        };
         let sql = format!(
-            "select e.{id}, e.{sharing}::text, u.uid from {table} e left join userinfo u \
-         on u.userinfoid = e.{creator} where e.{uid} = $1 for update of e",
+            "select e.{id}, {sharing}::text, u.uid from {table} e left join userinfo u \
+             on u.userinfoid = {creator} where e.{uid} = $1 for update of e",
             id = self.target.id_column,
-            sharing = self.target.column("sharing")?,
-            creator = self.target.column("createdBy")?,
+            sharing = optional("sharing"),
+            creator = optional("createdBy"),
             uid = self.target.column("uid")?,
             table = self.target.table,
         );
@@ -854,6 +905,9 @@ impl Writer<'_> {
         owner: Option<&str>,
     ) -> Result<dhis_acl::Sharing, NotPorted> {
         let schema = self.target.schema;
+        if !self.target.has("sharing") {
+            return Ok(dhis_acl::Sharing::default());
+        }
         let given = given.unwrap_or_default();
         let (public, private) = (
             dhis_acl::can_make_public(self.user, schema),
@@ -919,6 +973,9 @@ impl Writer<'_> {
     /// The current user's database id, unless an attribute is mandatory for the type
     /// (`MandatoryAttributesCheck`; the payload has no attribute values).
     async fn prepare_write(&mut self) -> Result<i64, NotPorted> {
+        if !self.target.has("attributeValues") {
+            return self.user_id().await;
+        }
         let attribute = hibernate::entity(ATTRIBUTE).ok_or(NotPorted("not mapped"))?;
         let flag = |t: &str| flag_sql(attribute, "a", t).ok_or(NotPorted("attribute types"));
         let upper = |s: &str| s.replace('_', "").to_ascii_uppercase();
@@ -953,9 +1010,11 @@ impl Writer<'_> {
         }
         let user_id = self.prepare_write().await?;
         let mut sharing = self.new_sharing(payload.sharing, None).await?;
-        sharing
-            .owner
-            .get_or_insert_with(|| self.user.uid.to_string());
+        if self.target.has("sharing") {
+            sharing
+                .owner
+                .get_or_insert_with(|| self.user.uid.to_string());
+        }
         let now = time::now_millis();
         let created = time::format_iso_millis(payload.created.unwrap_or(now));
         if self.audited {
@@ -965,7 +1024,7 @@ impl Writer<'_> {
                 translations: Vec::new(),
                 attribute_values: false,
                 created: Some(created.clone()),
-                created_by: Some(self.user.uid.to_string()),
+                created_by: (self.target.has("createdBy")).then(|| self.user.uid.to_string()),
                 last_updated: Some(time::format_iso_millis(now)),
                 last_updated_by: Some(self.user.uid.to_string()),
             });
@@ -974,7 +1033,9 @@ impl Writer<'_> {
         let mut a = Assignments::payload(self.target, user_id, now, &sharing, &[], payload.values)?;
         a.add(self.target.column("uid")?, uid.clone(), "")?;
         a.add(self.target.column("created")?, created, "::timestamp")?;
-        a.add(self.target.column("createdBy")?, user_id, "")?;
+        if let Some(column) = self.target.optional_column("createdBy") {
+            a.add(column, user_id, "")?;
+        }
         let sql = format!(
             "insert into {} ({}, {}) values (nextval('hibernate_sequence'), {}) returning {}",
             self.target.table,
@@ -996,12 +1057,10 @@ impl Writer<'_> {
     /// `setUser(createdBy)`, which makes the creator the owner whatever the payload says.)
     async fn update(&mut self, persisted: &Persisted, payload: Payload) -> Result<(), NotPorted> {
         self.can_update(persisted)?;
-        let creator = persisted
-            .creator
-            .as_deref()
-            .ok_or(NotPorted("object without creator"))?;
         let user_id = self.prepare_write().await?;
-        let sharing = self.new_sharing(payload.sharing, Some(creator)).await?;
+        let sharing = self
+            .new_sharing(payload.sharing, persisted.creator.as_deref())
+            .await?;
         let now = time::now_millis();
         if self.audited {
             let before = self.state(persisted).await?;
@@ -1012,7 +1071,7 @@ impl Writer<'_> {
                 attribute_values: false,
                 // not stored, but this is what Java audits
                 created: Some(time::format_iso_millis(payload.created.unwrap_or(now))),
-                created_by: Some(creator.to_string()),
+                created_by: persisted.creator.clone(),
                 last_updated: Some(time::format_iso_millis(now)),
                 last_updated_by: Some(self.user.uid.to_string()),
             };
@@ -1134,16 +1193,18 @@ impl Writer<'_> {
         let mut columns: Vec<(&str, &str)> = (self.target.fields.iter())
             .map(|f| (f.name, f.column))
             .collect();
-        for name in ["sharing", "translations"] {
-            columns.push((name, self.target.column(name)?));
+        columns.push(("translations", self.target.column("translations")?));
+        if let Some(column) = self.target.optional_column("sharing") {
+            columns.push(("sharing", column));
         }
         let object: Vec<String> = (columns.iter())
             .map(|(name, column)| format!("'{name}', e.{column}"))
             .collect();
         let sql = format!(
-            "select json_build_object({})::text, e.{} <> '{{}}' from {} e where e.{} = $1",
+            "select json_build_object({})::text, {} from {} e where e.{} = $1",
             object.join(", "),
-            self.target.column("attributeValues")?,
+            (self.target.optional_column("attributeValues"))
+                .map_or("false".into(), |column| format!("e.{column} <> '{{}}'")),
             self.target.table,
             self.target.id_column
         );
@@ -1160,6 +1221,9 @@ impl Writer<'_> {
         let text = std::str::from_utf8(body).map_err(|_| NotPorted("payload: not UTF-8"))?;
         let raw: &RawValue =
             serde_json::from_str(text).map_err(|_| NotPorted("payload: sharing"))?;
+        if !self.target.schema.shareable {
+            return Err(NotPorted("type without sharing"));
+        }
         let given = sharing(raw)?
             .filter(|s| s.public.is_some())
             .ok_or(NotPorted("payload: sharing"))?;
@@ -1200,7 +1264,7 @@ impl Writer<'_> {
         }
         let translations = translations(raw, false)?;
         self.can_update(persisted)?;
-        if persisted.sharing.owner.is_none() {
+        if self.target.has("sharing") && persisted.sharing.owner.is_none() {
             return Err(NotPorted("object without owner"));
         }
         let mut a = Assignments::default();
@@ -1214,7 +1278,7 @@ impl Writer<'_> {
     }
 
     fn can_update(&self, persisted: &Persisted) -> Result<(), NotPorted> {
-        if persisted.creator.is_none() {
+        if self.target.has("createdBy") && persisted.creator.is_none() {
             return Err(NotPorted("object without creator"));
         }
         dhis_acl::can_update(self.user, self.target.schema, &persisted.sharing)
@@ -1314,22 +1378,24 @@ impl Assignments {
         for f in &target.fields {
             match values.get(f.name) {
                 Some(Stored::Double(n)) => a.add(f.column, *n, "")?,
+                Some(Stored::Int(n)) => a.add(f.column, *n, "")?,
+                Some(Stored::Bool(b)) => a.add(f.column, *b, "")?,
                 Some(Stored::Text(s)) => a.add(f.column, s.clone(), "")?,
                 None => return Err(NotPorted("payload: property")),
             }
         }
         a.changed(target, user_id, now)?;
-        a.add(
-            target.column("sharing")?,
-            sharing_json(sharing).to_string(),
-            "::jsonb",
-        )?;
+        if let Some(column) = target.optional_column("sharing") {
+            a.add(column, sharing_json(sharing).to_string(), "::jsonb")?;
+        }
         a.add(
             target.column("translations")?,
             Value::from(translations.to_vec()).to_string(),
             "::jsonb",
         )?;
-        a.add(target.column("attributeValues")?, "{}", "::jsonb")?;
+        if let Some(column) = target.optional_column("attributeValues") {
+            a.add(column, "{}", "::jsonb")?;
+        }
         Ok(a)
     }
 }
@@ -1365,9 +1431,9 @@ mod tests {
             for f in [
                 "uid",
                 "created",
-                "createdBy",
                 "lastUpdated",
                 "lastUpdatedBy",
+                "translations",
             ] {
                 assert!(target.column(f).is_ok(), "{singular}: {f}");
             }
