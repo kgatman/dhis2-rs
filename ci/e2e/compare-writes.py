@@ -37,13 +37,22 @@ NEIGHBOURS = "Crp0Cnst001,Crp0Cnst002"
 IGNORED_HEADERS = {"date", "set-cookie", "transfer-encoding", "connection", "keep-alive"}
 
 
-def request(*args):
+def request(base, method, *args):
     """Scenarios running at the same time share members, which Java's deletions update one by one in
     no particular order; and it fails to load an object that is deleted meanwhile, with Java alone
-    too. What ends in either has changed nothing and can be sent again."""
+    too. What ends in either has changed nothing and can be sent again.
+
+    Where Java loads that object by reflection, its answer is a 500 without the reason. Only a
+    deletion sent to Java itself is repeated for that: a 500 of the gateway is a result, and so is
+    one that stays or that has deleted the object."""
+    failed = None
     for _ in range(10):
-        answer = send_request(*args)
-        if answer[0] != 409 or not re.search("deadlock detected|Unable to find [\\w.]+ with id", answer[2]):
+        answer = send_request(base, method, *args)
+        if failed and answer[0] == 404:
+            return failed
+        if base is java and method == "DELETE" and answer[0] == 500:
+            failed = answer
+        elif answer[0] != 409 or not re.search("deadlock detected|Unable to find [\\w.]+ with id", answer[2]):
             break
         time.sleep(random.uniform(0.1, 0.5))
     return answer
