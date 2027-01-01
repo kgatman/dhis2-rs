@@ -101,5 +101,6 @@ fi
 while read -r route; do
   grep -F "GET $route rust=" <<< "$summary" | grep -qvF ' rust=0 ' \
     || { echo "Rust answered nothing on $route" >&2; status=1; }
-done < <(sed -n 's/^path = "\(.*\)"$/\1/p' "$repo/config/routes.toml")
+# (routes for writing have ci/e2e/compare-writes.sh)
+done < <(sed -n '/^methods = .*"GET"/{n;s/^path = "\(.*\)"$/\1/p}' "$repo/config/routes.toml")
 exit "$status"
