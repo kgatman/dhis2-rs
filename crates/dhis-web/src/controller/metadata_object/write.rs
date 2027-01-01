@@ -90,6 +90,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .style_not_audited()
     .never_deleted(),
     WriteType::new("dataEntryForm", &["format"], &["code", "attributeValues"]).never_deleted(),
+    WriteType::new(EXTERNAL_MAP_LAYER, &[], &["code"]),
     WriteType::new("organisationUnitLevel", &["level"], &["code"]).never_deleted(),
     WriteType::new(LEGEND_SET, &[], &[])
         .owner_replaced()
@@ -110,6 +111,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .never_deleted(),
 ];
 
+const EXTERNAL_MAP_LAYER: &str = "externalMapLayer";
 const LEGEND_SET: &str = "legendSet";
 const CATEGORY: &str = "category";
 const CATEGORY_COMBO_TYPE: &str = "categoryCombo";
@@ -481,6 +483,8 @@ enum Column {
     Bool,
     /// The name of a constant.
     Enum,
+    /// A constant as a serialized Java object.
+    SerializedEnum,
     /// Another object, by uid in the payload and by id in the column.
     Reference,
     /// Only written when it is empty.
@@ -495,9 +499,12 @@ impl Column {
     /// What a primitive is when nothing is said about it.
     fn zero(self) -> Stored {
         match self {
-            Column::Text | Column::Enum | Column::Geometry | Column::Style | Column::Date => {
-                Stored::Text(None)
-            }
+            Column::Text
+            | Column::Enum
+            | Column::SerializedEnum
+            | Column::Geometry
+            | Column::Style
+            | Column::Date => Stored::Text(None),
             Column::Reference => Stored::Reference(None),
             Column::Double => Stored::Double(0.0),
             Column::Int => Stored::Int(0),
@@ -728,6 +735,13 @@ impl Target {
                     && p.constants.is_some() =>
                 {
                     Column::Enum
+                }
+                // `@Type` names the enum itself
+                _ if mapped.hibernate_type.is_some()
+                    && mapped.hibernate_type == p.klass
+                    && p.constants.is_some() =>
+                {
+                    Column::SerializedEnum
                 }
                 _ => return Err(NotPorted("property type")),
             };
@@ -1218,7 +1232,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         if let Some(f) = target.fields.iter().find(|f| f.name == name) {
             let value = match f.kind {
                 Column::Text => Stored::Text(string(raw)?),
-                Column::Enum => {
+                Column::Enum | Column::SerializedEnum => {
                     let value = string(raw)?;
                     if value
                         .as_ref()
@@ -1325,6 +1339,12 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         }
     }
     // SchemaCheck
+    if let (EXTERNAL_MAP_LAYER, Some(Stored::Text(Some(image)))) =
+        (&*target.schema.singular, out.values.get("image"))
+        && !is_map_layer_image(image)
+    {
+        return Err(NotPorted("payload: image"));
+    }
     for f in &target.fields {
         let p = f.property;
         match out.values.get(f.name) {
@@ -3415,12 +3435,19 @@ impl Writer<'_> {
         let references: BTreeMap<&str, Referenced> = (self.target.fields.iter())
             .filter_map(|f| Some((f.name, f.reference?)))
             .collect();
+        let serialized: Vec<&str> = (self.target.fields.iter())
+            .filter(|f| f.kind == Column::SerializedEnum)
+            .map(|f| f.name)
+            .collect();
         let object: Vec<String> = (columns.iter())
             .map(|(name, column)| match references.get(name) {
                 Some(o) => format!(
                     "'{name}', (select json_build_object('id', x.{}) from {} x where x.{} = e.{column})",
                     o.uid, o.table, o.id
                 ),
+                None if serialized.contains(name) => {
+                    format!("'{name}', substring(encode(e.{column}, 'escape') from '[^A-Z_]([A-Z_]+)$')")
+                }
                 None => format!("'{name}', e.{column}"),
             })
             .collect();
@@ -3659,6 +3686,11 @@ impl Assignments {
                 Some(Stored::Text(s)) if f.kind == Column::Geometry => {
                     a.add(f.column, s.clone(), "::geometry")?;
                 }
+                Some(Stored::Text(s)) if f.kind == Column::SerializedEnum => {
+                    let klass = f.property.klass.as_deref();
+                    let bytes = (s.as_deref().zip(klass)).map(|(s, k)| serialized_enum(k, s));
+                    a.add(f.column, bytes, "")?;
+                }
                 Some(Stored::Text(None)) if f.kind == Column::Int => {
                     a.add(f.column, None::<i32>, "")?
                 }
@@ -3695,6 +3727,37 @@ impl Assignments {
         }
         Ok(a)
     }
+}
+
+/// What `ObjectOutputStream#writeObject` makes of an enum constant.
+fn serialized_enum(klass: &str, constant: &str) -> Vec<u8> {
+    let text = |out: &mut Vec<u8>, s: &str| {
+        // names of classes and constants: short and ASCII
+        out.extend((s.len() as u16).to_be_bytes());
+        out.extend(s.as_bytes());
+    };
+    // magic, version; TC_ENUM, TC_CLASSDESC
+    let mut out = vec![0xac, 0xed, 0, 5, 0x7e, 0x72];
+    text(&mut out, klass);
+    // serialVersionUID, SC_ENUM | SC_SERIALIZABLE, no fields; TC_ENDBLOCKDATA, TC_CLASSDESC
+    out.extend([0, 0, 0, 0, 0, 0, 0, 0, 0x12, 0, 0, 0x78, 0x72]);
+    text(&mut out, "java.lang.Enum");
+    // the same; TC_ENDBLOCKDATA, TC_NULL for the superclass, TC_STRING
+    out.extend([0, 0, 0, 0, 0, 0, 0, 0, 0x12, 0, 0, 0x78, 0x70, 0x74]);
+    text(&mut out, constant);
+    out
+}
+
+/// `ExternalMapLayerObjectBundleHook#isValidImage`
+fn is_map_layer_image(image: &str) -> bool {
+    let data = ["png", "jpg", "jpeg", "webp"].iter().find_map(|kind| {
+        (image.strip_prefix("data:image/")?.strip_prefix(kind)?).strip_prefix(";base64,")
+    });
+    data.is_some_and(|data| {
+        let text = data.trim_end_matches('=');
+        let base64 = |b: u8| b.is_ascii_alphanumeric() || b == b'+' || b == b'/';
+        !text.is_empty() && data.len() - text.len() <= 2 && text.bytes().all(base64)
+    })
 }
 
 /// PostgreSQL's `2027-01-01 06:08:58.84` as the API writes it.
@@ -3780,6 +3843,24 @@ mod tests {
         assert!(names(&[a.clone(), vec![]], 4).is_err());
         assert!(names(&[a.clone(), a], 9).is_err());
         assert!(names(&[vec![o(1, &"x".repeat(256))]], 9).is_err());
+    }
+
+    #[test]
+    fn images_of_map_layers() {
+        for good in ["data:image/png;base64,aGk=", "data:image/jpeg;base64,A+/="] {
+            assert!(is_map_layer_image(good), "{good}");
+        }
+        for bad in [
+            "",
+            "x",
+            "data:image/gif;base64,aGk=",
+            "data:image/png;base64,",
+            "data:image/png;base64,a===",
+            "data:image/png;base64,a=b",
+            "data:image/png;base64,aGk=\n",
+        ] {
+            assert!(!is_map_layer_image(bad), "{bad}");
+        }
     }
 
     #[test]

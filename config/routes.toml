@@ -2757,3 +2757,27 @@ methods = ["PUT"]
 path = "/api/organisationUnitLevels/{uid}/translations"
 backend = "rust"
 note = "OrganisationUnitLevelController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/externalMapLayers"
+backend = "rust"
+note = "ExternalMapLayerController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/externalMapLayers/{uid}"
+backend = "rust"
+note = "ExternalMapLayerController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/externalMapLayers/{uid}/sharing"
+backend = "rust"
+note = "ExternalMapLayerController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/externalMapLayers/{uid}/translations"
+backend = "rust"
+note = "ExternalMapLayerController#replaceTranslations"
