@@ -63,6 +63,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(controller::metadata_controller::routes())
         .merge(controller::metadata_object::routes())
         .merge(controller::metadata_object::write::routes())
+        .merge(controller::metadata_object::sharing::routes())
         .layer(axum::middleware::from_fn(crate::http::rfd::layer))
         .layer(axum::middleware::from_fn(crate::http::etag::layer))
         .layer(axum::middleware::from_fn_with_state(
@@ -81,7 +82,7 @@ pub fn auth_probe(normalized_path: &str) -> dhis_auth::delegated::Probe {
         Probe::Settings
     } else if controller::metadata_controller::needs_settings(normalized_path)
         || controller::metadata_object::is_object_path(normalized_path)
-        || normalized_path == "/api/me"
+        || ["/api/me", "/api/sharing", "/api/sharing/search"].contains(&normalized_path)
     {
         Probe::AuthoritiesAndSettings
     } else {
@@ -95,7 +96,7 @@ pub fn needs_identity(normalized_path: &str) -> bool {
     controller::metadata_controller::needs_settings(normalized_path)
         || controller::metadata_object::is_object_path(normalized_path)
         || controller::metadata_object::write::is_write_path(normalized_path)
-        || normalized_path == "/api/me"
+        || ["/api/me", "/api/sharing/search"].contains(&normalized_path)
 }
 
 /// Extracts the authenticated user; without one (the gateway did not authenticate), the request
