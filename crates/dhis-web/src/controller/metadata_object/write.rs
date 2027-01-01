@@ -90,6 +90,9 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .style_not_audited()
     .never_deleted(),
     WriteType::new("dataEntryForm", &["format"], &["code", "attributeValues"]).never_deleted(),
+    WriteType::new(REPORT, &[], &["code"])
+        .text_if_absent(&[("cacheStrategy", "RESPECT_SYSTEM_SETTING")])
+        .never_deleted(),
     WriteType::new(SQL_VIEW, &[], &["code", "attributeValues"])
         .text_if_absent(&[
             ("type", "VIEW"),
@@ -120,6 +123,14 @@ pub const WRITE_TYPES: &[WriteType] = &[
 const USER: &str = "user";
 const USER_GROUP: &str = "userGroup";
 const ACCESS_CONTROL_PATH: &str = "/api/sharing";
+const REPORT: &str = "report";
+/// Of a report, stored but neither audited nor a property Java lists: `Report#rawPeriods`.
+const RELATIVE_PERIODS_NAME: &str = "relativePeriods";
+/// `ReportParamsUserType`: the columns of `reportingPeriod` and `organisationUnit`.
+const REPORT_PARAMS: [(&str, &str); 2] = [
+    ("reportingPeriod", "paramreportingmonth"),
+    ("organisationUnit", "paramorganisationunit"),
+];
 const SQL_VIEW: &str = "sqlView";
 const EXTERNAL_MAP_LAYER: &str = "externalMapLayer";
 const LEGEND_SET: &str = "legendSet";
@@ -519,6 +530,8 @@ enum Column {
     Style,
     /// A day.
     Date,
+    /// [`REPORT_PARAMS`]
+    ReportParams,
 }
 
 impl Column {
@@ -530,6 +543,7 @@ impl Column {
             | Column::SerializedEnum
             | Column::Geometry
             | Column::Style
+            | Column::ReportParams
             | Column::Date => Stored::Text(None),
             Column::Reference => Stored::Reference(None),
             Column::Double => Stored::Double(0.0),
@@ -757,6 +771,7 @@ impl Target {
                 Some("org.locationtech.jts.geom.Geometry") => Column::Geometry,
                 Some("org.hisp.dhis.common.ObjectStyle") => Column::Style,
                 Some("java.util.Date") => Column::Date,
+                Some("org.hisp.dhis.visualization.ReportingParams") => Column::ReportParams,
                 _ if mapped.hibernate_type.as_deref() == Some("enum-string")
                     && p.constants.is_some() =>
                 {
@@ -771,8 +786,11 @@ impl Target {
                 }
                 _ => return Err(NotPorted("property type")),
             };
-            let simple =
-                p.simple || matches!(kind, Column::Reference | Column::Geometry | Column::Style);
+            let simple = p.simple
+                || matches!(
+                    kind,
+                    Column::Reference | Column::Geometry | Column::Style | Column::ReportParams
+                );
             let (Some(column), true, true) =
                 (mapped.column.as_deref(), p.owner, simple && p.writable)
             else {
@@ -1138,6 +1156,38 @@ fn sharing(raw: &RawValue) -> Result<Option<dhis_acl::Sharing>, NotPorted> {
     }))
 }
 
+/// A bean of flags, all of which are among `names`.
+fn flags(raw: &RawValue, names: &[&str]) -> Result<BTreeMap<String, bool>, NotPorted> {
+    let bad = NotPorted("payload: flags");
+    let flags: BTreeMap<String, bool> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    let known = flags.keys().all(|k| names.contains(&k.as_str()));
+    known.then_some(flags).ok_or(bad)
+}
+
+/// `RelativePeriods#getRelativePeriodEnums`: the names of those that are set.
+fn relative_periods(raw: &RawValue) -> Result<Value, NotPorted> {
+    let names: Vec<&str> = RELATIVE_PERIODS.iter().map(|(name, _)| *name).collect();
+    let flags = flags(raw, &names)?;
+    Ok((RELATIVE_PERIODS.iter())
+        .filter(|(name, _)| flags.get(*name) == Some(&true))
+        .map(|(_, constant)| *constant)
+        .collect())
+}
+
+/// `ReportingParams`, of which two flags are stored.
+fn report_params(raw: &RawValue) -> Result<Value, NotPorted> {
+    let lost = ["grandParentOrganisationUnit", "parentOrganisationUnit"];
+    let [(period, _), (unit, _)] = REPORT_PARAMS;
+    let flags = flags(raw, &[lost[0], lost[1], period, unit])?;
+    let is = |name: &str| flags.get(name) == Some(&true);
+    if lost.iter().any(|name| is(name)) {
+        return Err(NotPorted("payload: report parameters"));
+    }
+    Ok(serde_json::json!({
+        lost[0]: false, lost[1]: false, period: is(period), unit: is(unit),
+    }))
+}
+
 /// What `/api/sharing` is to store, by uid.
 #[derive(Debug, Default, PartialEq)]
 struct AccessControl {
@@ -1302,6 +1352,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
             .filter(|n| {
                 target.fields.iter().any(|f| f.name == *n)
                     || ["sharing", "translations"].contains(n)
+                    || *n == RELATIVE_PERIODS_NAME && target.schema.singular == REPORT
                     || *n == "attributeValues" && target.has(n)
                     || members == Some(n)
             })
@@ -1343,6 +1394,8 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 Column::Date => Stored::Date(day(raw)?),
                 Column::Style if is_null => Stored::Text(None),
                 Column::Style => Stored::Json(style(raw)?),
+                Column::ReportParams if is_null => Stored::Text(None),
+                Column::ReportParams => Stored::Json(report_params(raw)?),
                 kind if is_null && f.primitive => kind.zero(),
                 Column::Int if is_null => Stored::Text(None),
                 // Jackson takes text and fractions too
@@ -1380,6 +1433,13 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         }
         if target.collection.as_ref().is_some_and(|c| c.name == name) {
             out.members = references(raw)?;
+            continue;
+        }
+        if name == RELATIVE_PERIODS_NAME && target.schema.singular == REPORT {
+            if !is_null {
+                let periods = Stored::Json(relative_periods(raw)?);
+                out.values.insert(RELATIVE_PERIODS_NAME, periods);
+            }
             continue;
         }
         match name.as_str() {
@@ -1433,6 +1493,18 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
     }
     if !out.translations.is_empty() && !target.has("translations") {
         return Err(NotPorted("type without translations"));
+    }
+    if target.schema.singular == REPORT {
+        // `ReportObjectBundleHook#isJasperDesignChange`
+        let text = |name| match out.values.get(name) {
+            Some(Stored::Text(Some(s))) => s.as_str(),
+            _ => "",
+        };
+        if text("type") != "HTML" && !text("designContent").trim().is_empty() {
+            return Err(NotPorted("payload: Jasper design"));
+        }
+        let none = || Stored::Json(Value::Array(Vec::new()));
+        (out.values.entry(RELATIVE_PERIODS_NAME)).or_insert_with(none);
     }
     // SchemaCheck
     if let (EXTERNAL_MAP_LAYER, Some(Stored::Text(Some(image)))) =
@@ -1775,6 +1847,11 @@ async fn write(
     let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
     let target = Target::of(schema)?;
     let (acl_user, identity) = acl_user(user)?;
+    // `ReportObjectBundleHook`, which then restricts who may change a type
+    let jasper = schema.singular == REPORT && !acl_user.superuser;
+    if jasper && !state.config.is_disabled(K::JASPER_REPORTS_ENABLED) {
+        return Err(NotPorted("Jasper reports enabled"));
+    }
     // before the database is touched, as most of what Java must judge shows here
     let given = match operation {
         Operation::Create | Operation::Replace => Some(payload(&target, &members(body)?)?),
@@ -3558,7 +3635,19 @@ impl Writer<'_> {
         if object.0.iter().any(|(_, v)| v.get() == r#""""#) {
             return Err(NotPorted("metadata audit: empty string stored"));
         }
-        let stored = payload(self.target, &object)?;
+        let mut stored = payload(self.target, &object)?;
+        // not in the object a patch is applied to, which therefore takes them away
+        if self.target.schema.singular == REPORT {
+            let periods: Option<String> =
+                sqlx::query_scalar("select relativeperiods::text from report where reportid = $1")
+                    .bind(persisted.id)
+                    .fetch_one(&mut *self.tx)
+                    .await
+                    .map_err(db)?;
+            let periods = serde_json::from_str(periods.as_deref().unwrap_or("null"))
+                .map_err(|_| NotPorted("relative periods"))?;
+            (stored.values).insert(RELATIVE_PERIODS_NAME, Stored::Json(periods));
+        }
         let sql = format!(
             "select date_trunc('milliseconds', e.{})::text, date_trunc('milliseconds', e.{})::text, \
              u.uid from {} e left join userinfo u on u.userinfoid = {} where e.{} = $1",
@@ -3616,6 +3705,14 @@ impl Writer<'_> {
                 ),
                 None if serialized.contains(name) => {
                     format!("'{name}', substring(encode(e.{column}, 'escape') from '[^A-Z_]([A-Z_]+)$')")
+                }
+                None if *name == "reportParams" => {
+                    let [(period, a), (unit, b)] = REPORT_PARAMS;
+                    format!(
+                        "'{name}', case when coalesce(e.{a}, e.{b}) is not null then \
+                         json_build_object('{period}', coalesce(e.{a}, false), \
+                         '{unit}', coalesce(e.{b}, false)) end"
+                    )
                 }
                 None => format!("'{name}', e.{column}"),
             })
@@ -3960,6 +4057,15 @@ impl Assignments {
                     let bytes = (s.as_deref().zip(klass)).map(|(s, k)| serialized_enum(k, s));
                     a.add(f.column, bytes, "")?;
                 }
+                Some(params) if f.kind == Column::ReportParams => {
+                    for (name, column) in REPORT_PARAMS {
+                        let flag = match params {
+                            Stored::Json(v) => v[name].as_bool(),
+                            _ => None,
+                        };
+                        a.add(column, flag, "")?;
+                    }
+                }
                 Some(Stored::Text(None)) if f.kind == Column::Int => {
                     a.add(f.column, None::<i32>, "")?
                 }
@@ -3977,6 +4083,9 @@ impl Assignments {
                 }
                 None => return Err(NotPorted("payload: property")),
             }
+        }
+        if let Some(Stored::Json(periods)) = payload.values.get(RELATIVE_PERIODS_NAME) {
+            a.add("relativeperiods", periods.to_string(), "::jsonb")?;
         }
         a.changed(target, user_id, now)?;
         if let Some(column) = target.optional_column("sharing") {
@@ -4489,5 +4598,21 @@ mod tests {
         ] {
             assert!(read(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn flags_of_reports() {
+        let raw = |s: &str| RawValue::from_string(s.to_string()).unwrap();
+        let periods = raw(r#"{"last3Months": true, "thisYear": true, "lastYear": false}"#);
+        assert_eq!(
+            relative_periods(&periods).unwrap(),
+            serde_json::json!(["THIS_YEAR", "LAST_3_MONTHS"])
+        );
+        assert!(relative_periods(&raw(r#"{"nosuch": true}"#)).is_err());
+        assert!(relative_periods(&raw(r#"{"thisYear": null}"#)).is_err());
+        let params = report_params(&raw(r#"{"organisationUnit": true}"#)).unwrap();
+        assert_eq!(params["organisationUnit"], true);
+        assert_eq!(params["reportingPeriod"], false);
+        assert!(report_params(&raw(r#"{"parentOrganisationUnit": true}"#)).is_err());
     }
 }

@@ -2817,3 +2817,27 @@ methods = ["GET", "HEAD"]
 path = "/api/sharing/search"
 backend = "rust"
 note = "SharingController#searchUserGroups"
+
+[[route]]
+methods = ["POST"]
+path = "/api/reports"
+backend = "rust"
+note = "ReportController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/reports/{uid}"
+backend = "rust"
+note = "ReportController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/reports/{uid}/sharing"
+backend = "rust"
+note = "ReportController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/reports/{uid}/translations"
+backend = "rust"
+note = "ReportController#replaceTranslations"

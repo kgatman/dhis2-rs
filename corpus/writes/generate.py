@@ -193,6 +193,16 @@ class Type:
             self.build_attributes()
         if self.name == "dataElements":
             self.build_data_elements()
+        if self.name == "reports":
+            add("create without a design, for Jasper", "POST", {"type": "JASPER_JDBC", "designContent": "-"})
+            add("create with the name only", "POST", {p: "-" for p in self.values})
+            add("replace by a Jasper design", "PUT", {"type": "JASPER_JDBC"}, by="java")
+            add("replace, no periods", "PUT", {"relativePeriods": {}})
+            add("replace, no visualization", "PUT", {}, self.others)
+            add("patch something else, with periods", "PATCH", [put("name", f"Patched {self.uid()}")])
+            add("patch the periods", "PATCH", [put("relativePeriods", {"thisMonth": True})])
+            add("set the sharing, with a visualization", "PUT", {"public": "r-------"}, self.others, sub="/sharing")
+            add("set the translations, with a visualization", "PUT", {"translations": TRANSLATIONS}, self.others, sub="/translations")
         if self.name == "sqlViews":
             for p in ("type", "cacheStrategy"):
                 add(f"create without {p}", "POST", {p: "-"})
@@ -613,6 +623,13 @@ TYPES = [
     Type("dataEntryForms", "dataentryform", "CrpWrDEF", {"htmlCode": "<b>a</b>", "style": "COMPACT"},
          {"htmlCode": "<p title=\"é\">\n</p>", "style": "NONE", "format": 2}, zero=("style", "format", "htmlCode"),
          invalid=(("style", "NOSUCH"), ("format", "x")), never_deleted=True, free=True),
+    Type("reports", "report", "CrpWrRep", {"type": "HTML", "designContent": "<b>a</b>", "cacheStrategy": "NO_CACHE",
+          "reportParams": {"reportingPeriod": True, "organisationUnit": False}, "relativePeriods": {"thisYear": True, "last3Months": True}},
+         {"designContent": "<i>b</i>", "cacheStrategy": "CACHE_1_HOUR", "visualization": {"id": "Crp0Visu001"},
+          "reportParams": {"organisationUnit": True}, "relativePeriods": {"last12Months": True, "thisDay": False}},
+         zero=("cacheStrategy", "designContent", "reportParams", "relativePeriods"), never_deleted=True, has=("sharing",),
+         invalid=(("type", "NOSUCH"), ("type", "JASPER_JDBC"), ("type", "-"), ("visualization", {"id": "Crp0Nosuch1"}),
+                  ("relativePeriods", {"nosuch": True}), ("reportParams", {"parentOrganisationUnit": True}))),
     Type("sqlViews", "sqlview", "CrpWrSQL", {"sqlQuery": "select 1", "type": "QUERY", "cacheStrategy": "NO_CACHE"},
          {"sqlQuery": "select uid\nfrom constant", "type": "MATERIALIZED_VIEW", "cacheStrategy": "CACHE_1_HOUR", "description": "about"},
          zero=("description",), never_deleted=True, attribute="Crp0Attr088", has=("sharing", "attributes"),
