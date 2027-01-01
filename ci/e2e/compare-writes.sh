@@ -6,6 +6,7 @@
 #
 # Same environment variables as compare-java.sh, and E2E_SUBNET (e.g. 10.231.79): the first three
 # numbers of the stack's network, where the default one is taken. Its own compose project.
+# KEEP_STACK=1 leaves everything running, and prints how to compare again and how to clean up.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -64,7 +65,7 @@ cleanup() {
   "${compose[@]}" down --volumes > /dev/null 2>&1 || true
   rm -rf "$config"
 }
-trap cleanup EXIT
+[[ -n "${KEEP_STACK:-}" ]] || trap cleanup EXIT
 
 "${compose[@]}" up -d web
 web=$("${compose[@]}" ps -q web)
@@ -85,4 +86,8 @@ curl -sf -m 5 -u admin:district -o /dev/null "$java/api/me" || { echo "Java did 
 
 "$repo/corpus/phase2/setup.sh" "$java" > /dev/null
 db=$("${compose[@]}" ps -q db)
+if [[ -n "${KEEP_STACK:-}" ]]; then
+  echo "again: python3 ci/e2e/compare-writes.py $java $gateway $db $gw $config/logs/dhis-audit.log"
+  echo "clean up: docker rm -f $gw; docker compose -p $project down --volumes; rm -rf $config"
+fi
 python3 "$repo/ci/e2e/compare-writes.py" "$java" "$gateway" "$db" "$gw" "$config/logs/dhis-audit.log" | tee "$logs/compare-writes.log"
