@@ -633,3 +633,53 @@ print(json.dumps(m))
 PY
 )
 post "$reports"
+
+# Saved filters (corpus/phase2/filters-*.jsonl): event filters, tracked entity filters and program
+# stage working lists, each with every criterion, with few, and with none.
+filters=$(python3 - <<'PY'
+import json
+def sh(public, user=None):
+    return {"public": public, "users": {"Crp0User001": {"id": "Crp0User001", "access": user}} if user else {}, "userGroups": {}}
+def tr(**kv): return [{"property": k, "locale": "fr", "value": v} for k, v in kv.items()]
+ref = lambda i: {"id": i}
+relative = {"type": "RELATIVE", "startBuffer": -5, "endBuffer": 7, "period": "TODAY"}
+absolute = {"type": "ABSOLUTE", "startDate": "2024-02-03", "endDate": "2024-03-04T05:06:07.008"}
+data = [{"dataItem": "Crp0DEl0000", "ge": "1", "le": "20"}, {"dataItem": "Crp0DEl0001", "in": ["b", "a", "zz"], "like": "x\"y"},
+        {"dataItem": "Crp0DEl0002", "dateFilter": absolute}, {"dataItem": "Crp0DEl0003", "null": True}]
+attributes = [{"attribute": "Crp0TEA0000", "eq": "1", "gt": "0", "lt": "9"}, {"attribute": "Crp0TEA0001", "sw": "a", "ew": "b", "in": ["2", "1"]},
+              {"attribute": "Crp0TEA0000", "dateFilter": relative}]
+m = {
+  "eventFilters": [
+    {"id": "Crp0EvFi001", "name": "Corpus event filter 1", "description": "Filter \"one\"", "program": "Crp0Prog010", "programStage": "Crp0PStg001",
+     "eventQueryCriteria": {"followUp": True, "organisationUnit": "Crp0OrgU001", "ouMode": "SELECTED", "assignedUserMode": "PROVIDED",
+       "assignedUsers": ["Crp0User002", "Crp0User001"], "order": "dueDate:asc", "displayColumnOrder": ["eventDate", "dueDate"], "dataFilters": data,
+       "status": "ACTIVE", "eventDate": relative, "dueDate": absolute, "lastUpdatedDate": relative, "completedDate": absolute},
+     "sharing": sh("r-------"), "translations": tr(NAME="Filtre", DESCRIPTION="décrit")},
+    {"id": "Crp0EvFi002", "name": "Corpus event filter 2", "program": "Crp0Prog010", "eventQueryCriteria": {}, "sharing": sh("--------")},
+    {"id": "Crp0EvFi003", "name": "Corpus event filter 3", "program": "Crp0Prog010", "sharing": sh("--------", user="r-------")}],
+  "trackedEntityInstanceFilters": [
+    {"id": "Crp0TEFi001", "name": "Corpus entity filter 1", "code": "CORPUS_TEF", "description": "Filter \"one\"", "program": ref("Crp0Prog010"),
+     "sortOrder": 2, "style": {"color": "#fff", "icon": "star"},
+     "eventFilters": [{"programStage": "Crp0PStg001", "eventStatus": "SCHEDULE", "eventCreatedPeriod": {"periodFrom": -3, "periodTo": 4},
+                       "assignedUserMode": "PROVIDED", "assignedUsers": ["Crp0User002", "Crp0User001"]}, {"programStage": "Crp0PStg001"}],
+     "entityQueryCriteria": {"programStage": "Crp0PStg001", "followUp": False, "organisationUnit": "Crp0OrgU001", "ouMode": "SELECTED",
+       "assignedUserMode": "CURRENT", "order": "a:desc", "displayColumnOrder": ["b", "a"], "eventStatus": "COMPLETED", "enrollmentStatus": "ACTIVE",
+       "eventDate": absolute, "lastUpdatedDate": relative, "enrollmentIncidentDate": relative, "enrollmentCreatedDate": relative,
+       "attributeValueFilters": attributes},
+     "sharing": sh("r-------"), "translations": tr(NAME="Filtre", DESCRIPTION="décrit")},
+    {"id": "Crp0TEFi002", "name": "Corpus entity filter 2", "program": ref("Crp0Prog010"), "entityQueryCriteria": {"enrollmentCreatedDate": absolute}, "sharing": sh("--------")},
+    {"id": "Crp0TEFi003", "name": "Corpus entity filter 3", "program": ref("Crp0Prog010"), "sharing": sh("--------", user="r-------")}],
+  "programStageWorkingLists": [
+    {"id": "Crp0PSWL001", "name": "Corpus working list 1", "code": "CORPUS_PSWL", "description": "List \"one\"", "program": ref("Crp0Prog010"),
+     "programStage": ref("Crp0PStg001"),
+     "programStageQueryCriteria": {"eventStatus": "ACTIVE", "eventCreatedAt": relative, "eventOccurredAt": absolute, "eventScheduledAt": relative,
+       "enrollmentStatus": "COMPLETED", "enrolledAt": relative, "enrollmentOccurredAt": absolute, "order": "a:desc", "displayColumnOrder": ["w34", "a"],
+       "orgUnit": "Crp0OrgU001", "ouMode": "SELECTED", "assignedUserMode": "PROVIDED", "assignedUsers": ["Crp0User002", "Crp0User001"],
+       "dataFilters": data, "attributeValueFilters": attributes, "followUp": True},
+     "sharing": sh("r-------"), "translations": tr(NAME="Liste", DESCRIPTION="décrite")},
+    {"id": "Crp0PSWL002", "name": "Corpus working list 2", "program": ref("Crp0Prog010"), "programStage": ref("Crp0PStg001"),
+     "programStageQueryCriteria": {}, "sharing": sh("--------")}]}
+print(json.dumps(m))
+PY
+)
+post "$filters"

@@ -1786,3 +1786,93 @@ methods = ["GET", "HEAD"]
 path = "/api/reports/{uid}/{property}/gist"
 backend = "rust"
 note = "ReportController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/eventFilters"
+backend = "rust"
+note = "EventFilterController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/eventFilters/gist"
+backend = "rust"
+note = "EventFilterController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/eventFilters/{uid}"
+backend = "rust"
+note = "EventFilterController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/eventFilters/{uid}/gist"
+backend = "rust"
+note = "EventFilterController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/eventFilters/{uid}/{property}/gist"
+backend = "rust"
+note = "EventFilterController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityInstanceFilters"
+backend = "rust"
+note = "TrackedEntityFilterController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityInstanceFilters/gist"
+backend = "rust"
+note = "TrackedEntityFilterController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityInstanceFilters/{uid}"
+backend = "rust"
+note = "TrackedEntityFilterController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityInstanceFilters/{uid}/gist"
+backend = "rust"
+note = "TrackedEntityFilterController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityInstanceFilters/{uid}/{property}/gist"
+backend = "rust"
+note = "TrackedEntityFilterController#getObjectPropertyGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageWorkingLists"
+backend = "rust"
+note = "ProgramStageWorkingListController#getObjectList"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageWorkingLists/gist"
+backend = "rust"
+note = "ProgramStageWorkingListController#getObjectListGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageWorkingLists/{uid}"
+backend = "rust"
+note = "ProgramStageWorkingListController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageWorkingLists/{uid}/gist"
+backend = "rust"
+note = "ProgramStageWorkingListController#getObjectGist"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageWorkingLists/{uid}/{property}/gist"
+backend = "rust"
+note = "ProgramStageWorkingListController#getObjectPropertyGist"

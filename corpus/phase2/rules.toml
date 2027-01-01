@@ -549,3 +549,13 @@ reason = "A Set of entities: its HashSet order depends on what Hibernate has cac
 key = "managedByGroups"
 paths = ["/api/users"]
 reason = "A Set of entities, see `managedGroups`."
+
+[[unordered]]
+key = "program.programIndicators"
+paths = ["/api/trackedEntityInstanceFilters", "/api/programStageWorkingLists"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities: its order depends on Hibernate's second-level cache (measured, see `/api/programs`)."
+
+[[unordered]]
+key = "programStage.programStageSections"
+paths = ["/api/programStageWorkingLists"]
+reason = "On an object nested in this type (`ref[*]`), a Set of entities: its order depends on Hibernate's second-level cache (measured, see `/api/programs`)."

@@ -95,6 +95,9 @@ pub const GIST_TYPES: &[&str] = &[
     "expressionDimensionItem",
     "user",
     "report",
+    "eventFilter",
+    "trackedEntityInstanceFilter",
+    "programStageWorkingList",
 ];
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -1057,6 +1060,7 @@ fn json_value(text: &str, kind: JsonKind) -> Option<String> {
                 .collect();
             Some(format!("[{}]", items.join(",")))
         }
+        JsonKind::Criteria(c) => c.read(text)?.plain_json(),
         // ReportingParams by a plain ObjectMapper: also its derived getters
         JsonKind::ReportParams => {
             let [period, org_unit]: [bool; 2] = serde_json::from_str(text).ok()?;

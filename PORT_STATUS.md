@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2812 | 0 | 291 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2797 | 0 | 306 |
 | — distinct handler methods | 770 | 753 | 0 | 17 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -632,6 +632,22 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Filters on `type` and `cacheStrategy` go to Java (enum mapping not checked).
 - The pinned Java refuses Jasper designs unless `jasper.reports.enabled = on`, so no fixture has one.
 - Evidence: `corpus/phase2/reports-{objects,lists,gist}.jsonl` (263 cases, four users).
+
+## Saved filters (session 4)
+
+- 15 new routes: `eventFilters`, `trackedEntityInstanceFilters`, `programStageWorkingLists`.
+- Their search criteria are JSON columns. `dhis-core-model/src/criteria.rs` describes the Java value
+  classes by their fields and reads a column into them; the metadata endpoints write the result
+  without nulls, Gist with nulls and with dates as milliseconds (so the gateway must run in Java's
+  time zone, as for other dates). Stored values Java may read otherwise (another JSON type, empty
+  strings, unknown members or constants, dates in another form) send the request to Java.
+- `enrollmentStatus`, `followup` and `enrollmentCreatedPeriod` of tracked entity filters are
+  derived from the criteria.
+- Event filters have no `code`: `query=` and Gist `code` are errors in Java and go there, as do
+  Gist requests for the three derived properties and filters on criteria.
+- Interpretations are postponed: Java only creates them with random ids (the metadata import ignores
+  them), which the corpora cannot name yet.
+- Evidence: `corpus/phase2/filters-{objects,lists,gist}.jsonl` (1084 cases, four users).
 
 ## Next tasks (session 4)
 

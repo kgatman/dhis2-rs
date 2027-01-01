@@ -21,6 +21,7 @@ use axum::extract::{Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use dhis_auth::CurrentUser;
+use dhis_core_model::criteria::{Criteria, FILTER_PERIOD, Item};
 use dhis_core_model::jsonb::{self, RenderKind};
 use dhis_core_model::locale::Locale;
 use dhis_query::attribute_flags::{OBJECT_TYPES, flag_sql, object_type, object_types_column};
@@ -157,6 +158,10 @@ enum Source {
     RelativePeriods(usize),
     /// `ReportParamsUserType`: reporting period and organisation unit, null when both are.
     ReportParams([usize; 2]),
+    /// The criteria of saved filters.
+    Criteria(usize, Criteria),
+    /// The getters of `TrackedEntityFilter` that read its query criteria.
+    OfEntityQuery(usize, EntityQueryGetter),
     /// `DataSet#getDataInputPeriods()`: `[iso period, opening date, closing date]` rows.
     InputPeriods(usize),
 }
@@ -209,6 +214,16 @@ const RELATIVE_PERIODS: [(&str, &str); 45] = [
     ("last12Weeks", "LAST_12_WEEKS"),
     ("last52Weeks", "LAST_52_WEEKS"),
 ];
+
+#[derive(Clone, Copy)]
+enum EntityQueryGetter {
+    /// `getEnrollmentStatus()`
+    Status,
+    /// `isFollowup()`: false without criteria
+    Followup,
+    /// `getEnrollmentCreatedPeriod()`: the buffers of a relative date filter
+    CreatedPeriod,
+}
 
 #[derive(Clone, Copy)]
 enum CollectionKind {
@@ -543,6 +558,13 @@ fn plan_sources(
                         let col = m.column.as_deref().ok_or(NotPorted("col"))?;
                         let i = sel.add(format!("e.{col}::text"), ColumnType::Text);
                         out.push((key, source(i)));
+                        continue;
+                    }
+                    // criteria stored as JSON: an object, or the list of event filters
+                    if let Some(c) = m.hibernate_type.as_deref().and_then(Criteria::of_type) {
+                        let col = m.column.as_deref().ok_or(NotPorted("col"))?;
+                        let i = sel.add(format!("e.{col}::text"), ColumnType::Text);
+                        out.push((key, Source::Criteria(i, c)));
                         continue;
                     }
                     if m.element_class.as_deref() == Some("org.hisp.dhis.dataset.DataInputPeriod") {
@@ -979,6 +1001,18 @@ fn class_override(
             let col = mapped_column(entity, "rawPeriods").ok_or(NotPorted("periods"))?;
             Some(Source::RelativePeriods(
                 sel.add(format!("e.{col}::text"), ColumnType::Text),
+            ))
+        }
+        ("TrackedEntityFilter", "enrollmentStatus" | "followup" | "enrollmentCreatedPeriod") => {
+            let col = mapped_column(entity, "entityQueryCriteria").ok_or(NotPorted("criteria"))?;
+            let getter = match name {
+                "enrollmentStatus" => EntityQueryGetter::Status,
+                "followup" => EntityQueryGetter::Followup,
+                _ => EntityQueryGetter::CreatedPeriod,
+            };
+            Some(Source::OfEntityQuery(
+                sel.add(format!("e.{col}::text"), ColumnType::Text),
+                getter,
             ))
         }
         // one property on two columns (`@Columns`), which the mapping export does not show
@@ -1812,6 +1846,37 @@ fn render(
                         .collect(),
                 }
             }
+            Source::Criteria(i, criteria) => {
+                let Some(t) = text(cells, *i) else { continue };
+                criteria_node(criteria.read(t).ok_or(bad)?)
+            }
+            Source::OfEntityQuery(i, getter) => {
+                let query = match text(cells, *i) {
+                    Some(t) => Some(Criteria::Entity.read(t).ok_or(bad)?),
+                    None => None,
+                };
+                let value = match (getter, &query) {
+                    (EntityQueryGetter::Followup, None) => Some(Item::Bool(false)),
+                    (_, None) => None,
+                    (EntityQueryGetter::Followup, Some(q)) => q.get("followUp").cloned(),
+                    (EntityQueryGetter::Status, Some(q)) => q.get("enrollmentStatus").cloned(),
+                    (EntityQueryGetter::CreatedPeriod, Some(q)) => q
+                        .get("enrollmentCreatedDate")
+                        .filter(|d| d.get("type") == Some(&Item::Text("RELATIVE".into())))
+                        .map(|d| {
+                            let buffer = |n| d.get(n).cloned().unwrap_or(Item::Int(0));
+                            Item::Object(
+                                FILTER_PERIOD,
+                                vec![
+                                    ("periodFrom", buffer("startBuffer")),
+                                    ("periodTo", buffer("endBuffer")),
+                                ],
+                            )
+                        }),
+                };
+                let Some(value) = value else { continue };
+                criteria_node(value)
+            }
             Source::RelativePeriods(i) => {
                 let stored: Vec<Value> = match text(cells, *i) {
                     None => vec![],
@@ -2098,6 +2163,25 @@ fn render(
         klass: ctx.schema.klass.as_str(),
         props,
     })
+}
+
+/// Criteria as the metadata endpoints write them: nulls left out.
+fn criteria_node(item: Item) -> Node {
+    match item {
+        Item::Null => Node::Scalar(Value::Null),
+        Item::Bool(b) => Node::Scalar(Value::Bool(b)),
+        Item::Int(i) => Node::Scalar(Value::from(i)),
+        Item::Text(t) | Item::Date(t) => Node::Scalar(Value::String(t)),
+        Item::Array(items) => Node::Array(items.into_iter().map(criteria_node).collect()),
+        Item::Object(klass, members) => Node::Bean {
+            klass,
+            props: members
+                .into_iter()
+                .filter(|(_, v)| *v != Item::Null)
+                .map(|(n, v)| (n.into(), criteria_node(v)))
+                .collect(),
+        },
+    }
 }
 
 /// The order of a persistent `Set<Integer>`. Hibernate makes the `HashSet` with 16 buckets when it
