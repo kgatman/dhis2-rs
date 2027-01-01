@@ -30,7 +30,7 @@ class Type:
         self.never_deleted = never_deleted
         # members: the collection in the API, its table, key, element and index column, the field in
         # Java, three elements: the first readable for all, the second not for corpuseditor
-        # handler: a deletion also updates the members; never_deleted: not by Rust
+        # handler: a deletion also updates the members, which Rust does for the types it writes; never_deleted: not by Rust
         # inverse: the element's type and its side of the collection
         # free: creating needs no authority. shared_members: they have a sharing of their own
         self.free, self.shared_members, self.id_column = free, shared_members, id_column
@@ -708,7 +708,7 @@ class Type:
         if "sharing" in self.has:
             add("set the sharing, with members", "PUT", {"public": "r-------"}, few, sub="/sharing", warm=True)
         add("set the translations, with members", "PUT", {"translations": TRANSLATIONS}, few, sub="/translations", warm=True)
-        deletes = "java" if self.handler or self.never_deleted else "rust"
+        deletes = "java" if self.name == "organisationUnitGroups" or self.never_deleted else "rust"
         add("delete with members", "DELETE", None, few, warm=True, by=deletes)
         add("delete with members as another user", "DELETE", None, few, user="corpussuper", by=deletes)
         add("create as corpuseditor", "POST", without | {name: refs(a)}, user="corpuseditor")
@@ -718,7 +718,47 @@ class Type:
         add("patch as corpuseditor, an unreadable member", "PATCH", [put("name", f"Patched {self.uid()}")],
             without | few | {"sharing": {"public": "rw------"}}, user="corpuseditor",
             by="java" if self.shared_members else "rust")
+        if self.handler and deletes == "rust":
+            self.build_deletions()
         self.build_items()
+
+    def build_deletions(self):
+        """Java updates and audits each member of a group that goes."""
+        member = {
+            "indicators": ("indicator", {"indicatorType": {"id": "Crp0IndT001"}, "numerator": "1", "denominator": "1"},
+                           {"legendSets": [{"id": "Crp0LSet002"}, {"id": "Crp0LSet001"}], "style": {"color": "#fff"}, "annualized": True, "decimals": 1}),
+            "dataElements": ("dataelement", {"domainType": "AGGREGATE", "valueType": "TEXT", "aggregationType": "NONE"},
+                             {"legendSets": [{"id": "Crp0LSet002"}, {"id": "Crp0LSet001"}], "style": {"color": "#fff"},
+                              "categoryCombo": {"id": "Crp0CCmb001"}, "commentOptionSet": {"id": "Crp0OSet001"}}),
+            "validationRules": ("validationrule", {"operator": "equal_to", "periodType": "Monthly", "leftSide": {"expression": "1"},
+                                                   "rightSide": {"expression": "2"}},
+                                {"organisationUnitLevels": [1, 2], "importance": "LOW", "instruction": "do"}),
+            "predictors": ("predictor", {"output": {"id": "Crp0DEl0000"}, "periodType": "Monthly", "generator": {"expression": "1"},
+                                         "sequentialSampleCount": 1, "annualSampleCount": 0, "organisationUnitDescendants": "SELECTED",
+                                         "organisationUnitLevels": []},
+                           {"organisationUnitLevels": [{"id": "Crp0OULv001"}], "sampleSkipTest": {"expression": "2"},
+                            "outputCombo": {"id": "Crp0COCm000"}, "sequentialSkipCount": 1}),
+        }
+        kind = self.members[0]
+        table, values, more_values = member[kind]
+        def add(name, values, given=None, **more):
+            n = self.uid()[-3:]
+            uids = [f"CrpWr{table[0].upper()}{i}{n}x" for i in "vw"]
+            before = [[f"/api/{kind}", {"id": u, "name": f"Member {u}", "shortName": f"Member {u}", "code": f"M {u}"} | values] for u in uids]
+            others = [{"type": kind, "table": table, "uid": u} for u in uids]
+            self.add(name, "DELETE", None, {kind: [{"id": u} for u in uids]} | (given or {}), before=before, others=others, **more)
+        open_ = {"sharing": {"public": "rw------", "users": {}, "userGroups": {}}}
+        add("delete, members of its own", values)
+        add("delete, members of its own, known to Java", values, warm=True)
+        add("delete, members with more", values | more_values)
+        add("delete, members with more, known to Java", values | more_values, warm=True)
+        add("delete, members of its own, as another user", values, user="corpussuper")
+        if "sharing" in self.has and self.shared_members:
+            add("delete, private members, as corpuseditor", values | {"sharing": {"public": "--------", "users": {}, "userGroups": {}}}, open_,
+                user="corpuseditor", by="java")
+            add("delete, members open to all, as corpuseditor", values | open_, open_, user="corpuseditor")
+        if kind == "dataElements":
+            add("delete, a member with an option set", values | {"optionSet": {"id": "Crp0OSet001"}}, by="java")
 
     def build_items(self):
         add, (name, table, _, (a, b, c)) = self.add, self.members
