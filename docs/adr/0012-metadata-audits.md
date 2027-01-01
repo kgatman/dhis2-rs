@@ -51,3 +51,9 @@ changed; a `PATCH` of a type with an inverse collection (`groupSets`) writes two
 the values from before but the new members and code; a deletion by someone else than the last editor
 writes an update first; `/sharing` and `/translations` leave the members out. Which fields are in
 `attributes` depends on the class (`@AuditAttribute`) and is listed per type.
+
+## Amendment: attribute values
+
+Java's `data` names the attributes with a value but not the values (`[{"<uid>":{}}]`); `attributes` has
+them, where the class audits them. Its check for changes goes by the same form: an update that changes
+only a value is stored but not audited. Reproduced.
