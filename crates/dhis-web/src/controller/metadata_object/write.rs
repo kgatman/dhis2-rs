@@ -89,7 +89,17 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .only_empty(&["fieldMask", "valueTypeOptions", "aggregationLevels"])
     .style_not_audited()
     .never_deleted(),
+    WriteType::new(OPTION, &[], &["code", "attributeValues"])
+        .created_updatable()
+        .style_not_audited()
+        .never_deleted(),
+    WriteType::new(OPTION_SET, &["version"], &["attributeValues"])
+        .positions_from(0)
+        .never_deleted(),
 ];
+
+const OPTION: &str = "option";
+const OPTION_SET: &str = "optionSet";
 
 #[derive(Debug)]
 pub struct WriteType {
@@ -114,6 +124,8 @@ pub struct WriteType {
     references_loaded: bool,
     /// Java leaves the style out of the audits of creations and updates.
     style_not_audited: bool,
+    /// The constructor sets `created`, and the column is updatable: replacing an object sets it anew.
+    created_updatable: bool,
     /// Properties that Rust does not write: an object that has one is Java's.
     only_empty: &'static [&'static str],
     /// No `DeletionHandler` updates the members when an object is deleted.
@@ -139,6 +151,7 @@ impl WriteType {
             audit_attributes,
             references_loaded: false,
             style_not_audited: false,
+            created_updatable: false,
             only_empty: &[],
             deleted_with_members: false,
             never_deleted: false,
@@ -177,6 +190,11 @@ impl WriteType {
 
     const fn style_not_audited(mut self) -> Self {
         self.style_not_audited = true;
+        self
+    }
+
+    const fn created_updatable(mut self) -> Self {
+        self.created_updatable = true;
         self
     }
 
@@ -490,6 +508,8 @@ const COMMON: &[&str] = &[
     "attributeValues",
 ];
 
+const OPTION_SET_CLASS: &str = "org.hisp.dhis.option.OptionSet";
+
 const CATEGORY_COMBO: &str = "org.hisp.dhis.category.CategoryCombo";
 
 /// A type that is referred to.
@@ -529,6 +549,8 @@ struct Collection {
     /// The position, for a list.
     index_column: Option<&'static str>,
     element: Referenced,
+    /// There is no join table: the elements refer to the object themselves (the options of a set).
+    by_reference: bool,
     /// The field of the element that is the other side of this collection.
     inverse: Option<&'static str>,
 }
@@ -542,6 +564,20 @@ impl Collection {
         let klass = mapped.element_class.as_deref()?;
         let field = p.field_name.as_deref()?;
         let element = Referenced::of(klass)?;
+        if mapped.table.is_none() {
+            let order = mapped.order_by.as_deref()?.split([' ', ',']).next()?;
+            return Some(Self {
+                name: p.collection_name.as_deref()?,
+                field,
+                table: element.table,
+                key_column: mapped.key_column.as_deref()?,
+                element_column: element.id,
+                index_column: Some(element.entity.properties.get(order)?.column.as_deref()?),
+                element,
+                by_reference: true,
+                inverse: None,
+            });
+        }
         let table = mapped.table.as_deref()?;
         let is_inverse = |m: &hibernate::MappedProperty| {
             m.inverse
@@ -556,6 +592,7 @@ impl Collection {
             element_column: mapped.element_column.as_deref()?,
             index_column: mapped.index_column.as_deref(),
             element,
+            by_reference: false,
             inverse: (element.entity.properties.iter())
                 .find(|(_, m)| is_inverse(m))
                 .map(|(name, _)| name.as_str()),
@@ -1376,6 +1413,7 @@ async fn write_items(
         audited: false,
         audits: Vec::new(),
         changed_members: Vec::new(),
+        option_sets: Vec::new(),
     };
     let persisted = w.lock(uid).await?;
     w.can_update(&persisted)?;
@@ -1425,7 +1463,9 @@ async fn write(
     let sinks = Sinks::of(&state.config, operation.audit_type()).map_err(NotPorted)?;
     // of what a deletion changes first
     let update_sinks = match operation {
-        Operation::Delete => Sinks::of(&state.config, AuditType::Update).map_err(NotPorted)?,
+        Operation::Delete | Operation::Create if changes_others(schema, operation) => {
+            Sinks::of(&state.config, AuditType::Update).map_err(NotPorted)?
+        }
         _ => None,
     };
     if uid.as_deref().is_some_and(|u| !is_valid_uid(u)) {
@@ -1453,6 +1493,7 @@ async fn write(
         audited: sinks.is_some() || update_sinks.is_some(),
         audits: Vec::new(),
         changed_members: Vec::new(),
+        option_sets: Vec::new(),
     };
     let (id, uid) = match (uid, given) {
         (None, Some(p)) => w.insert(p).await?,
@@ -1460,7 +1501,7 @@ async fn write(
         (Some(uid), given) => {
             let persisted = w.lock(&uid).await?;
             match (operation, given) {
-                (_, Some(p)) => w.update(&persisted, p, false).await?,
+                (_, Some(p)) => w.update(&persisted, &uid, p, false).await?,
                 (Operation::Patch, _) => {
                     let (object, without_attribute_values) = w.members(&persisted).await?;
                     // Java loads null as empty, and audits that as a change of its own
@@ -1468,7 +1509,7 @@ async fn write(
                         return Err(NotPorted("metadata audit: attribute values"));
                     }
                     let p = payload(&target, &patched(&target, object, body)?)?;
-                    w.update(&persisted, p, true).await?;
+                    w.update(&persisted, &uid, p, true).await?;
                 }
                 (Operation::Delete, _) => w.delete(&persisted).await?,
                 (Operation::Sharing, _) => w.set_sharing(&persisted, body).await?,
@@ -1479,6 +1520,7 @@ async fn write(
     };
     let changed_members = std::mem::take(&mut w.changed_members);
     let audited = std::mem::take(&mut w.audits);
+    let option_sets = std::mem::take(&mut w.option_sets);
     let mut audits = Vec::new();
     for entry in &audited {
         let sinks = if entry.audit_type == operation.audit_type() {
@@ -1487,16 +1529,20 @@ async fn write(
             &update_sinks
         };
         let Some(sinks) = sinks else { continue };
+        let (target, uid) = match &entry.of {
+            Some((target, uid)) => (&**target, uid),
+            None => (&target, &uid),
+        };
         let audit = Audit {
             audit_type: entry.audit_type,
             created_by: &identity.username,
-            klass: &schema.klass,
-            uid: &uid,
+            klass: &target.schema.klass,
+            uid,
             code: entry.code.as_deref(),
             attributes: target.write_type.audit_attributes,
             attribute_values: &entry.attribute_values,
             references: &entry.references,
-            data: entry.state.audit_data(&target, &uid),
+            data: entry.state.audit_data(target, uid),
         };
         audit.insert(sinks, &mut tx).await.map_err(db)?;
         audits.push((audit, sinks));
@@ -1511,7 +1557,16 @@ async fn write(
     if let Some(c) = &target.collection {
         publish_members(invalidation, schema, c, id, &changed_members).await;
     }
+    for id in option_sets {
+        (invalidation.publish(Change::Update, OPTION_SET_CLASS, id)).await;
+        (invalidation.publish_collection(OPTION_SET_CLASS, "options", &[id])).await;
+    }
     Ok(answer(operation, schema, &uid, parts))
+}
+
+/// Whether the write also audits an update of something else.
+fn changes_others(schema: &RegisteredSchema, operation: Operation) -> bool {
+    operation == Operation::Delete || schema.singular == OPTION
 }
 
 /// Tells Java about an object's collection, and the elements added to it or taken from it.
@@ -1703,6 +1758,8 @@ struct Entry {
     attribute_values: String,
     /// The single references, by property and uid.
     references: Vec<(&'static str, String)>,
+    /// The object, if it is not the one that is written.
+    of: Option<(Arc<Target>, String)>,
 }
 
 impl Entry {
@@ -1720,6 +1777,41 @@ impl Entry {
                 })
                 .collect(),
             state,
+            of: None,
+        }
+    }
+}
+
+/// The higher version counts; if nobody has raised it, Java does.
+fn next_version(stored: i32, given: i32) -> Option<i32> {
+    match stored == given {
+        true => given.checked_add(1),
+        false => Some(stored.max(given)),
+    }
+}
+
+/// The set of an option that is written.
+struct OptionSet {
+    target: Arc<Target>,
+    id: i64,
+    uid: String,
+    state: ObjectState,
+    /// The one given for the option.
+    position: Option<i32>,
+    /// Those of its options.
+    positions: Vec<Option<i32>>,
+}
+
+impl OptionSet {
+    /// `OptionSet#addOption`: without a position it comes last, although 0 is stored.
+    fn add(&mut self, option: String) {
+        let last = self.positions.len();
+        let index = self.position.map_or(last, |position| {
+            let after = |p: &Option<i32>| p.is_none_or(|p| p > position);
+            self.positions.iter().position(after).unwrap_or(last)
+        });
+        if let Some(options) = &mut self.state.members {
+            options.insert(index, option);
         }
     }
 }
@@ -1736,6 +1828,8 @@ struct Writer<'a> {
     audits: Vec<Entry>,
     /// The ids of the elements added to or taken from the collection.
     changed_members: Vec<i64>,
+    /// The ids of the option sets an option was or is in: Java caches their options.
+    option_sets: Vec<i64>,
 }
 
 impl Writer<'_> {
@@ -1870,6 +1964,135 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// `VersionedObjectObjectBundleHook#preUpdate` and `OptionService#validateOptionSet`.
+    async fn check_option_set(
+        &mut self,
+        payload: &mut Payload,
+        persisted: Option<&Persisted>,
+    ) -> Result<(), NotPorted> {
+        if self.target.schema.singular != OPTION_SET {
+            return Ok(());
+        }
+        let value_type = payload.values.get("valueType");
+        if value_type == Some(&Stored::Text(Some("MULTI_TEXT".into())))
+            && !payload.members.is_empty()
+        {
+            return Err(NotPorted("payload: multiple options"));
+        }
+        let Some(persisted) = persisted else {
+            return Ok(());
+        };
+        let stored: Option<i32> =
+            sqlx::query_scalar("select version from optionset where optionsetid = $1")
+                .bind(persisted.id)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+        let (Some(stored), Some(Stored::Int(given))) = (stored, payload.values.get("version"))
+        else {
+            return Err(NotPorted("version"));
+        };
+        let version = next_version(stored, *given).ok_or(NotPorted("version"))?;
+        payload.values.insert("version", Stored::Int(version));
+        Ok(())
+    }
+
+    /// `SortableObjectBundleHook` and `OptionObjectBundleHook`: gives the option a position and
+    /// returns the set it will be in, as it is now.
+    async fn check_option(
+        &mut self,
+        payload: &mut Payload,
+        uid: &str,
+        persisted: Option<&Persisted>,
+    ) -> Result<Option<OptionSet>, NotPorted> {
+        if self.target.schema.singular != OPTION {
+            return Ok(None);
+        }
+        let position = match payload.values.get("sortOrder") {
+            Some(Stored::Int(n)) => Some(*n),
+            _ => None,
+        };
+        (payload.values).insert("sortOrder", Stored::Int(position.unwrap_or(0)));
+        if let Some(persisted) = persisted {
+            let before: Option<i64> =
+                sqlx::query_scalar("select optionsetid from optionvalue where optionvalueid = $1")
+                    .bind(persisted.id)
+                    .fetch_one(&mut *self.tx)
+                    .await
+                    .map_err(db)?;
+            self.option_sets.extend(before);
+        }
+        let Some(Stored::Reference(Some(set))) = payload.values.get("optionSet") else {
+            return Ok(None);
+        };
+        let schema = registered::by_singular(OPTION_SET).ok_or(NotPorted("type"))?;
+        let target = Arc::new(Target::of(schema)?);
+        let mut w = Writer {
+            tx: &mut *self.tx,
+            target: &target,
+            user: self.user,
+            username: self.username,
+            audited: self.audited,
+            audits: Vec::new(),
+            changed_members: Vec::new(),
+            option_sets: Vec::new(),
+        };
+        let persisted = w.lock(set).await?;
+        let state = w.state_with_attributes(&persisted).await?;
+        if state.values.get("valueType") == Some(&Stored::Text(Some("MULTI_TEXT".into()))) {
+            return Err(NotPorted("payload: multiple options"));
+        }
+        let text = |name| match payload.values.get(name) {
+            Some(Stored::Text(Some(s))) => Ok(s.clone()),
+            _ => Err(NotPorted("payload: required property missing")),
+        };
+        let options: Vec<(String, String, String, Option<i32>)> = sqlx::query_as(
+            "select uid, name, code, sort_order from optionvalue where optionsetid = $1 \
+             order by sort_order, optionvalueid",
+        )
+        .bind(persisted.id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        let (name, code) = (text("name")?, text("code")?);
+        if (options.iter()).any(|(other, n, c, _)| other != uid && (*n == name || *c == code)) {
+            return Err(NotPorted("option exists in the set"));
+        }
+        if !self.option_sets.contains(&persisted.id) {
+            self.option_sets.push(persisted.id);
+        }
+        Ok(Some(OptionSet {
+            id: persisted.id,
+            uid: set.clone(),
+            position,
+            positions: options.into_iter().map(|(_, _, _, n)| n).collect(),
+            target,
+            state,
+        }))
+    }
+
+    /// `VersionedObjectObjectBundleHook`, for a new or patched option: its set gets a new version,
+    /// which is audited, but is not otherwise updated.
+    async fn raise_version(&mut self, mut set: OptionSet) -> Result<(), NotPorted> {
+        let Some(Stored::Int(version)) = set.state.values.get_mut("version") else {
+            return Err(NotPorted("version"));
+        };
+        *version = version.checked_add(1).ok_or(NotPorted("version"))?;
+        sqlx::query("update optionset set version = $2 where optionsetid = $1")
+            .bind(set.id)
+            .bind(*version)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        if self.audited {
+            let object = set.state.clone();
+            let mut entry = Entry::new(AuditType::Update, set.state, &object);
+            entry.of = Some((set.target, set.uid));
+            self.audits.push(entry);
+        }
+        Ok(())
+    }
+
     /// The sharing to store: `preCreateBundleObject` (without public access everything is reset),
     /// then `SecurityCheck`/`verifySharing` and the user references of `ReferencesCheck`.
     async fn new_sharing(
@@ -1992,6 +2215,7 @@ impl Writer<'_> {
 
     /// `handleCreates` with `IdentifiableObjectBundleHook#preCreate`.
     async fn insert(&mut self, mut payload: Payload) -> Result<(i64, String), NotPorted> {
+        let read = time::now_millis();
         if !dhis_acl::can_create(self.user, self.target.schema) {
             return Err(NotPorted("not allowed"));
         }
@@ -2001,6 +2225,8 @@ impl Writer<'_> {
         }
         self.default_category_combo(&mut payload).await?;
         self.check_data_element(&payload, None).await?;
+        self.check_option_set(&mut payload, None).await?;
+        let option_set = self.check_option(&mut payload, &uid, None).await?;
         let user_id = self.prepare_write(&payload.attribute_values).await?;
         let mut sharing = self.new_sharing(payload.sharing.take(), None).await?;
         if self.target.has("sharing") {
@@ -2009,7 +2235,11 @@ impl Writer<'_> {
                 .get_or_insert_with(|| self.user.uid.to_string());
         }
         let now = time::now_millis();
-        let created = time::format_iso_millis(payload.created.unwrap_or(now));
+        let created = match self.target.write_type.created_updatable {
+            true => read,
+            false => now,
+        };
+        let created = time::format_iso_millis(payload.created.unwrap_or(created));
         if self.audited {
             let state = ObjectState {
                 values: payload.values.clone(),
@@ -2020,7 +2250,7 @@ impl Writer<'_> {
                 created: Some(created.clone()),
                 created_by: (self.target.has("createdBy")).then(|| self.user.uid.to_string()),
                 last_updated: Some(time::format_iso_millis(now)),
-                last_updated_by: Some(self.user.uid.to_string()),
+                last_updated_by: self.last_updated_by(),
             };
             self.audit(AuditType::Create, state);
         }
@@ -2049,6 +2279,10 @@ impl Writer<'_> {
             .map_err(db)?;
         self.set_members(id, &payload.members).await?;
         self.forget_deletion(id).await?;
+        if let Some(mut set) = option_set {
+            set.add(uid.clone());
+            self.raise_version(set).await?;
+        }
         Ok((id, uid))
     }
 
@@ -2110,17 +2344,32 @@ impl Writer<'_> {
     async fn update(
         &mut self,
         persisted: &Persisted,
+        uid: &str,
         mut payload: Payload,
         patch: bool,
     ) -> Result<(), NotPorted> {
+        let read = time::now_millis();
         self.can_update(persisted)?;
         self.default_category_combo(&mut payload).await?;
         self.check_data_element(&payload, Some(persisted)).await?;
+        self.check_option_set(&mut payload, Some(persisted)).await?;
+        let option_set = self
+            .check_option(&mut payload, uid, Some(persisted))
+            .await?;
         let user_id = self.prepare_write(&payload.attribute_values).await?;
         let sharing = self
             .new_sharing(payload.sharing.take(), persisted.creator.as_deref())
             .await?;
         let now = time::now_millis();
+        let updatable = self.target.write_type.created_updatable;
+        if patch && updatable && payload.created.is_some() {
+            return Err(NotPorted("patch: created"));
+        }
+        // elsewhere not stored, but Java audits it
+        let created = (!patch).then(|| {
+            let absent = if updatable { read } else { now };
+            time::format_iso_millis(payload.created.unwrap_or(absent))
+        });
         if self.audited {
             let mut before = self.state(persisted).await?;
             let after = ObjectState {
@@ -2129,23 +2378,14 @@ impl Writer<'_> {
                 translations: payload.translations.clone(),
                 members: Some(payload.members.clone()),
                 attribute_values: Some(payload.attribute_values.clone()),
-                created: if patch {
-                    before.created.clone()
-                } else {
-                    // not stored, but this is what Java audits
-                    Some(time::format_iso_millis(payload.created.unwrap_or(now)))
-                },
+                created: created.clone().or_else(|| before.created.clone()),
                 created_by: persisted.creator.clone(),
                 last_updated: Some(time::format_iso_millis(now)),
-                last_updated_by: Some(self.user.uid.to_string()),
+                last_updated_by: self.last_updated_by(),
             };
             // the members are always taken out and put in anew
             let has_members = |state: &ObjectState| state.members.iter().any(|m| !m.is_empty());
-            let changed = after.differs(&before)
-                || self.target.has_inverse
-                || self.target.write_type.members_replaced
-                || has_members(&before)
-                || has_members(&after);
+            let has_members = has_members(&before) || has_members(&after);
             // the members are the new ones already
             before.members.clone_from(&after.members);
             let styles: Vec<&'static str> = (self.target.fields.iter())
@@ -2168,16 +2408,29 @@ impl Writer<'_> {
                     before.values.insert(style, Stored::Text(None));
                 }
                 self.audits
-                    .push(Entry::new(AuditType::Update, before, &after));
+                    .push(Entry::new(AuditType::Update, before.clone(), &after));
             }
-            if changed || !styles.is_empty() {
+            let changed = after.differs(&before)
+                || updatable && after.created != before.created
+                || self.target.has_inverse
+                || self.target.write_type.members_replaced
+                || has_members;
+            if changed {
                 self.audit(AuditType::Update, after);
             }
         }
         let references = self.reference_ids(&payload.values).await?;
-        let a = Assignments::payload(self.target, user_id, now, &sharing, &payload, &references)?;
+        let mut a =
+            Assignments::payload(self.target, user_id, now, &sharing, &payload, &references)?;
+        if let Some(created) = created.filter(|_| updatable) {
+            a.add(self.target.column("created")?, created, "::timestamp")?;
+        }
         self.execute_update(persisted, a).await?;
-        self.set_members(persisted.id, &payload.members).await
+        self.set_members(persisted.id, &payload.members).await?;
+        match option_set {
+            Some(set) if patch => self.raise_version(set).await,
+            _ => Ok(()),
+        }
     }
 
     /// The ids of references. They must exist and be readable for the user (`ReferencesCheck`).
@@ -2230,14 +2483,15 @@ impl Writer<'_> {
     /// The elements of the collection, a list's in order.
     async fn member_uids(&mut self, c: &Collection, id: i64) -> Result<Vec<String>, NotPorted> {
         let sql = format!(
-            "select x.{} from {} m join {} x on x.{} = m.{} where m.{} = $1 order by m.{}",
+            "select x.{} from {} m join {} x on x.{} = m.{} where m.{} = $1 order by m.{}, x.{}",
             c.element.uid,
             c.table,
             c.element.table,
             c.element.id,
             c.element_column,
             c.key_column,
-            c.index_column.unwrap_or(c.element_column)
+            c.index_column.unwrap_or(c.element_column),
+            c.element.id
         );
         sqlx::query_scalar(AssertSqlSafe(sql))
             .bind(id)
@@ -2246,12 +2500,40 @@ impl Writer<'_> {
             .map_err(db)
     }
 
+    /// Java numbers and audits the elements whose position changes, which Rust leaves to it.
+    async fn check_same_elements(
+        &mut self,
+        c: &Collection,
+        id: i64,
+        new: &[i64],
+    ) -> Result<(), NotPorted> {
+        let position = c.index_column.ok_or(NotPorted("list positions"))?;
+        let sql = format!(
+            "select {element}, {position} from {} where {} = $1 order by {position}, {element}",
+            c.table,
+            c.key_column,
+            element = c.element_column
+        );
+        let old: Vec<(i64, Option<i32>)> = sqlx::query_as(AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        let new = new.iter().zip(0..).map(|(id, n)| (*id, Some(n)));
+        (old.into_iter().eq(new))
+            .then_some(())
+            .ok_or(NotPorted("other elements or positions"))
+    }
+
     /// Makes `uids` the elements of the collection, in this order.
     async fn set_members(&mut self, id: i64, uids: &[String]) -> Result<(), NotPorted> {
         let Some(c) = &self.target.collection else {
             return Ok(());
         };
         let new = self.resolve(c.element, uids).await?;
+        if c.by_reference {
+            return self.check_same_elements(c, id, &new).await;
+        }
 
         let sql = format!(
             "select {} from {} where {} = $1 order by {}",
@@ -2417,11 +2699,12 @@ impl Writer<'_> {
         let stored = payload(self.target, &object)?;
         let sql = format!(
             "select date_trunc('milliseconds', e.{})::text, date_trunc('milliseconds', e.{})::text, \
-             u.uid from {} e left join userinfo u on u.userinfoid = e.{} where e.{} = $1",
+             u.uid from {} e left join userinfo u on u.userinfoid = {} where e.{} = $1",
             self.target.column("created")?,
             self.target.column("lastUpdated")?,
             self.target.table,
-            self.target.column("lastUpdatedBy")?,
+            (self.target.optional_column("lastUpdatedBy"))
+                .map_or("null".into(), |column| format!("e.{column}")),
             self.target.id_column
         );
         type Row = (Option<String>, Option<String>, Option<String>);
@@ -2473,7 +2756,7 @@ impl Writer<'_> {
                 ", '{}', (select coalesce(json_agg(json_build_object('id', x.{uid}) order by {}), '[]') \
                  from {} m join {table} x on x.{id} = m.{} where m.{} = e.{})",
                 c.name,
-                c.index_column.map_or(format!("x.{uid}"), |i| format!("m.{i}")),
+                c.index_column.map_or(format!("x.{uid}"), |i| format!("m.{i}, x.{id}")),
                 c.table,
                 c.element_column,
                 c.key_column,
@@ -2573,6 +2856,10 @@ impl Writer<'_> {
             .ok_or(NotPorted("not allowed"))
     }
 
+    fn last_updated_by(&self) -> Option<String> {
+        (self.target.has("lastUpdatedBy")).then(|| self.user.uid.to_string())
+    }
+
     async fn user_id(&mut self) -> Result<i64, NotPorted> {
         let id = sqlx::query_scalar("select userinfoid from userinfo where uid = $1")
             .bind(self.user.uid)
@@ -2598,7 +2885,7 @@ impl Writer<'_> {
             change(&mut after);
             let changed = after.differs(&before);
             after.last_updated = Some(time::format_iso_millis(now));
-            after.last_updated_by = Some(self.user.uid.to_string());
+            after.last_updated_by = self.last_updated_by();
             after.members = None;
             // nor does it load what the object refers to
             let write_type = self.target.write_type;
@@ -2661,7 +2948,10 @@ impl Assignments {
     fn changed(&mut self, target: &Target, user_id: i64, now: i64) -> Result<(), NotPorted> {
         let now = time::format_iso_millis(now);
         self.add(target.column("lastUpdated")?, now, "::timestamp")?;
-        self.add(target.column("lastUpdatedBy")?, user_id, "")
+        match target.optional_column("lastUpdatedBy") {
+            Some(column) => self.add(column, user_id, ""),
+            None => Ok(()),
+        }
     }
 
     /// What a creation and an update have in common.
@@ -2756,16 +3046,18 @@ mod tests {
             for p in *primitives {
                 assert!(target.fields.iter().any(|f| f.name == *p && f.primitive));
             }
-            for f in [
-                "uid",
-                "created",
-                "lastUpdated",
-                "lastUpdatedBy",
-                "translations",
-            ] {
+            for f in ["uid", "created", "lastUpdated", "translations"] {
                 assert!(target.column(f).is_ok(), "{singular}: {f}");
             }
         }
+    }
+
+    #[test]
+    fn versions() {
+        assert_eq!(next_version(3, 3), Some(4));
+        assert_eq!(next_version(3, 0), Some(3));
+        assert_eq!(next_version(3, 9), Some(9));
+        assert_eq!(next_version(i32::MAX, i32::MAX), None);
     }
 
     #[test]

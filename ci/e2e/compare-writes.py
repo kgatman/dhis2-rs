@@ -101,15 +101,21 @@ def row(s, uid):
     if not text:
         return None
     r = json.loads(text)
-    r["created = lastupdated"] = r["created"] == r["lastupdated"]
-    r.pop(s["table"] + "id")
+    if s["type"] != "options":  # Java takes the two times separately: equal or not by chance
+        r["created = lastupdated"] = r["created"] == r["lastupdated"]
+    r.pop("optionvalueid" if s["table"] == "optionvalue" else s["table"] + "id")
+    if r.get("optionsetid"):
+        r["optionsetid"] = sql(f"select uid from optionset where optionsetid = {r['optionsetid']}")
     if isinstance(r.get("translations"), list):  # a set
         r["translations"].sort(key=json.dumps)
     if "members table" in s:  # [table, key column, element column, index column]
         table, key, element, *index = s["members table"]
         where = f"{key} = (select {s.get('id column', key)} from {s['table']} where uid = '{uid}')"
+        order = ", ".join(index) or element
+        if table == "optionvalue":  # several can have the same position
+            order += ", optionvalueid"
         r["members"] = json.loads(sql(
-            f"select coalesce(json_agg({element} order by {index[0] if index else element}), '[]') from {table} where {where}"))
+            f"select coalesce(json_agg({element} order by {order}), '[]') from {table} where {where}"))
         if index:
             r["positions"] = sql(f"select string_agg({index[0]}::text, ',' order by {index[0]}) from {table} where {where}")
     return r
@@ -145,7 +151,8 @@ def audits(s, uid, started, last):
             if name in s.get("sets", []):
                 value.sort()
         # a PUT's audit shows a `created` of its own
-        entry["created = lastUpdated"] = entry["created"] == entry["lastUpdated"]
+        if s["type"] != "options":
+            entry["created = lastUpdated"] = entry["created"] == entry["lastUpdated"]
     return {"rows": rows, "lines": lines}
 
 
@@ -187,10 +194,22 @@ def run(s, send):
     uid = s["uid"]
     prepared = time.time()
     request(java, "DELETE", f"/api/{s['type']}/{uid}")
+    # objects around it, which the write may change too
+    others = s.get("others", [])
+    for other in others:
+        request(java, "DELETE", f"/api/{other['type']}/{other['uid']}")
+    for path, body in s.get("before", []) + s.get("after", []):
+        request(java, "DELETE", f"{path}/{body['id']}")
+    for path, body in s.get("before", []):
+        status, _, text = request(java, "POST", path, body)
+        assert status == 201, (s["name"], status, text)
     if s.get("given") is not None:
         status, _, text = request(java, "POST", f"/api/{s['type']}", {"id": uid} | s["given"],
                                   s.get("given by", "admin"))
         assert status == 201, (s["name"], status, text)
+        for path, body in s.get("after", []):
+            status, _, text = request(java, "POST", path, body)
+            assert status == 201, (s["name"], status, text)
         for statement in s.get("sql", []):
             sql(statement)
         if s.get("sql"):
@@ -198,8 +217,15 @@ def run(s, send):
             assert request(java, "POST", "/api/maintenance?cacheClear=true")[0] in (200, 204)
     if s.get("warm"):
         seen_by_java(s, uid)
+        for other in others:
+            seen_by_java(other, other["uid"])
     if audit_log and s.get("given") is not None:
         audits(s, uid, prepared, "CREATE")
+    if audit_log and others:
+        # the last of these is that of an option put into its set
+        for other in others:
+            audits(other, other["uid"], prepared, "CREATE")
+        time.sleep(0.3)
     started = time.time()
     status, headers, text = send(s["method"], s["path"], s.get("body"),
                                  s.get("user", "admin"), s.get("headers"))
@@ -215,6 +241,11 @@ def run(s, send):
     target = generated or uid
     out = {"status": status, "headers": headers, "body": text, "row": row(s, target),
            "deletion": recorded_deletion(target), "java": seen_by_java(s, target)}
+    if audit_log and others:
+        audits(s, target, started, s.get("audited"))
+        time.sleep(0.3)
+    out["others"] = [{"row": row(other, other["uid"]), "java": seen_by_java(other, other["uid"]),
+                      "audits": audits(other, other["uid"], started, None) if audit_log else None} for other in others]
     cleanup, _, answer = request(java, "DELETE", f"/api/{s['type']}/{target}")
     assert cleanup in (200, 404), (s["name"], "deleted afterwards", cleanup, answer[:300])
     deleted = cleanup == 200
@@ -223,6 +254,11 @@ def run(s, send):
         if status == 404:
             last = None
         out["audits"] = audits(s, target, started, last)
+    for other in others:  # a set takes its options with it
+        status = request(java, "DELETE", f"/api/{other['type']}/{other['uid']}")[0]
+        assert status in (200, 404), (s["name"], other["uid"], status)
+    for path, body in s.get("before", []) + s.get("after", []):  # what is no longer in a set
+        request(java, "DELETE", f"{path}/{body['id']}")
     out = fresh(json.dumps(out, sort_keys=True, indent=1), prepared, started)
     return out.replace(target, "<uid>") if generated else out
 
@@ -304,7 +340,9 @@ def create_attributes():
             ("Crp0Attr094", "DATE", False, "indicatorGroup", "rw------"),
             ("Crp0Attr095", "TEXT", False, "indicator", "--------"),
             ("Crp0Attr096", "TEXT", False, "categoryOption", "--------"),
-            ("Crp0Attr097", "TEXT", False, "dataElement", "--------")):
+            ("Crp0Attr097", "TEXT", False, "dataElement", "--------"),
+            ("Crp0Attr098", "TEXT", False, "option", "--------"),
+            ("Crp0Attr099", "TEXT", False, "optionSet", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,
             f"{of}Attribute": True, "sharing": {"public": public}})

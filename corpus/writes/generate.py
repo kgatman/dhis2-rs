@@ -124,7 +124,8 @@ class Type:
             "userGroups": {GROUP: {"id": GROUP, "access": "r-------"}}}, sub="/sharing", by="rust" if sharing else "java")
         add("set the translations", "PUT", {"translations": TRANSLATIONS}, sub="/translations")
         if "style" in self.zero:
-            add("set the sharing, with other values", "PUT", {"public": "r-------"}, self.others, sub="/sharing")
+            add("set the sharing, with other values", "PUT", {"public": "r-------"}, self.others, sub="/sharing",
+                by="rust" if sharing else "java")
             add("set the translations, with other values", "PUT", {"translations": TRANSLATIONS}, self.others, sub="/translations")
             add("patch the style", "PATCH", [put("style", {"color": "#123456"})], self.others)
             add("patch a part of the style", "PATCH", [put("style/icon", "x")], self.others, by="java")
@@ -140,7 +141,97 @@ class Type:
             self.build_attributes()
         if self.name == "dataElements":
             self.build_data_elements()
+        if self.name == "options":
+            self.build_options()
+        if self.name == "optionSets":
+            self.build_option_sets()
         return self.scenarios
+
+    def build_options(self):
+        """Options in sets, which Java updates with them."""
+        def around(name, method, body=None, given=None, positions=(0, 5), audited=True, sets=1, set_values={}, **more):
+            n = self.uid()[-3:]
+            first, second = f"CrpWrOSx{n}", f"CrpWrOSy{n}"
+            point = lambda v: {k: ({"id": {1: first, 2: second}[x]} if k == "optionSet" and isinstance(x, int) else x)
+                               for k, x in v.items()} if isinstance(v, dict) else v
+            if isinstance(body, list):
+                body = [point(o) if o["path"] != "/optionSet" or "value" not in o
+                        else o | {"value": {"id": {1: first, 2: second}[o["value"]]}} for o in body]
+            new = lambda uid: ["/api/optionSets", {"id": uid, "name": f"Set {uid}", "valueType": "TEXT"} | set_values]
+            in_set = [["/api/options", {"id": f"CrpWrOp{'vw'[i]}{n}", "name": f"Other {i}", "code": f"other{i}", "sortOrder": p,
+                                       "optionSet": {"id": first}}] for i, p in enumerate(positions)]
+            more["before"] = [new(u) for u in (first, second)[:sets]] + in_set
+            more["others"] = [{"type": "optionSets", "table": "optionset", "uid": u,
+                               "members table": ["optionvalue", "optionsetid", "uid", "sort_order"]} for u in (first, second)[:sets]]
+            if audited:
+                more["audited"] = "CREATE" if method == "POST" else "UPDATE"
+            self.add(name, method, point(body), point(given), warm=True, **more)
+
+        of, in_set = (lambda i, **v: {"optionSet": i} | v), {"optionSet": 1}
+        name = lambda: [put("name", f"Patched {self.uid()}")]
+        around("create in a set", "POST", in_set)
+        around("create in an empty set", "POST", in_set, positions=())
+        for p in (-1, 0, 3, 5, 9, None):
+            around(f"create in a set at {p}", "POST", of(1, sortOrder=p))
+        around("create in a set of a higher version", "POST", in_set, set_values={"version": 41})
+        around("create in a set with a description", "POST", in_set, set_values={"description": "about", "code": "-x-"})
+        around("create in a set as corpussuper", "POST", in_set, user="corpussuper")
+        around("create with the code of another option", "POST", of(1, code="other1"), audited=False, by="java")
+        around("create with the name of another option", "POST", of(1, name="Other 0"), audited=False, by="java")
+        around("create with the code of an option elsewhere", "POST", of(2, code="other1"), sets=2)
+        around("create in a set of several", "POST", in_set, set_values={"valueType": "MULTI_TEXT"}, by="java")
+        self.add("create in an unknown set", "POST", {"optionSet": {"id": "Crp0Nosuch1"}}, by="java")
+        around("replace in a set", "PUT", of(1, description="new"), in_set)
+        around("replace with the same in a set", "PUT", in_set, in_set, audited=False)
+        around("replace at another position", "PUT", of(1, sortOrder=8), in_set)
+        around("replace, without a position", "PUT", of(1, sortOrder="-"), of(1, sortOrder=3))
+        around("replace, into another set", "PUT", of(2), in_set, sets=2)
+        around("replace, out of the set", "PUT", {}, in_set)
+        around("replace, into a set", "PUT", in_set, {})
+        around("replace with the code of another option", "PUT", of(1, code="other0"), in_set, audited=False, by="java")
+        around("replace with a style in a set", "PUT", of(1, style={"icon": "i"}), of(1, style={"color": "#fff"}))
+        around("patch in a set", "PATCH", name(), in_set)
+        around("patch nothing in a set", "PATCH", [], in_set, audited=False)
+        around("patch as corpussuper in a set", "PATCH", name(), in_set, user="corpussuper")
+        around("patch the position", "PATCH", [put("sortOrder", 8)], in_set)
+        around("patch into another set", "PATCH", [put("optionSet", 2)], in_set, sets=2)
+        around("patch out of the set", "PATCH", [{"op": "remove", "path": "/optionSet"}], in_set)
+        around("patch into a set", "PATCH", [put("optionSet", 1)], {})
+        around("patch with a style in a set", "PATCH", name(), of(1, style={"color": "#fff"}))
+        around("patch the code to that of another option", "PATCH", [put("code", "other0")], in_set, audited=False, by="java")
+        around("set the translations in a set", "PUT", {"translations": TRANSLATIONS}, in_set, sub="/translations")
+        around("delete from a set", "DELETE", None, in_set, audited=False, by="java")
+
+    def build_option_sets(self):
+        add = self.add
+        for given, new in ((0, 0), (4, 4), (4, 2), (4, 7), (4, "-")):
+            add(f"replace version {given} with {new}", "PUT", {"version": new}, {"version": given})
+        add("patch the version", "PATCH", [put("version", 9)], {"version": 4})
+        add("patch to a lower version", "PATCH", [put("version", 1)], {"version": 4})
+        add("patch the value type", "PATCH", [put("valueType", "NUMBER")])
+        add("create with several options", "POST", {"valueType": "MULTI_TEXT"})
+        add("create with options null", "POST", {"options": None}, by="java")
+
+        def with_options(name, method, body=None, positions=(0, 1), **more):
+            n = self.uid()[-3:]
+            uids = [f"CrpWrOp{'vw'[i]}{n}" for i in range(len(positions))]
+            if isinstance(body, dict) and "options" in body:
+                body = body | {"options": [{"id": uids[i]} for i in body["options"]]}
+            more["after"] = [["/api/options", {"id": u, "name": f"Option {u}", "code": u, "sortOrder": p,
+                                               "optionSet": {"id": self.uid()}}] for u, p in zip(uids, positions)]
+            more["others"] = [{"type": "options", "table": "optionvalue", "uid": u} for u in uids]
+            self.add(name, method, body, warm=True, **{"audited": "UPDATE"} | more)
+        with_options("replace, the same options", "PUT", {"options": [0, 1], "description": "x"})
+        with_options("replace, without the options", "PUT", {}, by="java")
+        with_options("replace, one option taken out", "PUT", {"options": [0]}, by="java")
+        with_options("replace, another order", "PUT", {"options": [1, 0]}, by="java")
+        with_options("replace, the same options elsewhere", "PUT", {"options": [0, 1]}, positions=(1, 2), by="java")
+        with_options("patch, with options", "PATCH", [put("description", "x")])
+        with_options("patch nothing, with options", "PATCH", [])
+        with_options("patch, with options elsewhere", "PATCH", [put("description", "x")], positions=(1, 4), by="java")
+        with_options("patch to several, with options", "PATCH", [put("valueType", "MULTI_TEXT")], by="java")
+        with_options("set the sharing, with options", "PUT", {"public": "r-------"}, sub="/sharing")
+        with_options("set the translations, with options", "PUT", {"translations": TRANSLATIONS}, sub="/translations")
 
     def build_data_elements(self):
         add, options = self.add, {"valueType": "TEXT", "aggregationType": "NONE", "optionSet": {"id": "Crp0OSet001"}}
@@ -197,7 +288,8 @@ class Type:
         add("patch nothing, with an attribute value", "PATCH", [], one)
         add("patch: an attribute value", "PATCH", [put("attributeValues", other["attributeValues"])], one)
         add("patch: remove the attribute values", "PATCH", [{"op": "remove", "path": "/attributeValues"}], one)
-        add("set the sharing, with an attribute value", "PUT", {"public": "r-------"}, one, sub="/sharing")
+        add("set the sharing, with an attribute value", "PUT", {"public": "r-------"}, one, sub="/sharing",
+            by="rust" if "sharing" in self.has else "java")
         add("set the translations, with an attribute value", "PUT", {"translations": TRANSLATIONS}, one,
             sub="/translations")
         deletes = "java" if self.never_deleted else "rust"
@@ -305,6 +397,13 @@ TYPES = [
          handler=True, attribute="Crp0Attr004", has=("sharing", "attributes"), inverse=("indicators", "indicatorGroups"),
          members=("indicators", ["indicatorgroupmembers", "indicatorgroupid", "indicatorid"], "members",
                   ("Crp0Ind0000", "Crp0Ind0001", "Crp0Ind0002"))),
+    Type("options", "optionvalue", "CrpWrOpt", {"code": "c"},
+         {"sortOrder": 4, "formName": "form", "description": "about", "style": {"color": "#fff"}},
+         invalid=[("code", None), ("sortOrder", "x"), ("style", {})], zero=("sortOrder", "style", "formName"),
+         never_deleted=True, attribute="Crp0Attr098", free=True, has=("attributes",)),
+    Type("optionSets", "optionset", "CrpWrOSe", {"valueType": "TEXT"}, {"valueType": "INTEGER", "description": "about", "version": 3},
+         invalid=[("valueType", None), ("valueType", "TEXTS"), ("version", "x")], zero=("version", "description"),
+         never_deleted=True, attribute="Crp0Attr099", has=("sharing", "attributes")),
     Type("dataElements", "dataelement", "CrpWrDaE",
          {"domainType": "AGGREGATE", "valueType": "NUMBER", "aggregationType": "SUM"},
          {"aggregationType": "AVERAGE_SUM_ORG_UNIT", "zeroIsSignificant": True, "url": "https://x/y", "formName": "form",
