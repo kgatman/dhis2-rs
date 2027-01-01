@@ -2301,3 +2301,231 @@ methods = ["PUT"]
 path = "/api/organisationUnitGroupSets/{uid}/translations"
 backend = "rust"
 note = "OrganisationUnitGroupSetController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/indicatorGroups/{uid}/{property}"
+backend = "rust"
+note = "IndicatorGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/indicatorGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "IndicatorGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/dataElementGroups/{uid}/{property}"
+backend = "rust"
+note = "DataElementGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataElementGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "DataElementGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/validationRuleGroups/{uid}/{property}"
+backend = "rust"
+note = "ValidationRuleGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/validationRuleGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ValidationRuleGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/predictorGroups/{uid}/{property}"
+backend = "rust"
+note = "PredictorGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/predictorGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "PredictorGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/programIndicatorGroups/{uid}/{property}"
+backend = "rust"
+note = "ProgramIndicatorGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programIndicatorGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ProgramIndicatorGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/indicatorGroupSets/{uid}/{property}"
+backend = "rust"
+note = "IndicatorGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/indicatorGroupSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "IndicatorGroupSetController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/dataElementGroupSets/{uid}/{property}"
+backend = "rust"
+note = "DataElementGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataElementGroupSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "DataElementGroupSetController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/optionGroups/{uid}/{property}"
+backend = "rust"
+note = "OptionGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/optionGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "OptionGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/optionGroupSets/{uid}/{property}"
+backend = "rust"
+note = "OptionGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/optionGroupSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "OptionGroupSetController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/categoryOptionGroups/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryOptionGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "CategoryOptionGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/categoryOptionGroupSets/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryOptionGroupSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "CategoryOptionGroupSetController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/organisationUnitGroups/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/organisationUnitGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "OrganisationUnitGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/organisationUnitGroupSets/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/organisationUnitGroupSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST"]
+path = "/api/indicators"
+backend = "rust"
+note = "IndicatorController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/indicators/{uid}"
+backend = "rust"
+note = "IndicatorController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/indicators/{uid}/sharing"
+backend = "rust"
+note = "IndicatorController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/indicators/{uid}/translations"
+backend = "rust"
+note = "IndicatorController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/indicators/{uid}/{property}"
+backend = "rust"
+note = "IndicatorController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/indicators/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "IndicatorController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST"]
+path = "/api/categoryOptions"
+backend = "rust"
+note = "CategoryOptionController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/categoryOptions/{uid}"
+backend = "rust"
+note = "CategoryOptionController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/categoryOptions/{uid}/sharing"
+backend = "rust"
+note = "CategoryOptionController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/categoryOptions/{uid}/translations"
+backend = "rust"
+note = "CategoryOptionController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/categoryOptions/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryOptions/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "CategoryOptionController#addCollectionItem, #deleteCollectionItem"

@@ -39,10 +39,11 @@ IGNORED_HEADERS = {"date", "set-cookie", "transfer-encoding", "connection", "kee
 
 def request(*args):
     """Scenarios running at the same time share members, which Java's deletions update one by one in
-    no particular order. What ends in a deadlock has changed nothing and can be sent again."""
+    no particular order; and it fails to load an object that is deleted meanwhile, with Java alone
+    too. What ends in either has changed nothing and can be sent again."""
     for _ in range(10):
         answer = send_request(*args)
-        if answer[0] != 409 or "deadlock detected" not in answer[2]:
+        if answer[0] != 409 or not re.search("deadlock detected|Unable to find [\\w.]+ with id", answer[2]):
             break
         time.sleep(random.uniform(0.1, 0.5))
     return answer
@@ -205,7 +206,9 @@ def run(s, send):
     target = generated or uid
     out = {"status": status, "headers": headers, "body": text, "row": row(s, target),
            "deletion": recorded_deletion(target), "java": seen_by_java(s, target)}
-    deleted = request(java, "DELETE", f"/api/{s['type']}/{target}")[0] == 200
+    cleanup, _, answer = request(java, "DELETE", f"/api/{s['type']}/{target}")
+    assert cleanup in (200, 404), (s["name"], "deleted afterwards", cleanup, answer[:300])
+    deleted = cleanup == 200
     if audit_log:
         last = "DELETE" if deleted or s["method"] == "DELETE" and out["row"] is None else None
         if status == 404:
@@ -272,22 +275,29 @@ def copy_objects():
                               ("optionGroups", "Crp0OpGr001", "Crp0OpGr007", "r-------"),
                               ("optionGroups", "Crp0OpGr001", "Crp0OpGr008", "--------"),
                               ("optionGroups", "Crp0OpGr001", "Crp0OpGr009", "--------"),
-                              ("organisationUnitGroups", "Crp0OUGr001", "Crp0OUGr009", "--------")):
+                              ("organisationUnitGroups", "Crp0OUGr001", "Crp0OUGr009", "--------"),
+                              ("legendSets", "Crp0LSet001", "Crp0LSet002", "--------"),
+                              ("legendSets", "Crp0LSet001", "Crp0LSet003", "r-------")):
         body = json.loads(request(java, "GET", f"/api/{path}/{source}?fields=:owner")[2])
         body |= {"id": uid, "name": f"Copy {uid}", "shortName": f"Copy {uid}", "sharing": {"public": public}}
-        for name in ("code", "analyticsPeriodBoundaries"):  # with uids of their own
+        for name in ("code", "analyticsPeriodBoundaries", "legends"):  # with uids of their own
             body.pop(name, None)
         status, _, text = request(java, "POST", f"/api/{path}", body)
         assert status == 201 or status == 409 and "E5000" in text, (status, text)
 
 
 def create_attributes():
-    """Of indicator groups, by value type."""
-    for uid, value_type, unique in (("Crp0Attr091", "TEXT", True), ("Crp0Attr092", "INTEGER_POSITIVE", False),
-                                    ("Crp0Attr093", "BOOLEAN", False), ("Crp0Attr094", "DATE", False)):
+    """Of indicator groups, by value type; private ones of types the corpus has none for."""
+    for uid, value_type, unique, of, public in (
+            ("Crp0Attr091", "TEXT", True, "indicatorGroup", "rw------"),
+            ("Crp0Attr092", "INTEGER_POSITIVE", False, "indicatorGroup", "rw------"),
+            ("Crp0Attr093", "BOOLEAN", False, "indicatorGroup", "rw------"),
+            ("Crp0Attr094", "DATE", False, "indicatorGroup", "rw------"),
+            ("Crp0Attr095", "TEXT", False, "indicator", "--------"),
+            ("Crp0Attr096", "TEXT", False, "categoryOption", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,
-            "indicatorGroupAttribute": True})
+            f"{of}Attribute": True, "sharing": {"public": public}})
         assert status == 201 or status == 409 and "E5000" in text, (status, text)
 
 

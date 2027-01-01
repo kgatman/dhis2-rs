@@ -51,10 +51,11 @@ class Type:
     def add(self, name, method, body=None, given=None, sub="", by="rust", **more):
         uid = self.uid()
         s = {"name": f"{self.name}: {name}", "type": self.name, "table": self.table, "uid": uid, "method": method}
-        if method != "POST":
+        creates = method == "POST" and not sub and "path" not in more
+        if not creates:
             s["given"] = {k: v for k, v in (self.base() | (given or {})).items() if v != "-"}
-        s["path"] = more.pop("path", f"/api/{self.name}" + ("" if method == "POST" else "/" + uid + sub))
-        if method == "POST":
+        s["path"] = more.pop("path", f"/api/{self.name}" + ("" if creates else "/" + uid + sub))
+        if creates:
             body = {"id": uid} | self.base() | (body or {})
         elif method == "PUT" and not sub:
             body = self.base() | (body or {})
@@ -121,6 +122,12 @@ class Type:
         add("set the sharing", "PUT", {"public": "r-------", "owner": A, "users": {A: {"id": A, "access": "rw------"}},
             "userGroups": {GROUP: {"id": GROUP, "access": "r-------"}}}, sub="/sharing", by="rust" if sharing else "java")
         add("set the translations", "PUT", {"translations": TRANSLATIONS}, sub="/translations")
+        if "style" in self.zero:
+            add("set the sharing, with other values", "PUT", {"public": "r-------"}, self.others, sub="/sharing")
+            add("set the translations, with other values", "PUT", {"translations": TRANSLATIONS}, self.others, sub="/translations")
+            add("patch the style", "PATCH", [put("style", {"color": "#123456"})], self.others)
+            add("patch a part of the style", "PATCH", [put("style/icon", "x")], self.others, by="java")
+            add("patch adds a style", "PATCH", [{"op": "add", "path": "/style", "value": {"icon": "x"}}])
         add("set the translations again", "PUT", {"translations": []}, sub="/translations")
         deletes = "java" if self.never_deleted else "rust"
         add("delete", "DELETE", None, code(), warm=True, by=deletes)
@@ -209,6 +216,48 @@ class Type:
         add("patch as corpuseditor, an unreadable member", "PATCH", [put("name", f"Patched {self.uid()}")],
             without | few | {"sharing": {"public": "rw------"}}, user="corpuseditor",
             by="java" if self.shared_members else "rust")
+        self.build_items()
+
+    def build_items(self):
+        add, (name, table, _, (a, b, c)) = self.add, self.members
+        refs = lambda *uids: [{"id": u} for u in uids]
+        few, all_, sub = {name: refs(a, b)}, {name: refs(a, b, c)}, "/" + name
+        # in a list, several additions come in the order of the database, and what follows moves up
+        is_list = len(table) == 4
+        several = {"by": "java"} if is_list else {}
+        moves = {"by": "java"} if self.by_turns else {}
+        add("items: add one", "POST", None, few, sub=f"{sub}/{c}", warm=True)
+        add("items: add one to none", "POST", None, sub=f"{sub}/{a}", warm=True)
+        add("items: add one it has", "POST", None, few, sub=f"{sub}/{a}", warm=True)
+        add("items: add one as another user", "POST", None, few, sub=f"{sub}/{c}", user="corpussuper")
+        add("items: add an unknown one", "POST", None, few, sub=f"{sub}/Crp0Nosuch1", by="java")
+        add("items: add to an unknown object", "POST", None, few, by="java",
+            path=f"/api/{self.name}/Crp0Nosuch1/{name}/{c}")
+        add("items: add to an unknown property", "POST", None, few, sub=f"/nosuch/{c}", by="java")
+        add("items: add to something else", "POST", None, few, sub=f"/name/{c}", by="java")
+        add("items: take out the first", "DELETE", None, all_, sub=f"{sub}/{a}", warm=True, **moves)
+        add("items: take out the last", "DELETE", None, all_, sub=f"{sub}/{c}", warm=True)
+        add("items: take out the only one", "DELETE", None, {name: refs(a)}, sub=f"{sub}/{a}", warm=True)
+        add("items: take out one that is not in", "DELETE", None, few, sub=f"{sub}/{c}", warm=True)
+        add("items: additions and deletions", "POST", {"additions": refs(c), "deletions": refs(b)}, few, sub=sub, warm=True)
+        add("items: several additions", "POST", {"additions": refs(c, b)}, {name: refs(a)}, sub=sub, warm=True, **several)
+        add("items: additions by the other name", "POST", {"identifiableObjects": refs(c)}, few, sub=sub)
+        add("items: nothing", "POST", {}, few, sub=sub)
+        add("items: null", "POST", {"additions": None}, few, sub=sub, by="java")
+        add("items: added and deleted", "POST", {"additions": refs(b), "deletions": refs(b)}, few, sub=sub)
+        add("items: replace", "PUT", {"identifiableObjects": refs(c, a)}, few, sub=sub, warm=True)
+        add("items: replace with the same", "PUT", {"identifiableObjects": refs(b, a)}, few, sub=sub, warm=True)
+        add("items: replace with none", "PUT", {"identifiableObjects": []}, few, sub=sub, warm=True)
+        add("items: delete several", "DELETE", {"identifiableObjects": refs(b, c)}, all_, sub=sub, warm=True)
+        add("items: delete additions only", "DELETE", {"additions": refs(b), "deletions": refs(a)}, few, sub=sub)
+        add("items: add one as corpusbasic", "POST", None, few | {"sharing": {"public": "r-------"}},
+            sub=f"{sub}/{c}", user="corpusbasic", by="java")
+        add("items: add one as corpuseditor", "POST", None, {"sharing": {"public": "rw------"}},
+            sub=f"{sub}/{a}", user="corpuseditor")
+        add("items: add an unreadable one as corpuseditor", "POST", None, {"sharing": {"public": "rw------"}},
+            sub=f"{sub}/{b}", user="corpuseditor", by="java" if self.shared_members else "rust")
+        add("items: add one with an import parameter", "POST", None, few, by="java",
+            path=f"/api/{self.name}/{self.uid()}/{name}/{c}?mergeMode=REPLACE")
 
 
 TYPES = [
@@ -219,6 +268,25 @@ TYPES = [
          handler=True, attribute="Crp0Attr004", has=("sharing", "attributes"), inverse=("indicators", "indicatorGroups"),
          members=("indicators", ["indicatorgroupmembers", "indicatorgroupid", "indicatorid"], "members",
                   ("Crp0Ind0000", "Crp0Ind0001", "Crp0Ind0002"))),
+    Type("categoryOptions", "categoryoption", "CrpWrCaO", {"startDate": "2020-01-02T00:00:00.000"},
+         {"startDate": "2019-12-31", "endDate": "2024-02-29T00:00:00.000", "formName": "form", "description": "about",
+          "style": {"icon": "star"}},
+         invalid=[("startDate", "2020-01-02T10:00:00.000"), ("startDate", "2020"), ("endDate", 7), ("style", {}), ("formName", "x")],
+         zero=("startDate", "endDate", "style", "formName"), never_deleted=True, attribute="Crp0Attr096",
+         has=("sharing", "attributes", "shortName"), shared_members=False, random_ids=True,
+         members=("organisationUnits", ["categoryoption_organisationunits", "categoryoptionid", "organisationunitid"],
+                  "organisationUnits", ("Crp0OrgU001", "Crp0OrgU002", "Crp0OrgU003"))),
+    Type("indicators", "indicator", "CrpWrInd",
+         {"indicatorType": {"id": "Crp0IndT001"}, "numerator": "#{Crp0DEl0000}", "denominator": "1"},
+         {"numerator": "1 +  2", "numeratorDescription": "ä", "denominator": "3", "denominatorDescription": "d", "annualized": True,
+          "decimals": 2, "url": "http://x/y", "formName": "form", "description": "about", "style": {"color": "#fff", "icon": "star"},
+          "aggregateExportCategoryOptionCombo": "a", "aggregateExportAttributeOptionCombo": "b"},
+         invalid=[("numerator", None), ("denominator", ""), ("indicatorType", None), ("indicatorType", {"id": "Crp0Nosuch1"}),
+                  ("decimals", "2"), ("annualized", "true"), ("style", {"colour": "x"}), ("style", "x"), ("url", "x/y"), ("description", "x\u0000")],
+         zero=("annualized", "decimals", "style", "url", "description"), never_deleted=True, attribute="Crp0Attr095",
+         has=("sharing", "attributes", "shortName"),
+         members=("legendSets", ["indicatorlegendsets", "indicatorid", "legendsetid", "sort_order"], "legendSets",
+                  ("Crp0LSet001", "Crp0LSet002", "Crp0LSet003"))),
     Type("dataElementGroups", "dataelementgroup", "CrpWrDEG", {"description": "about"}, {"description": "else"},
          handler=True, has=("sharing", "attributes", "shortName"), inverse=("dataElements", "dataElementGroups"),
          members=("dataElements", ["dataelementgroupmembers", "dataelementgroupid", "dataelementid"], "members",
