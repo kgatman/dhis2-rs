@@ -124,6 +124,7 @@ impl Shadow {
             headers: Default::default(),
             body: None,
             tags: vec![],
+            live: false,
         };
         let java = Captured {
             status: java_status,

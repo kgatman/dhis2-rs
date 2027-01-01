@@ -94,6 +94,33 @@ impl Target {
     }
 }
 
+/// How often a `live` case is tried before its last answers count.
+const LIVE_ATTEMPTS: u32 = 5;
+
+/// Sends the case to Java, then to Rust. For a `live` case, until Java gives the same answer before
+/// and after Rust's; what is returned is always compared as usual.
+pub async fn exchange(
+    case: &Case,
+    java: &Target,
+    rust: &Target,
+    rules: &Rules,
+    pause: Duration,
+) -> (Result<Captured>, Result<Captured>) {
+    let mut attempt = 1;
+    loop {
+        let (j, r) = (java.send(case).await, rust.send(case).await);
+        if !case.live || attempt == LIVE_ATTEMPTS {
+            return (j, r);
+        }
+        match (&j, java.send(case).await) {
+            (Ok(before), Ok(after)) if compare(case, before, &after, rules) != Outcome::Pass => {}
+            _ => return (j, r),
+        }
+        attempt += 1;
+        tokio::time::sleep(pause).await;
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Pass,

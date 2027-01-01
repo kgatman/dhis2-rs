@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use clap::Parser;
-use diffcheck::{Outcome, Rules, Target, compare, corpus};
+use diffcheck::{Outcome, Rules, Target, compare, corpus, exchange};
 
 #[derive(Parser)]
 #[command(about = "Replay a request corpus against Java and Rust and diff the responses")]
@@ -65,7 +65,7 @@ async fn main() -> Result<ExitCode> {
     // Sequential on purpose: write requests must not interleave.
     for case in &cases {
         let label = format!("{} {} ({})", case.method, case.path, case.name);
-        let (j, r) = (java.send(case).await, rust.send(case).await);
+        let (j, r) = exchange(case, &java, &rust, &rules, Duration::from_secs(2)).await;
         match (j, r) {
             (Ok(j), Ok(r)) => match compare(case, &j, &r, &rules) {
                 Outcome::Pass => {
