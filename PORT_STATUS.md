@@ -20,8 +20,8 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2787 | 0 | 316 |
-| — distinct handler methods | 770 | 753 | 0 | 17 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2781 | 0 | 322 |
+| — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
 | Config keys read by Rust, `docs/inventory/config-keys.csv` | 194 | — | — | 194 loadable |
