@@ -208,6 +208,8 @@ pub enum JsonKind {
     Operators,
     /// `jsbProgramCategoryMappings`: a `HashSet` of objects.
     CategoryMappings,
+    /// The criteria of saved filters, written by Jackson.
+    Criteria(dhis_core_model::criteria::Criteria),
     /// `ReportParamsUserType`, selected as `[reportingPeriod, organisationUnit]`.
     ReportParams,
     /// A type whose values are not reproduced (`Geometry`, `ValueTypeOptions`): only its nulls
@@ -1886,7 +1888,7 @@ fn json_column(entity: &Entity, p: &Property) -> Option<(String, JsonKind)> {
         "jsbProgramCategoryMappings" => JsonKind::CategoryMappings,
         "org.hisp.dhis.report.ReportParamsUserType" => JsonKind::ReportParams,
         "jbValueTypeOptions" => JsonKind::NullOnly,
-        _ => return None,
+        t => JsonKind::Criteria(dhis_core_model::criteria::Criteria::of_type(t)?),
     };
     Some((m.column.clone()?, kind))
 }

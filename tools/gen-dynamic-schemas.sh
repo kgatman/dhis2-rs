@@ -28,6 +28,14 @@ classes=(
   org.hisp.dhis.common.ObjectStyle
   org.hisp.dhis.period.RelativePeriods
   org.hisp.dhis.visualization.ReportingParams
+  org.hisp.dhis.programstagefilter.EventQueryCriteria
+  org.hisp.dhis.programstagefilter.DateFilterPeriod
+  org.hisp.dhis.programstagefilter.EventDataFilter
+  org.hisp.dhis.trackedentityfilter.EntityQueryCriteria
+  org.hisp.dhis.trackedentityfilter.AttributeValueFilter
+  org.hisp.dhis.trackedentityfilter.EventFilter
+  org.hisp.dhis.trackedentityfilter.FilterPeriod
+  org.hisp.dhis.programstageworkinglist.ProgramStageQueryCriteria
   org.hisp.dhis.program.ProgramCategoryMapping
   org.hisp.dhis.program.ProgramCategoryOptionMapping
   org.hisp.dhis.dataset.DataInputPeriod
