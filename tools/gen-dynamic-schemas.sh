@@ -28,6 +28,14 @@ classes=(
   org.hisp.dhis.common.ObjectStyle
   org.hisp.dhis.period.RelativePeriods
   org.hisp.dhis.visualization.ReportingParams
+  org.hisp.dhis.dashboard.design.Column
+  org.hisp.dhis.dashboard.design.ItemConfig
+  org.hisp.dhis.dashboard.design.Layout
+  org.hisp.dhis.dashboard.design.Spacing
+  org.hisp.dhis.dashboard.embedded.EmbeddedDashboard
+  org.hisp.dhis.dashboard.embedded.EmbeddedOptions
+  org.hisp.dhis.dashboard.embedded.EmbeddedSecurity
+  org.hisp.dhis.dashboard.embedded.FilterOptions
   org.hisp.dhis.programstagefilter.EventQueryCriteria
   org.hisp.dhis.programstagefilter.DateFilterPeriod
   org.hisp.dhis.programstagefilter.EventDataFilter

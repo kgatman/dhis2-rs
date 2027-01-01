@@ -683,3 +683,47 @@ print(json.dumps(m))
 PY
 )
 post "$filters"
+
+# Dashboards (corpus/phase2/dashboards-*.jsonl) with an item of every kind, and an interpretation
+# with a like (its id is random: only the counts on the dashboard items show it).
+dashboards=$(python3 - <<'PY'
+import json
+def sh(public, user=None):
+    return {"public": public, "users": {"Crp0User001": {"id": "Crp0User001", "access": user}} if user else {}, "userGroups": {}}
+def tr(**kv): return [{"property": k, "locale": "fr", "value": v} for k, v in kv.items()]
+ref = lambda i: {"id": i}
+refs = lambda *i: [ref(x) for x in i]
+at = lambda n: {"x": n, "y": n + 1, "width": 20, "height": 10}
+m = {
+  "maps": [{"id": "Crp0Map0001", "name": "Corpus map 1", "basemap": "none", "mapViews": [], "sharing": sh("r-------")}],
+  "eventVisualizations": [{"id": "Crp0EVis001", "name": "Corpus event visualization 1", "type": "LINE_LIST", "program": ref("Crp0Prog010"),
+                           "programStage": ref("Crp0PStg001"), "sharing": sh("--------")}],
+  "dashboards": [
+    {"id": "Crp0Dash001", "name": "Corpus dashboard 1", "code": "CORPUS_DASH", "description": "Board \"one\"", "restrictFilters": True,
+     "allowedFilters": ["pe", "ou", "b"], "favorites": ["Crp0User001"],
+     "layout": {"spacing": {"column": 5, "row": 6}, "columns": [{"index": 0, "span": 2}, {"index": 1}]},
+     "itemConfig": {"insertHeight": 3, "insertPosition": "END"},
+     "embedded": {"provider": "SUPERSET", "id": "abc-1", "options": {"hideTab": True, "filters": {"visible": True}},
+                  "security": {"restrictOrgUnitHierarchy": True}},
+     "dashboardItems": [
+       {"id": "Crp0DIt0001", "visualization": ref("Crp0Visu001"), "shape": "DOUBLE_WIDTH", **at(1)},
+       {"id": "Crp0DIt0002", "eventVisualization": ref("Crp0EVis001"), "shape": "NORMAL", **at(2)},
+       {"id": "Crp0DIt0003", "map": ref("Crp0Map0001"), **at(3)},
+       {"id": "Crp0DIt0004", "text": "Text \"four\" é", "translations": tr(TEXT="Texte"), **at(4)},
+       {"id": "Crp0DIt0005", "users": refs("Crp0User002", "Crp0User001")},
+       {"id": "Crp0DIt0006", "reports": refs("Crp0Rept002", "Crp0Rept001"), "shape": "FULL_WIDTH"},
+       {"id": "Crp0DIt0007", "resources": refs("Crp0Docm001")},
+       {"id": "Crp0DIt0008", "messages": True},
+       {"id": "Crp0DIt0009", "appKey": "corpus-app", "code": "CORPUS_ITEM"}],
+     "sharing": sh("r-------"), "translations": tr(NAME="Tableau", DESCRIPTION="décrit")},
+    {"id": "Crp0Dash002", "name": "Corpus dashboard 2", "layout": {}, "itemConfig": {}, "embedded": {}, "sharing": sh("--------")},
+    {"id": "Crp0Dash003", "name": "Corpus dashboard 3", "dashboardItems": [{"id": "Crp0DIt0010", "text": "x"}], "sharing": sh("--------", user="r-------")}]}
+print(json.dumps(m))
+PY
+)
+post "$dashboards"
+if ! curl -sf "${auth[@]}" "$java/api/visualizations/Crp0Visu001?fields=interpretations" | grep -q '"id"'; then
+  location=$(curl -sf "${auth[@]}" -H 'Content-Type: text/plain' -X POST -d 'corpus interpretation' \
+    -D - -o /dev/null "$java/api/interpretations/visualization/Crp0Visu001" | tr -d '\r' | sed -n 's/^[Ll]ocation: *//p')
+  curl -sf "${auth[@]}" -X POST "$java/api/interpretations/${location##*/}/like" -o /dev/null -w "%{http_code}\n"
+fi

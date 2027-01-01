@@ -1,5 +1,5 @@
 //! Value classes stored as JSON columns, described by their fields: the search criteria of saved
-//! filters. Java reads them with the mapper of `JsonBinaryType` and writes the objects again, with
+//! filters and the settings of dashboards. Java reads them with the mapper of `JsonBinaryType` and writes the objects again, with
 //! the nulls left out (the metadata endpoints) or not (Gist).
 
 use serde_json::Value;
@@ -27,8 +27,12 @@ struct Field {
 enum Kind {
     Text,
     Bool,
+    /// A primitive `boolean`: false without a member.
+    Flag,
     /// A primitive `int`: 0 without a member.
     Int,
+    /// An `Integer`.
+    Integer,
     Date,
     Enum(&'static [&'static str]),
     List,
@@ -268,7 +272,70 @@ static ENTITY_EVENT_FILTER: Class = Class {
 
 pub const FILTER_PERIOD: &str = "org.hisp.dhis.trackedentityfilter.FilterPeriod";
 
-/// The stored criteria a column can hold.
+/// `jblDashboardLayout`.
+static LAYOUT: Class = Class {
+    name: "org.hisp.dhis.dashboard.design.Layout",
+    fields: &[
+        field(
+            "spacing",
+            Kind::Object(&Class {
+                name: "org.hisp.dhis.dashboard.design.Spacing",
+                fields: &[field("column", Kind::Integer), field("row", Kind::Integer)],
+            }),
+        ),
+        field(
+            "columns",
+            Kind::Objects(&Class {
+                name: "org.hisp.dhis.dashboard.design.Column",
+                fields: &[field("index", Kind::Integer), field("span", Kind::Integer)],
+            }),
+        ),
+    ],
+};
+
+/// `jbDashboardItemConfig`.
+static ITEM_CONFIG: Class = Class {
+    name: "org.hisp.dhis.dashboard.design.ItemConfig",
+    fields: &[
+        field("insertHeight", Kind::Integer),
+        field("insertPosition", Kind::Enum(&["START", "END"])),
+    ],
+};
+
+/// `jbEmbeddedDashboard`.
+static EMBEDDED_DASHBOARD: Class = Class {
+    name: "org.hisp.dhis.dashboard.embedded.EmbeddedDashboard",
+    fields: &[
+        field("provider", Kind::Enum(&["SUPERSET"])),
+        field("id", Kind::Text),
+        field(
+            "options",
+            Kind::Object(&Class {
+                name: "org.hisp.dhis.dashboard.embedded.EmbeddedOptions",
+                fields: &[
+                    field("hideTab", Kind::Flag),
+                    field("hideChartControls", Kind::Flag),
+                    field(
+                        "filters",
+                        Kind::Object(&Class {
+                            name: "org.hisp.dhis.dashboard.embedded.FilterOptions",
+                            fields: &[field("visible", Kind::Flag), field("expanded", Kind::Flag)],
+                        }),
+                    ),
+                ],
+            }),
+        ),
+        field(
+            "security",
+            Kind::Object(&Class {
+                name: "org.hisp.dhis.dashboard.embedded.EmbeddedSecurity",
+                fields: &[field("restrictOrgUnitHierarchy", Kind::Flag)],
+            }),
+        ),
+    ],
+};
+
+/// The stored value classes a column can hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Criteria {
     Event,
@@ -276,6 +343,9 @@ pub enum Criteria {
     Stage,
     /// A list of event filters.
     EntityEvents,
+    DashboardLayout,
+    DashboardItemConfig,
+    EmbeddedDashboard,
 }
 
 impl Criteria {
@@ -286,6 +356,9 @@ impl Criteria {
             "jbEntityQueryCriteria" => Criteria::Entity,
             "jbProgramStageQueryCriteria" => Criteria::Stage,
             "jlbEventFilter" => Criteria::EntityEvents,
+            "jblDashboardLayout" => Criteria::DashboardLayout,
+            "jbDashboardItemConfig" => Criteria::DashboardItemConfig,
+            "jbEmbeddedDashboard" => Criteria::EmbeddedDashboard,
             _ => return None,
         })
     }
@@ -300,6 +373,9 @@ impl Criteria {
             Criteria::Entity => object(&ENTITY_QUERY, &v),
             Criteria::Stage => object(&STAGE_QUERY, &v),
             Criteria::EntityEvents => objects(&ENTITY_EVENT_FILTER, &v),
+            Criteria::DashboardLayout => object(&LAYOUT, &v),
+            Criteria::DashboardItemConfig => object(&ITEM_CONFIG, &v),
+            Criteria::EmbeddedDashboard => object(&EMBEDDED_DASHBOARD, &v),
         }
     }
 }
@@ -386,6 +462,7 @@ fn member(f: &Field, v: Option<&Value>) -> Option<Item> {
         None | Some(Value::Null) => {
             return Some(match f.kind {
                 Kind::Int => Item::Int(0),
+                Kind::Flag => Item::Bool(false),
                 _ => Item::Null,
             });
         }
@@ -394,8 +471,8 @@ fn member(f: &Field, v: Option<&Value>) -> Option<Item> {
     let text = |v: &Value| v.as_str().filter(|t| !t.is_empty()).map(str::to_string);
     Some(match &f.kind {
         Kind::Text => Item::Text(text(v)?),
-        Kind::Bool => Item::Bool(v.as_bool()?),
-        Kind::Int => Item::Int(v.as_i64()?.try_into().ok()?),
+        Kind::Bool | Kind::Flag => Item::Bool(v.as_bool()?),
+        Kind::Int | Kind::Integer => Item::Int(v.as_i64()?.try_into().ok()?),
         Kind::Date => Item::Date(text(v).filter(|d| is_date(d))?),
         Kind::Enum(constants) => Item::Text(text(v).filter(|t| constants.contains(&t.as_str()))?),
         Kind::List | Kind::Set => {
@@ -442,6 +519,22 @@ mod tests {
                 .unwrap(),
             "[{\"programStage\":null,\"eventStatus\":null,\"eventCreatedPeriod\":{\"periodFrom\":0,\
              \"periodTo\":0},\"assignedUserMode\":null,\"assignedUsers\":[]}]"
+        );
+    }
+
+    #[test]
+    fn primitives_have_their_defaults_and_boxed_values_are_null() {
+        let read = |c: Criteria, json| c.read(json).unwrap().plain_json().unwrap();
+        assert_eq!(
+            read(Criteria::DashboardItemConfig, "{}"),
+            r#"{"insertHeight":null,"insertPosition":null}"#
+        );
+        assert!(
+            read(
+                Criteria::EmbeddedDashboard,
+                r#"{"options":{"hideTab":true}}"#
+            )
+            .contains(r#""options":{"hideTab":true,"hideChartControls":false,"filters":null}"#)
         );
     }
 

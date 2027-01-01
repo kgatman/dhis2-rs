@@ -144,8 +144,12 @@ enum Source {
     CategoryMappings(usize),
     /// `jbTrackerDataView`: a `TrackerDataView`.
     TrackerDataView(usize),
-    /// `jsbString`: a `Set<String>` stored as a JSON array.
+    /// `jsbString`, `jbSet`: a `Set<String>` stored as a JSON array.
     StringSet(usize),
+    /// `jbList`: a `List<String>` stored as a JSON array.
+    StringList(usize),
+    /// `FavoritableObject#isFavorite()`: whether the stored set has the user.
+    Favorite(usize),
     /// The evaluation environments of a rule action ([`jsonb::evaluation_environments`]).
     Environments(usize),
     /// The translated names (or short names) of two referenced objects: for each its
@@ -547,9 +551,12 @@ fn plan_sources(
                     .as_deref()
                     .and_then(|f| entity.properties.get(f))
                 {
-                    // sets stored as a JSON array
+                    // sets and lists stored as a JSON array
                     let json_set = match m.hibernate_type.as_deref() {
-                        Some("jsbString") => Some(Source::StringSet as fn(usize) -> Source),
+                        Some("jsbString" | "jbSet") => {
+                            Some(Source::StringSet as fn(usize) -> Source)
+                        }
+                        Some("jbList") => Some(Source::StringList as _),
                         Some("jsbBlockedOperators") => Some(Source::Operators as _),
                         Some("jsbProgramCategoryMappings") => Some(Source::CategoryMappings as _),
                         _ => None,
@@ -793,6 +800,60 @@ fn form_type_sql(schema: &RegisteredSchema, entity: &Entity) -> Result<String, N
     ))
 }
 
+/// The objects `DashboardItem#getEmbeddedItem()` looks at, in its order: their column, and the one
+/// of `interpretation` that refers to the same object.
+const DASHBOARD_EMBEDDED: [(&str, &str); 5] = [
+    ("visualizationid", "visualizationid"),
+    ("eventchartid", "eventchartid"),
+    ("eventreport", "eventreportid"),
+    ("eventvisualizationid", "eventvisualizationid"),
+    ("mapid", "mapid"),
+];
+
+/// The link tables of `DashboardItem`, in the order `getType()` looks at them.
+const DASHBOARD_LINKS: [(&str, &str); 3] = [
+    ("dashboarditem_users", "USERS"),
+    ("dashboarditem_reports", "REPORTS"),
+    ("dashboarditem_resources", "RESOURCES"),
+];
+
+/// `DashboardItem#getType()`.
+fn dashboard_item_type_sql() -> String {
+    let set = |column: &str, ty: &str| format!(" when e.{column} is not null then '{ty}'");
+    let mut sql = String::from("(case");
+    for (column, ty) in [
+        ("visualizationid", "VISUALIZATION"),
+        ("eventchartid", "EVENT_CHART"),
+        ("eventreport", "EVENT_REPORT"),
+        ("eventvisualizationid", "EVENT_VISUALIZATION"),
+        ("mapid", "MAP"),
+        ("textcontent", "TEXT"),
+    ] {
+        sql += &set(column, ty);
+    }
+    for (table, ty) in DASHBOARD_LINKS {
+        sql += &format!(
+            " when exists (select 1 from {table} j where j.dashboarditemid = e.dashboarditemid) \
+             then '{ty}'"
+        );
+    }
+    sql + &set("messages", "MESSAGES") + &set("appkey", "APP") + " end)"
+}
+
+/// `DashboardItem#getContentCount()`.
+fn dashboard_item_count_sql() -> String {
+    let mut sql = String::from(
+        "num_nonnulls(e.visualizationid, e.eventvisualizationid, e.eventchartid, e.mapid, \
+         e.eventreport, e.textcontent, e.messages, e.appkey)",
+    );
+    for (table, _) in DASHBOARD_LINKS {
+        sql += &format!(
+            " + (select count(*) from {table} j where j.dashboarditemid = e.dashboarditemid)"
+        );
+    }
+    format!("({sql})::bigint")
+}
+
 /// `getDisplay…()` getters of single types: the translation key and the untranslated property.
 fn translated_label(simple_name: &str, name: &str) -> Option<(&'static str, &'static str)> {
     Some(match (simple_name, name) {
@@ -838,6 +899,7 @@ fn translated_label(simple_name: &str, name: &str) -> Option<(&'static str, &'st
             "DataSetNotificationTemplate" | "ProgramNotificationTemplate",
             "displaySubjectTemplate",
         ) => ("SUBJECT_TEMPLATE", "subjectTemplate"),
+        ("DashboardItem", "displayText") => ("TEXT", "text"),
         ("ValidationRule", "displayInstruction") => ("INSTRUCTION", "instruction"),
         ("ExternalMapLayer", "displayAttribution") => ("ATTRIBUTION", "attribution"),
         ("TrackedEntityType", "displayTrackedEntityTypesLabel") => {
@@ -1014,6 +1076,46 @@ fn class_override(
                 sel.add(format!("e.{col}::text"), ColumnType::Text),
                 getter,
             ))
+        }
+        ("DashboardItem", "href") => Some(Source::Column(
+            sel.add("'/dashboardItems/' || e.uid".into(), ColumnType::Text),
+        )),
+        ("DashboardItem", "type") => Some(Source::Column(
+            sel.add(dashboard_item_type_sql(), ColumnType::Text),
+        )),
+        ("DashboardItem", "contentCount") => Some(Source::Column(
+            sel.add(dashboard_item_count_sql(), ColumnType::Long),
+        )),
+        ("DashboardItem", "interpretationCount" | "interpretationLikeCount") => {
+            let value = match name {
+                "interpretationCount" => "count(*)",
+                _ => "coalesce(sum(i.likes), 0)",
+            };
+            // `getEmbeddedItem()`: the first of these that is set
+            let mut cases = String::new();
+            for (column, fk) in DASHBOARD_EMBEDDED {
+                cases += &format!(
+                    " when e.{column} is not null then \
+                     (select {value} from interpretation i where i.{fk} = e.{column})"
+                );
+            }
+            Some(Source::Column(sel.add(
+                format!("(case{cases} else 0 end)::bigint"),
+                ColumnType::Long,
+            )))
+        }
+        (_, "favorite") if schema.property("favorites").is_some_and(|p| p.persisted) => {
+            let col = mapped_column(entity, "favorites").ok_or(NotPorted("favorites"))?;
+            Some(Source::Favorite(
+                sel.add(format!("e.{col}::text"), ColumnType::Text),
+            ))
+        }
+        ("Dashboard", "itemCount") => {
+            let id = &entity.id.as_ref().ok_or(NotPorted("id"))?.column;
+            Some(Source::Column(sel.add(
+                format!("(select count(*) from dashboard_items j where j.dashboardid = e.{id})"),
+                ColumnType::Long,
+            )))
         }
         // one property on two columns (`@Columns`), which the mapping export does not show
         ("Report", "reportParams") => Some(Source::ReportParams([
@@ -2008,6 +2110,18 @@ fn render(
                 .ok_or(bad)?;
                 Node::Array(order.into_iter().map(|x| s(Some(x))).collect())
             }
+            Source::StringList(i) => {
+                let Some(t) = text(cells, *i) else { continue };
+                let list = string_list(t).ok_or(bad)?;
+                Node::Array(list.iter().map(|x| s(Some(x))).collect())
+            }
+            Source::Favorite(i) => {
+                let users = match text(cells, *i) {
+                    Some(t) => string_list(t).ok_or(bad)?,
+                    None => vec![],
+                };
+                Node::Scalar(Value::Bool(users.iter().any(|u| u == ctx.acl_user.uid)))
+            }
             Source::Environments(i) => {
                 let Some(t) = text(cells, *i) else { continue };
                 let set = jsonb::evaluation_environments(t).ok_or(bad)?;
@@ -2163,6 +2277,13 @@ fn render(
         klass: ctx.schema.klass.as_str(),
         props,
     })
+}
+
+/// A `jbList` column. `None` for empty strings, which Java's mapper may read as null, and for
+/// other values.
+pub(super) fn string_list(column: &str) -> Option<Vec<String>> {
+    let list: Vec<String> = serde_json::from_str(column).ok()?;
+    (!list.iter().any(String::is_empty)).then_some(list)
 }
 
 /// Criteria as the metadata endpoints write them: nulls left out.

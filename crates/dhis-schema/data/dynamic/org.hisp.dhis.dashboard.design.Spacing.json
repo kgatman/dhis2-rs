@@ -1,0 +1,32 @@
+{
+ "column": {
+  "name": "column",
+  "fieldName": "column",
+  "klass": "java.lang.Integer",
+  "propertyType": "INTEGER",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "row": {
+  "name": "row",
+  "fieldName": "row",
+  "klass": "java.lang.Integer",
+  "propertyType": "INTEGER",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ }
+}

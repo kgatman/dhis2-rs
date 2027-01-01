@@ -198,6 +198,8 @@ pub enum JsonKind {
     Style,
     /// `jbSet`, `jsbString`: a `HashSet<String>`.
     StringSet,
+    /// `jbList`: a `List<String>`.
+    StringList,
     /// `jsbProgramRuleEvaluationEnvironments`: a `HashSet` of enum constants.
     Environments,
     /// `jbSectionRenderType`: a `DeviceRenderTypeMap`, written by Jackson.
@@ -1881,6 +1883,7 @@ fn json_column(entity: &Entity, p: &Property) -> Option<(String, JsonKind)> {
         "jsbAttributeValues" => JsonKind::AttributeValues,
         "jbObjectStyle" => JsonKind::Style,
         "jbSet" | "jsbString" => JsonKind::StringSet,
+        "jbList" => JsonKind::StringList,
         "jsbProgramRuleEvaluationEnvironments" => JsonKind::Environments,
         "jbSectionRenderType" => JsonKind::RenderType,
         "jbValueRenderType" => JsonKind::ValueRenderType,

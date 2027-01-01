@@ -57,7 +57,7 @@ reason = "Java stamps the user's lastUpdated on every basic-auth login (measured
 # order of the captured run.
 [[ignore_key]]
 key = "lastLogin"
-paths = ["/api/users"]
+paths = ["/api/users", "/api/dashboardItems"]
 reason = "Java stamps the user's lastLogin on every basic-auth login, so the Java and gateway requests see different values."
 
 [[unordered]]

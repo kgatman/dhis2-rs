@@ -1,0 +1,47 @@
+{
+ "filters": {
+  "name": "filters",
+  "fieldName": "filters",
+  "klass": "org.hisp.dhis.dashboard.embedded.FilterOptions",
+  "propertyType": "COMPLEX",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": false,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "hideChartControls": {
+  "name": "hideChartControls",
+  "fieldName": "hideChartControls",
+  "klass": "java.lang.Boolean",
+  "propertyType": "BOOLEAN",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ },
+ "hideTab": {
+  "name": "hideTab",
+  "fieldName": "hideTab",
+  "klass": "java.lang.Boolean",
+  "propertyType": "BOOLEAN",
+  "itemPropertyType": "null",
+  "collection": false,
+  "simple": true,
+  "owner": false,
+  "persisted": false,
+  "embeddedObject": false,
+  "readable": true,
+  "writable": true,
+  "propertyTransformer": false
+ }
+}
