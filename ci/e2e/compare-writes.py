@@ -149,7 +149,7 @@ def audits(s, uid, started, last):
             # the members of `attributes` and `data` are in the order of a hash map
             lines.append({"members": list(entry), **entry})
     for entry in [r["data"] for r in rows] + [l["data"] for l in lines]:
-        entry["translations"].sort(key=json.dumps)
+        entry.get("translations", []).sort(key=json.dumps)
         for name, value in entry.items():
             if name in s.get("sets", []):
                 value.sort()
@@ -418,6 +418,7 @@ def create_attributes():
             ("Crp0Attr098", "TEXT", False, "option", "--------"),
             ("Crp0Attr099", "TEXT", False, "optionSet", "--------"),
             ("Crp0Attr090", "TEXT", False, "category", "--------"),
+            ("Crp0Attr088", "TEXT", False, "sqlView", "--------"),
             ("Crp0Attr089", "TEXT", False, "legendSet", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,

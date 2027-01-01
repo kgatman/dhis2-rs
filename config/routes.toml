@@ -2781,3 +2781,27 @@ methods = ["PUT"]
 path = "/api/externalMapLayers/{uid}/translations"
 backend = "rust"
 note = "ExternalMapLayerController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/sqlViews"
+backend = "rust"
+note = "SqlViewController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/sqlViews/{uid}"
+backend = "rust"
+note = "SqlViewController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/sqlViews/{uid}/sharing"
+backend = "rust"
+note = "SqlViewController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/sqlViews/{uid}/translations"
+backend = "rust"
+note = "SqlViewController#replaceTranslations"
