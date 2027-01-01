@@ -89,6 +89,8 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .only_empty(&["fieldMask", "valueTypeOptions", "aggregationLevels"])
     .style_not_audited()
     .never_deleted(),
+    WriteType::new("dataEntryForm", &["format"], &["code", "attributeValues"]).never_deleted(),
+    WriteType::new("organisationUnitLevel", &["level"], &["code"]).never_deleted(),
     WriteType::new(LEGEND_SET, &[], &[])
         .owner_replaced()
         .never_deleted(),
@@ -1326,6 +1328,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
     for f in &target.fields {
         let p = f.property;
         match out.values.get(f.name) {
+            // zero, which is too little
+            None if f.primitive && f.kind != Column::Bool && p.min.is_some_and(|m| m > 0.0) => {
+                return Err(NotPorted("payload: invalid value"));
+            }
             None if f.primitive => {
                 let value = match target.write_type.true_if_absent.contains(&f.name) {
                     true => Stored::Bool(true),
@@ -3774,6 +3780,17 @@ mod tests {
         assert!(names(&[a.clone(), vec![]], 4).is_err());
         assert!(names(&[a.clone(), a], 9).is_err());
         assert!(names(&[vec![o(1, &"x".repeat(256))]], 9).is_err());
+    }
+
+    #[test]
+    fn absent_numbers() {
+        let schema = registered::by_singular("organisationUnitLevel").unwrap();
+        let target = Target::of(schema).ok().unwrap();
+        let read = |json: &str| members(json.as_bytes()).and_then(|m| payload(&target, &m));
+        assert!(read(r#"{"name":"a","level":1}"#).is_ok());
+        for bad in [r#"{"name":"a"}"#, r#"{"name":"a","level":null}"#] {
+            assert_eq!(read(bad).err().unwrap().0, "payload: invalid value");
+        }
     }
 
     #[test]

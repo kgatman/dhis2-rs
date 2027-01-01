@@ -2709,3 +2709,51 @@ methods = ["PUT"]
 path = "/api/legendSets/{uid}/translations"
 backend = "rust"
 note = "LegendSetController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/dataEntryForms"
+backend = "rust"
+note = "DataEntryFormController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/dataEntryForms/{uid}"
+backend = "rust"
+note = "DataEntryFormController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataEntryForms/{uid}/sharing"
+backend = "rust"
+note = "DataEntryFormController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataEntryForms/{uid}/translations"
+backend = "rust"
+note = "DataEntryFormController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/organisationUnitLevels"
+backend = "rust"
+note = "OrganisationUnitLevelController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/organisationUnitLevels/{uid}"
+backend = "rust"
+note = "OrganisationUnitLevelController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/organisationUnitLevels/{uid}/sharing"
+backend = "rust"
+note = "OrganisationUnitLevelController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/organisationUnitLevels/{uid}/translations"
+backend = "rust"
+note = "OrganisationUnitLevelController#replaceTranslations"

@@ -45,7 +45,9 @@ class Type:
 
     def base(self):
         n = self.uid()
-        short = {"shortName": f"Short {n}"} if "shortName" in self.has else {}
+        # one object for each level
+        level = {"level": 100 + len(self.scenarios)} if self.name == "organisationUnitLevels" else {}
+        short = level | ({"shortName": f"Short {n}"} if "shortName" in self.has else {})
         return {"name": f"Write {n}"} | short | self.values
 
     def add(self, name, method, body=None, given=None, sub="", by="rust", **more):
@@ -127,7 +129,7 @@ class Type:
         add("set the sharing", "PUT", {"public": "r-------", "owner": A, "users": {A: {"id": A, "access": "rw------"}},
             "userGroups": {GROUP: {"id": GROUP, "access": "r-------"}}}, sub="/sharing", by="rust" if sharing else "java")
         add("set the translations", "PUT", {"translations": TRANSLATIONS}, sub="/translations")
-        if "style" in self.zero:
+        if "style" in self.zero and self.name != "dataEntryForms":  # theirs is a constant
             add("set the sharing, with other values", "PUT", {"public": "r-------"}, self.others, sub="/sharing",
                 by="rust" if sharing else "java")
             add("set the translations, with other values", "PUT", {"translations": TRANSLATIONS}, self.others, sub="/translations")
@@ -557,6 +559,12 @@ TYPES = [
          handler=True, attribute="Crp0Attr004", has=("sharing", "attributes"), inverse=("indicators", "indicatorGroups"),
          members=("indicators", ["indicatorgroupmembers", "indicatorgroupid", "indicatorid"], "members",
                   ("Crp0Ind0000", "Crp0Ind0001", "Crp0Ind0002"))),
+    Type("dataEntryForms", "dataentryform", "CrpWrDEF", {"htmlCode": "<b>a</b>", "style": "COMPACT"},
+         {"htmlCode": "<p title=\"é\">\n</p>", "style": "NONE", "format": 2}, zero=("style", "format", "htmlCode"),
+         invalid=(("style", "NOSUCH"), ("format", "x")), never_deleted=True, free=True),
+    Type("organisationUnitLevels", "orgunitlevel", "CrpWrOUL", {"offlineLevels": 1}, {"offlineLevels": 3},
+         zero=("offlineLevels",), never_deleted=True,
+         invalid=(("level", 0), ("level", 1000), ("level", None), ("level", "-"), ("level", 1), ("level", "x"))),
     Type("legendSets", "maplegendset", "CrpWrLeS", {}, {"symbolizer": "circle"}, zero=("symbolizer",),
          attribute="Crp0Attr089", never_deleted=True, has=("sharing", "attributes")),
     Type("categories", "category", "CrpWrCat", {"description": "about", "dataDimensionType": "DISAGGREGATION"},
