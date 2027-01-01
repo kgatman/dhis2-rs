@@ -141,11 +141,34 @@ class Type:
             self.build_attributes()
         if self.name == "dataElements":
             self.build_data_elements()
+        if self.name == "categories":
+            self.build_categories()
         if self.name == "options":
             self.build_options()
         if self.name == "optionSets":
             self.build_option_sets()
         return self.scenarios
+
+    def build_categories(self):
+        add = self.add
+        options = {"categoryOptions": [{"id": "Crp0COpt001"}, {"id": "Crp0COpt000"}]}
+        add("create with too many options", "POST",
+            {"categoryOptions": [{"id": f"Crp0COpt{i:03d}"} for i in range(51)]}, by="java")
+        add("create with combos", "POST", options | {"categoryCombos": [{"id": "Crp0CCmb001"}]})
+        # in a combo, whose option combos Java leaves as they are
+        def in_combo(name, method, body=None, **more):
+            combo = f"CrpWrCCo{self.uid()[-3:]}"
+            more["after"] = [["/api/categoryCombos", {"id": combo, "name": combo, "dataDimensionType": "DISAGGREGATION",
+                                                     "categories": [{"id": self.uid()}]}]]
+            more["others"] = [{"type": "categoryCombos", "table": "categorycombo", "uid": combo,
+                               "members table": ["categoryoptioncombo c join categorycombos_optioncombos m using (categoryoptioncomboid)",
+                                                 "m.categorycomboid", "c.name"], "id column": "categorycomboid"}]
+            add(name, method, body, options, warm=True, **{"audited": "UPDATE", "used": True} | more)
+        in_combo("replace in a combo", "PUT", options | {"description": "new"})
+        in_combo("replace in a combo, another option", "PUT", {"categoryOptions": [{"id": "Crp0COpt002"}]})
+        in_combo("replace in a combo, no options", "PUT")
+        in_combo("patch in a combo", "PATCH", [put("name", f"Patched {self.uid()}")])
+        in_combo("set the sharing in a combo", "PUT", {"public": "r-------"}, sub="/sharing")
 
     def build_options(self):
         """Options in sets, which Java updates with them."""
@@ -369,7 +392,8 @@ class Type:
         add("items: take out the only one", "DELETE", None, {name: refs(a)}, sub=f"{sub}/{a}", warm=True)
         add("items: take out one that is not in", "DELETE", None, few, sub=f"{sub}/{c}", warm=True)
         add("items: additions and deletions", "POST", {"additions": refs(c), "deletions": refs(b)}, few, sub=sub, warm=True)
-        add("items: several additions", "POST", {"additions": refs(c, b)}, {name: refs(a)}, sub=sub, warm=True, **several)
+        if self.name != "categories":  # whose deletions update the options, and with that their order in the database
+            add("items: several additions", "POST", {"additions": refs(c, b)}, {name: refs(a)}, sub=sub, warm=True, **several)
         add("items: additions by the other name", "POST", {"identifiableObjects": refs(c)}, few, sub=sub)
         add("items: nothing", "POST", {}, few, sub=sub)
         add("items: null", "POST", {"additions": None}, few, sub=sub, by="java")
@@ -397,6 +421,13 @@ TYPES = [
          handler=True, attribute="Crp0Attr004", has=("sharing", "attributes"), inverse=("indicators", "indicatorGroups"),
          members=("indicators", ["indicatorgroupmembers", "indicatorgroupid", "indicatorid"], "members",
                   ("Crp0Ind0000", "Crp0Ind0001", "Crp0Ind0002"))),
+    Type("categories", "category", "CrpWrCat", {"description": "about", "dataDimensionType": "DISAGGREGATION"},
+         {"description": "else", "dataDimension": False, "dataDimensionType": "ATTRIBUTE"}, zero=("dataDimension",),
+         invalid=(("dataDimensionType", "NOSUCH"), ("dataDimensionType", None), ("dataDimension", "x")),
+         attribute="Crp0Attr090", never_deleted=True, has=("sharing", "attributes", "shortName"),
+         inverse=("categoryOptions", "categories"),
+         members=("categoryOptions", ["categories_categoryoptions", "categoryid", "categoryoptionid", "sort_order"], "categoryOptions",
+                  ("Crp0COpt000", "Crp0COpt001", "Crp0COpt002"))),
     Type("options", "optionvalue", "CrpWrOpt", {"code": "c"},
          {"sortOrder": 4, "formName": "form", "description": "about", "style": {"color": "#fff"}},
          invalid=[("code", None), ("sortOrder", "x"), ("style", {})], zero=("sortOrder", "style", "formName"),
