@@ -90,6 +90,12 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .style_not_audited()
     .never_deleted(),
     WriteType::new("dataEntryForm", &["format"], &["code", "attributeValues"]).never_deleted(),
+    WriteType::new(SQL_VIEW, &[], &["code", "attributeValues"])
+        .text_if_absent(&[
+            ("type", "VIEW"),
+            ("cacheStrategy", "RESPECT_SYSTEM_SETTING"),
+        ])
+        .never_deleted(),
     WriteType::new(EXTERNAL_MAP_LAYER, &[], &["code"]),
     WriteType::new("organisationUnitLevel", &["level"], &["code"]).never_deleted(),
     WriteType::new(LEGEND_SET, &[], &[])
@@ -111,6 +117,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .never_deleted(),
 ];
 
+const SQL_VIEW: &str = "sqlView";
 const EXTERNAL_MAP_LAYER: &str = "externalMapLayer";
 const LEGEND_SET: &str = "legendSet";
 const CATEGORY: &str = "category";
@@ -126,6 +133,8 @@ pub struct WriteType {
     true_if_absent: &'static [&'static str],
     /// `Boolean`s that start as `false`. `null` is stored, but read as `false`: Java's to handle.
     false_if_absent: &'static [&'static str],
+    /// Constants the class starts with, unless the payload names the property.
+    text_if_absent: &'static [(&'static str, &'static str)],
     /// `@ListIndexBase`: the position of a list's first element. From any other Java cannot load
     /// the list.
     first_position: Option<i32>,
@@ -164,6 +173,7 @@ impl WriteType {
             primitives,
             true_if_absent: &[],
             false_if_absent: &[],
+            text_if_absent: &[],
             first_position: None,
             unique_members: false,
             members_replaced: false,
@@ -180,6 +190,11 @@ impl WriteType {
 
     const fn true_if_absent(mut self, properties: &'static [&'static str]) -> Self {
         self.true_if_absent = properties;
+        self
+    }
+
+    const fn text_if_absent(mut self, properties: &'static [(&'static str, &'static str)]) -> Self {
+        self.text_if_absent = properties;
         self
     }
 
@@ -1338,6 +1353,9 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             },
         }
     }
+    if !out.translations.is_empty() && !target.has("translations") {
+        return Err(NotPorted("type without translations"));
+    }
     // SchemaCheck
     if let (EXTERNAL_MAP_LAYER, Some(Stored::Text(Some(image)))) =
         (&*target.schema.singular, out.values.get("image"))
@@ -1358,6 +1376,12 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     false => f.kind.zero(),
                 };
                 out.values.insert(f.name, value);
+            }
+            None if let Some((_, text)) =
+                (target.write_type.text_if_absent.iter()).find(|(name, _)| *name == f.name) =>
+            {
+                out.values
+                    .insert(f.name, Stored::Text(Some(text.to_string())));
             }
             None if target.write_type.false_if_absent.contains(&f.name) => {
                 out.values.insert(f.name, Stored::Bool(false));
@@ -1943,13 +1967,11 @@ impl ObjectState {
 
     /// `AbstractHibernateListener#createAuditEntry`: what is set, by field name.
     fn audit_data(&self, target: &Target, uid: &str) -> BTreeMap<String, String> {
-        let mut data = BTreeMap::from([
-            ("uid".to_string(), json::string_literal(uid)),
-            (
-                "translations".to_string(),
-                Value::from(self.translations.clone()).to_string(),
-            ),
-        ]);
+        let mut data = BTreeMap::from([("uid".to_string(), json::string_literal(uid))]);
+        if target.has("translations") {
+            let translations = Value::from(self.translations.clone());
+            data.insert("translations".into(), translations.to_string());
+        }
         if target.has("attributeValues") {
             // Java writes the values of this one as empty objects
             let values: Vec<String> = (self.attribute_values.iter().flatten())
@@ -2746,6 +2768,7 @@ impl Writer<'_> {
         }
         self.default_category_combo(&mut payload).await?;
         self.check_data_element(&payload, Some(persisted)).await?;
+        self.check_sql_view(uid).await?;
         self.check_option_set(&mut payload, Some(persisted)).await?;
         let option_set = self
             .check_option(&mut payload, uid, Some(persisted))
@@ -3132,6 +3155,25 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// `SqlViewController#preUpdateEntity` takes the view out of the jobs that update it.
+    async fn check_sql_view(&mut self, uid: &str) -> Result<(), NotPorted> {
+        if self.target.schema.singular != SQL_VIEW {
+            return Ok(());
+        }
+        let in_job: bool = sqlx::query_scalar(
+            "select exists (select 1 from jobconfiguration where \
+             jobtype = 'MATERIALIZED_SQL_VIEW_UPDATE' \
+             and position($1 in jsonbjobparameters::text) > 0)",
+        )
+        .bind(uid)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        (!in_job)
+            .then_some(())
+            .ok_or(NotPorted("job of a SQL view"))
+    }
+
     /// `DataValueService#checkNoDataValueBecomesInaccessible`, for other categories.
     async fn check_no_data(&mut self, id: i64) -> Result<(), NotPorted> {
         if self.changed_members.is_empty() {
@@ -3428,7 +3470,9 @@ impl Writer<'_> {
         let mut columns: Vec<(&str, &str)> = (self.target.fields.iter())
             .map(|f| (f.name, f.column))
             .collect();
-        columns.push(("translations", self.target.column("translations")?));
+        if let Some(column) = self.target.optional_column("translations") {
+            columns.push(("translations", column));
+        }
         if let Some(column) = self.target.optional_column("sharing") {
             columns.push(("sharing", column));
         }
@@ -3713,11 +3757,10 @@ impl Assignments {
         if let Some(column) = target.optional_column("sharing") {
             a.add(column, sharing_json(sharing).to_string(), "::jsonb")?;
         }
-        a.add(
-            target.column("translations")?,
-            Value::from(payload.translations.clone()).to_string(),
-            "::jsonb",
-        )?;
+        if let Some(column) = target.optional_column("translations") {
+            let translations = Value::from(payload.translations.clone());
+            a.add(column, translations.to_string(), "::jsonb")?;
+        }
         if let Some(column) = target.optional_column("attributeValues") {
             a.add(
                 column,
@@ -3796,7 +3839,7 @@ mod tests {
             for p in *primitives {
                 assert!(target.fields.iter().any(|f| f.name == *p && f.primitive));
             }
-            for f in ["uid", "created", "lastUpdated", "translations"] {
+            for f in ["uid", "created", "lastUpdated"] {
                 assert!(target.column(f).is_ok(), "{singular}: {f}");
             }
         }

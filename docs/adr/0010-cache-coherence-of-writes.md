@@ -54,6 +54,14 @@ No Java code changes. When Java serves nothing any more, all three go.
 - The publish is not acknowledged by Java. The 90 tries show no stale read, not that there is none.
 - Other in-memory state of Java (settings, sessions of changed users, `PaginationCacheManager`).
 
+## Amendment: caches of Java's own
+
+Besides Hibernate's, Java has caches of its own in memory (`DefaultCacheProvider`, `forceInMemory`).
+Most are never cleared when an object changes, and only expire (the constants of expressions after two
+minutes, option combos by category options after three hours), so that a write by Rust is seen as late
+as one by Java. `metadataAttributes` is not: Java clears an attribute there with every update, and
+nothing from outside can. Attributes therefore stay with Java.
+
 ## Amendment: collections
 
 Java caches collections apart from the entities. When the members of a group change, Rust also sends

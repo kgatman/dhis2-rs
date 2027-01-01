@@ -86,6 +86,9 @@ class Type:
                 kind, other = self.inverse
                 s["inverse"] = [f"{kind}/{e}?fields=id,{other}[id]" for e in elements] + [
                     f"{kind}?filter={other}.id:eq:{uid}&fields=id&order=id:asc"]
+        # which SQL views cannot have
+        if self.name == "sqlViews" and ("translations" in name or "everything" in name or sub == "/translations"):
+            s["by"] = "java"
         self.scenarios.append(s | more)
 
     def build(self):
@@ -147,6 +150,11 @@ class Type:
             self.build_attributes()
         if self.name == "dataElements":
             self.build_data_elements()
+        if self.name == "sqlViews":
+            for p in ("type", "cacheStrategy"):
+                add(f"create without {p}", "POST", {p: "-"})
+                add(f"replace without {p}", "PUT", {p: "-"}, self.others)
+                add(f"patch removes {p}", "PATCH", [{"op": "remove", "path": "/" + p}], self.others)
         if self.name == "categories":
             self.build_categories()
         if self.name == "categoryCombos":
@@ -562,6 +570,10 @@ TYPES = [
     Type("dataEntryForms", "dataentryform", "CrpWrDEF", {"htmlCode": "<b>a</b>", "style": "COMPACT"},
          {"htmlCode": "<p title=\"é\">\n</p>", "style": "NONE", "format": 2}, zero=("style", "format", "htmlCode"),
          invalid=(("style", "NOSUCH"), ("format", "x")), never_deleted=True, free=True),
+    Type("sqlViews", "sqlview", "CrpWrSQL", {"sqlQuery": "select 1", "type": "QUERY", "cacheStrategy": "NO_CACHE"},
+         {"sqlQuery": "select uid\nfrom constant", "type": "MATERIALIZED_VIEW", "cacheStrategy": "CACHE_1_HOUR", "description": "about"},
+         zero=("description",), never_deleted=True, attribute="Crp0Attr088", has=("sharing", "attributes"),
+         invalid=(("type", "NOSUCH"), ("type", None), ("cacheStrategy", None), ("sqlQuery", "-"), ("description", "x"), ("updateJobId", "Crp0Nosuch1"))),
     Type("externalMapLayers", "externalmaplayer", "CrpWrEML",
          {"mapService": "WMS", "url": "http://localhost/{z}", "imageFormat": "PNG", "mapLayerPosition": "BASEMAP", "layers": "a,b"},
          {"mapService": "ARCGIS_FEATURE", "url": "x", "imageFormat": "JPG", "mapLayerPosition": "OVERLAY", "legendSet": {"id": "Crp0LSet001"},
