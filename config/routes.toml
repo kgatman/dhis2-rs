@@ -1949,7 +1949,19 @@ backend = "rust"
 note = "ConstantController#postJsonObject"
 
 [[route]]
-methods = ["PUT", "DELETE"]
+methods = ["PUT", "PATCH", "DELETE"]
 path = "/api/constants/{uid}"
 backend = "rust"
-note = "ConstantController#putJsonObject, #deleteObject"
+note = "ConstantController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/constants/{uid}/sharing"
+backend = "rust"
+note = "ConstantController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/constants/{uid}/translations"
+backend = "rust"
+note = "ConstantController#replaceTranslations"
