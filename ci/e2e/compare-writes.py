@@ -210,7 +210,7 @@ def recorded_deletion(uid):
     return json.loads(text) if text else None
 
 
-def seen_by_java(s, uid, made_up=None):
+def seen_by_java(s, uid, made_up=None, written_by_java=True):
     """`made_up` gets the ids nobody gave, by name."""
     out = []
     made_up = [] if made_up is None else made_up
@@ -232,6 +232,12 @@ def seen_by_java(s, uid, made_up=None):
         if path in inverse:
             # others change the same elements meanwhile
             body = json.dumps(body).count(f'"{uid}"')
+            if path.startswith("/api/dataElements/") and s["type"] == "dataSets":
+                # Java alone leaves its list of an element's sets as it was: what counts is that Java
+                # does not miss what Rust has written
+                listed = sql("select count(*) from datasetelement join dataset s using (datasetid) join dataelement e using (dataelementid) "
+                             f"where s.uid = '{uid}' and e.uid = '{path.split('/')[3].split('?')[0]}'")
+                body = written_by_java or str(body) == listed
         else:
             for template in (body, *body.get("dataSetNotificationTemplates", [])):  # a set
                 template.get("deliveryChannels", []).sort()
@@ -261,6 +267,12 @@ def seen_by_java(s, uid, made_up=None):
                     combo["categoryOptionCombos"] = len(combo["categoryOptionCombos"])
             if s.get("sets"):
                 sort_references(body)
+                for data_set in (body, *body.get("dataSets", [])):
+                    for element in data_set.get("dataSetElements", []):
+                        # there when Java has read the element from the database, not from its cache
+                        if element.get("dataSet") == {"id": uid}:
+                            del element["dataSet"]
+                    data_set.get("dataSetElements", []).sort(key=json.dumps)
                 body.pop("aggregationType", None)  # of a group: that of its first member
         out.append((path.replace(uid, "<uid>"), status, body))
     return out
@@ -289,7 +301,7 @@ def option_combos(uid):
     return ids, {"stored": stored, "seen": seen, "of options": options}
 
 
-def run(s, send):
+def run(s, send, by_java=True):
     uid = s["uid"]
     prepared = time.time()
     if audit_log:
@@ -358,6 +370,7 @@ def run(s, send):
         assert re.fullmatch("[a-zA-Z][a-zA-Z0-9]{10}", generated), generated
     # of a constraint's message: ids and times
     masked = re.sub(r"Failing row contains \([^)]*\)", "Failing row contains (…)", text)
+    masked = re.sub(r"(\(datasetid, dataelementid\))=\(\d+", r"\1=(…", masked)
     if masked != text:  # as long as those are
         text = masked
         headers.pop("content-length", None)
@@ -376,7 +389,7 @@ def run(s, send):
            "left over": s["type"] in ("validationRules", "predictors") and sql(
                "select count(*) from expression where expressionid not in (select unnest(array[leftexpressionid, rightexpressionid]) "
                "from validationrule union select unnest(array[generatorexpressionid, coalesce(skiptestexpressionid, 0)]) from predictor)"),
-           "deletion": recorded_deletion(target), "java": seen_by_java(s, target, made_up)}
+           "deletion": recorded_deletion(target), "java": seen_by_java(s, target, made_up, by_java)}
     if audit_log and others:
         audits(s, target, started, s.get("audited"))
         time.sleep(0.3)
@@ -392,8 +405,15 @@ def run(s, send):
     if s["type"] in KEPT:
         time.sleep(0.7)  # for the audits, of which none is known to be the last
         delete_kept(s, target)
+    if s["type"] == "dataSets" and (out["row"] or {}).get("dataentryform"):
+        # which Java would delete as well
+        detached = request(java, "PATCH", f"/api/dataSets/{target}", [{"op": "remove", "path": "/dataEntryForm"}],
+                           "admin", {"Content-Type": "application/json-patch+json"})
+        assert detached[0] == 200, (s["name"], "form detached", detached)
     cleanup, _, answer = request(java, "DELETE", f"/api/{s['type']}/{target}")
-    assert cleanup in (200, 404), (s["name"], "deleted afterwards", cleanup, answer[:300])
+    # Java deletes a data set whose elements have category combos, but cannot audit it
+    unaudited = s["type"] == "dataSets" and "CategoryCombo" in answer and "no Session" in answer
+    assert cleanup in (200, 404) or unaudited, (s["name"], "deleted afterwards", cleanup, answer[:300])
     deleted = cleanup == 200
     if audit_log:
         last = "DELETE" if deleted or s["method"] == "DELETE" and out["row"] is None else None
@@ -434,7 +454,7 @@ def through_gateway(s):
             answer = request(gateway, *args)
             reasons.extend(fallbacks(started))
         return answer
-    return run(s, send), reasons
+    return run(s, send, by_java=s.get("by") == "java"), reasons
 
 
 # what the audit log had when the scenario of this thread began
@@ -517,6 +537,7 @@ def create_attributes():
             ("Crp0Attr088", "TEXT", False, "sqlView", "--------"),
             ("Crp0Attr087", "TEXT", False, "programIndicator", "--------"),
             ("Crp0Attr086", "TEXT", False, "validationRule", "--------"),
+            ("Crp0Attr084", "TEXT", False, "dataSet", "--------"),
             ("Crp0Attr089", "TEXT", False, "legendSet", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,

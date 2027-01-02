@@ -295,6 +295,8 @@ class Type:
             add("create with channels null", "POST", {"deliveryChannels": None}, by="java")
         if self.name == "relationshipTypes":
             self.build_relationship_types()
+        if self.name == "dataSets":
+            self.build_data_sets()
         if self.name == "trackedEntityTypes":
             self.build_tracked_entity_types()
         if self.name == "reports":
@@ -607,6 +609,86 @@ class Type:
             path=f"/api/sharing?type=trackedEntityType&id={self.uid()}")
         add("delete with attributes", "DELETE", None, few, warm=True)
         add("delete with attributes as another user", "DELETE", None, few, user="corpussuper")
+
+    def build_data_sets(self):
+        """Java writes all elements of a data set anew with each update, and counts its versions."""
+        key, elements = "dataSetElements", ("Crp0DEl0000", "Crp0DEl0001", "Crp0DEl0002")
+        refs = lambda *uids: [{"id": u} for u in uids]
+        def add(name, method, body=None, given=None, **more):
+            self.add(name, method, body, given, **{
+                "members table": ["datasetelement", "datasetid", "jsonb_build_object('element', dataelementid, 'combo', categorycomboid)", "dataelementid"],
+                "sets": ["indicators", "sources", key],
+                "inverse": [f"dataElements/{e}?fields=id,dataSetElements[dataSet[id]]" for e in elements]} | more)
+        def of(*a):
+            return {key: [{"dataElement": {"id": elements[e]}} if isinstance(e, int) else
+                          {"dataElement": {"id": elements[e[0]]}} | e[1] for e in a]}
+        combo = {"categoryCombo": {"id": "Crp0CCmb001"}}
+        few = of(0, (1, combo))
+        add("create with elements", "POST", few)
+        add("create with elements, other values", "POST", self.others | few)
+        add("create with elements that name the set", "POST", of((0, {"dataSet": {"id": self.uid()}}), (2, {"categoryCombo": None})))
+        for what, v in (("an unknown element", {"dataElement": {"id": "Crp0Nosuch1"}}), ("an unknown combo", {"categoryCombo": {"id": "Crp0Nosuch1"}}),
+                        ("another set", {"dataSet": {"id": "Crp0DSet000"}}), ("no element", {"dataElement": None})):
+            add(f"create with {what}", "POST", of((0, v)), by="java")
+        add("create with an element twice", "POST", of(0, 0), by="java")
+        add("create with elements null", "POST", {key: None}, by="java")
+        add("create with elements as corpuseditor", "POST", of(0), user="corpuseditor")
+        add("create with a private element as corpuseditor", "POST", of(1), user="corpuseditor", by="java")
+        add("replace, the same elements", "PUT", few, few, warm=True)
+        add("replace, elements that name the set", "PUT", of((0, {"dataSet": {"id": self.uid()}}), (1, combo | {"dataSet": {"id": self.uid()}})), few, warm=True)
+        styled = self.others | {"style": {"color": "#fff"}}
+        add("replace, a style, known to Java", "PUT", {"style": {"color": "#000"}}, styled, warm=True)
+        add("replace, a style and references, known to Java", "PUT", styled | {"categoryCombo": "-", "description": "x"}, styled, warm=True)
+        add("replace, a style and no other references", "PUT", {"style": {"color": "#000"}}, {"style": {"color": "#fff"}})
+        add("replace, a style, with elements", "PUT", few | {"style": {"color": "#000"}}, few | styled)
+        add("replace, a style, with elements known to Java", "PUT", few | {"style": {"color": "#000"}}, few | styled, warm=True)
+        add("replace, another combo", "PUT", of((0, combo), 1), few, warm=True)
+        add("replace, other elements", "PUT", of(1, 2), few, warm=True)
+        add("replace, no elements", "PUT", {}, few, warm=True)
+        add("replace, first elements", "PUT", few, {}, warm=True)
+        add("replace, elements as another user", "PUT", of(0), few, user="corpussuper")
+        name = lambda: [put("name", f"Patched {self.uid()}")]
+        add("patch something else, with elements", "PATCH", name(), few, warm=True)
+        add("patch something else, with elements, not known to Java", "PATCH", name(), few)
+        add("patch nothing, with elements", "PATCH", [], few)
+        add("patch the elements", "PATCH", [put(key, of(2)[key])], few, warm=True)
+        add("patch: remove the elements", "PATCH", [{"op": "remove", "path": "/" + key}], few)
+        add("set the sharing, with elements", "PUT", {"public": "r-r-----"}, few, sub="/sharing")
+        add("set the translations, with elements", "PUT", {"translations": TRANSLATIONS}, few, sub="/translations")
+        add("access control, with elements", "POST", {"object": {"publicAccess": "r-rw----"}}, few, path=f"/api/sharing?type=dataSet&id={self.uid()}")
+        add("items: an indicator, with elements", "POST", None, few, sub="/indicators/Crp0Ind0000")
+        add("items: an indicator, with elements known to Java", "POST", None, few, sub="/indicators/Crp0Ind0000", warm=True)
+        for given, new in ((0, 0), (4, 4), (4, 2), (4, 7), (4, "-")):
+            add(f"replace version {given} with {new}", "PUT", {"version": new}, {"version": given})
+        add("patch the version", "PATCH", [put("version", 9)], {"version": 4})
+        # the other collections
+        units = ("organisationUnits", "datasetsource", "sourceid", ("Crp0OrgU001", "Crp0OrgU002", "Crp0OrgU003"))
+        sets = ("legendSets", "datasetlegendsets", "legendsetid", ("Crp0LSet001", "Crp0LSet002"))
+        for name, table, element, (a, b, *c) in (units, sets):
+            is_list = name == "legendSets"
+            def more(name_, method, body=None, given=None, name=name, table=table, element=element, is_list=is_list, **kw):
+                side = {} if is_list else {"inverse": [f"{name}/{u}?fields=id,dataSets[id]" for u in units[3]]}
+                add(name_, method, body, given, **{"inverse": [], "members table": [table, "datasetid", element] + ["sort_order"] * is_list} | side | kw)
+            more(f"create with {name}", "POST", {name: refs(b, a)})
+            more(f"replace {name}", "PUT", {name: refs(b)}, {name: refs(a, b)}, warm=True)
+            more(f"replace without {name}", "PUT", {}, {name: refs(a, b)}, warm=True)
+            more(f"patch {name}", "PATCH", [put(name, refs(b, a))], {name: refs(a)}, warm=True)
+            more(f"patch: append to {name}", "PATCH", [{"op": "add", "path": f"/{name}/-", "value": {"id": b}}], {name: refs(a)}, warm=True)
+            more(f"items: add to {name}", "POST", None, {name: refs(a)}, sub=f"/{name}/{b}", warm=True)
+            more(f"items: take out of {name}", "DELETE", None, {name: refs(a, b)}, sub=f"/{name}/{b}", warm=True)
+            more(f"items: replace {name}", "PUT", {"identifiableObjects": refs(b)}, {name: refs(a)}, sub=f"/{name}", warm=True)
+        # what stays with Java
+        period = {"dataInputPeriods": [{"period": {"id": "202401"}, "openingDate": "2024-01-01T00:00:00.000"}]}
+        operand = {"compulsoryDataElementOperands": [{"dataElement": {"id": elements[0]}}]}
+        for what, v in (("input periods", period), ("compulsory operands", few | operand)):
+            add(f"create with {what}", "POST", v, by="java")
+            add(f"patch, with {what}", "PATCH", [put("name", f"Patched {self.uid()}")], v, by="java")
+        workflow = {"workflow": {"id": "Crp0DAWf001"}}
+        flows = {"inverse": ["dataApprovalWorkflows/Crp0DAWf001?fields=id,dataSets[id]"], "warm": True}
+        add("create with a workflow", "POST", workflow, **flows)
+        add("replace, a workflow", "PUT", workflow, **flows)
+        add("replace, no workflow", "PUT", {}, workflow, **flows)
+        add("version, which is not a collection", "POST", None, sub="/version", by="java")
 
     def build_relationship_types(self):
         """Java writes both constraints anew with each update."""
@@ -1276,6 +1358,16 @@ TYPES = [
          {"sortOrder": 4, "formName": "form", "description": "about", "style": {"color": "#fff"}},
          invalid=[("code", None), ("sortOrder", "x"), ("style", {})], zero=("sortOrder", "style", "formName"),
          never_deleted=True, attribute="Crp0Attr098", free=True, has=("attributes",)),
+    Type("dataSets", "dataset", "CrpWrDSe", {"periodType": "Monthly"},
+         {"periodType": "Weekly", "categoryCombo": {"id": "Crp0CCmb001"}, "dataEntryForm": {"id": "Crp0DEFm001"}, "notificationRecipients": {"id": GROUP},
+          "description": "about", "formName": "form", "style": {"color": "#fff"}, "displayOptions": "{\"a\": 1}", "version": 3, "expiryDays": 2.5,
+          "timelyDays": 15, "openFuturePeriods": 2, "openPeriodsAfterCoEndDate": -1, "mobile": True, "notifyCompletingUser": True,
+          "fieldCombinationRequired": True, "validCompleteOnly": True, "noValueRequiresComment": True, "skipOffline": True,
+          "dataElementDecoration": True, "renderAsTabs": True, "renderHorizontally": True, "compulsoryFieldsCompleteOnly": True},
+         invalid=(("periodType", None), ("periodType", "Nosuch"), ("version", "x"), ("expiryDays", "x"), ("dataEntryForm", {"id": "Crp0Nosuch1"}), ("mobile", "x")),
+         zero=("version", "expiryDays", "openFuturePeriods", "style", "displayOptions", "categoryCombo", "dataEntryForm", "mobile", "formName"),
+         never_deleted=True, attribute="Crp0Attr084", has=("sharing", "attributes", "shortName"), inverse=("indicators", "dataSets"),
+         members=("indicators", ["datasetindicators", "datasetid", "indicatorid"], "indicators", ("Crp0Ind0000", "Crp0Ind0001", "Crp0Ind0002"))),
     Type("optionSets", "optionset", "CrpWrOSe", {"valueType": "TEXT"}, {"valueType": "INTEGER", "description": "about", "version": 3},
          invalid=[("valueType", None), ("valueType", "TEXTS"), ("version", "x")], zero=("version", "description"),
          never_deleted=True, attribute="Crp0Attr099", has=("sharing", "attributes")),
