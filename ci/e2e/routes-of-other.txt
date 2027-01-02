@@ -20,6 +20,7 @@
 /api/dataStore
 /api/dataStore/{namespace}
 /api/dataStore/{namespace}/{key}
+/api/dataValues
 /api/documents/{uid}/{property}
 /api/eventFilters/{uid}/{property}
 /api/expressionDimensionItems/{uid}/{property}
