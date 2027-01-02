@@ -60,10 +60,24 @@ class Type:
         if self.name == "documents":  # which have to have one, a unique date
             day = f"{2000 + len(self.scenarios) // 28}-01-{len(self.scenarios) % 28 + 1:02d}"
             short = {"attributeValues": [{"value": day, "attribute": {"id": "Crp0Attr005"}}]}
+        if self.name == "programRuleActions":
+            return self.values
         return {"name": f"Write {n}"} | short | self.values
 
     def add(self, name, method, body=None, given=None, sub="", by="rust", **more):
         uid = self.uid()
+        if self.name == "programRuleActions":  # which have no names
+            if name in ("create without a name", "replace, only spaces added"):
+                return
+            if isinstance(body, dict) and "translations" not in body:
+                body = body | {"name": "-"}
+            elif isinstance(body, list):
+                body = [o for o in body if o["path"] != "/name"]
+                unpatchable = [o for o in body if o["path"].startswith("/programRuleActionEvaluation")]
+                if name == "patch":
+                    body = [o for o in body if o not in unpatchable]
+                elif unpatchable:
+                    by = "java"
         s = {"name": f"{self.name}: {name}", "type": self.name, "table": self.table, "uid": uid, "method": method}
         creates = method == "POST" and not sub and "path" not in more
         if not creates:
@@ -109,6 +123,8 @@ class Type:
         # which SQL views cannot have
         if self.name == "sqlViews" and ("translations" in name or "create with everything" in name or sub == "/translations"):
             s["by"] = "java"
+        if self.name == "programRuleActions":
+            s["sets"] = ["programRuleActionEvaluationEnvironments"]
         self.scenarios.append(s | more)
 
     def build_access_control(self):
@@ -235,6 +251,30 @@ class Type:
             add("patch the periods", "PATCH", [put("relativePeriods", {"thisMonth": True})])
             add("set the sharing, with a visualization", "PUT", {"public": "r-------"}, self.others, sub="/sharing")
             add("set the translations, with a visualization", "PUT", {"translations": TRANSLATIONS}, self.others, sub="/translations")
+        if self.name == "programRuleActions":
+            of = lambda kind, **v: {"programRuleActionType": kind} | {k: {"id": u} for k, u in v.items()}
+            element, attribute = {"dataElement": "Crp0DEl0001"}, {"trackedEntityAttribute": "Crp0TEA0001"}
+            option, group = {"option": "Crp0Opt0000"}, {"optionGroup": "Crp0OpGr001"}
+            section, stage = {"programStageSection": "Crp0PSSe001"}, {"programStage": "Crp0PStg001"}
+            for kind, v in (("DISPLAYTEXT", {}), ("DISPLAYKEYVALUEPAIR", {}), ("WARNINGONCOMPLETE", {}), ("ERRORONCOMPLETE", element), ("SHOWERROR", attribute),
+                            ("ASSIGN", {}), ("ASSIGN", attribute), ("CREATEEVENT", element), ("HIDEFIELD", attribute), ("SETMANDATORYFIELD", element),
+                            ("HIDEOPTION", element | option), ("SHOWOPTIONGROUP", element | group), ("HIDEOPTIONGROUP", attribute | group),
+                            ("HIDESECTION", section), ("HIDEPROGRAMSTAGE", stage), ("SCHEDULEEVENT", stage)):
+                add(f"create {kind} with {', '.join(v) or 'content'}", "POST", of(kind, **v))
+            for kind, v in (("HIDEFIELD", {"dataElement": "Crp0DEl0002"}), ("HIDEFIELD", {"trackedEntityAttribute": "Crp0TEA0010"}), ("HIDEOPTION", element),
+                            ("HIDEOPTION", element | option | stage), ("HIDEOPTIONGROUP", element | group | option), ("HIDESECTION", section | element),
+                            ("HIDEPROGRAMSTAGE", stage | section), ("SCHEDULEEVENT", {}), ("ASSIGN", {})):
+                add(f"create {kind} with {', '.join(v.values()) or 'nothing'}", "POST", of(kind, **v) | {"content": "-"}, by="java")
+            rules = {"warm": True, "sets": ["programRuleActions"],
+                     "inverse": [f"programRules/{u}?fields=id,programRuleActions[id]" for u in ("Crp0PRul001", "Crp0PRul002")]}
+            other = {"programRule": {"id": "Crp0PRul001"}}
+            rules["by turns"] = "program rules"
+            add("create, the rule's list", "POST", **rules)
+            add("replace, another rule", "PUT", other, **rules)
+            add("patch the rule", "PATCH", [put("programRule", other["programRule"])], **rules)
+            add("patch the environments", "PATCH", [put("programRuleActionEvaluationEnvironments", ["ANDROID"])], warm=True)
+            add("create with both environments", "POST", {"programRuleActionEvaluationEnvironments": ["WEB", "ANDROID", "WEB"]})
+            add("create with no environments", "POST", {"programRuleActionEvaluationEnvironments": []})
         if self.name == "programRules":
             def actions(name, method, body=None, **more):
                 n = self.uid()[-3:]
@@ -924,6 +964,14 @@ TYPES = [
          zero=("cacheStrategy", "designContent", "reportParams", "relativePeriods"), never_deleted=True, has=("sharing",),
          invalid=(("type", "NOSUCH"), ("type", "JASPER_JDBC"), ("type", "-"), ("visualization", {"id": "Crp0Nosuch1"}),
                   ("relativePeriods", {"nosuch": True}), ("reportParams", {"parentOrganisationUnit": True}))),
+    Type("programRuleActions", "programruleaction", "CrpWrPRA",
+         {"programRule": {"id": "Crp0PRul002"}, "programRuleActionType": "SHOWWARNING", "content": "Careful"},
+         {"programRuleActionType": "HIDEFIELD", "dataElement": {"id": "Crp0DEl0000"}, "data": "1 + 1", "location": "feedback", "priority": 2,
+          "programRuleActionEvaluationTime": "ON_COMPLETE", "programRuleActionEvaluationEnvironments": ["WEB"], "legendSet": {"id": "Crp0LSet001"}},
+         zero=("content", "programRuleActionEvaluationTime", "programRuleActionEvaluationEnvironments"), boxed=("programRuleActionEvaluationTime", "programRuleActionEvaluationEnvironments"), never_deleted=True,
+         invalid=(("programRule", None), ("programRule", {"id": "Crp0Nosuch1"}), ("programRuleActionType", None), ("programRuleActionType", "NOSUCH"),
+                  ("programRuleActionType", "HIDEFIELD"), ("programRuleActionType", "HIDESECTION"), ("programRuleActionType", "SENDMESSAGE"),
+                  ("programRuleActionEvaluationEnvironments", ["web"]), ("programRuleActionEvaluationTime", "NEVER"), ("dataElement", {"id": "Crp0Nosuch1"}))),
     Type("programRules", "programrule", "CrpWrPRu",
          {"program": {"id": "Crp0Prog010"}, "condition": "true", "programRuleActions": []},
          {"condition": "#{nosuch", "description": "about", "priority": 3, "programStage": {"id": "Crp0PStg001"}},

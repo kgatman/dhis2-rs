@@ -111,6 +111,10 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(PROGRAM_RULE, &[], &["code", "attributeValues"])
         .references_loaded()
         .never_deleted(),
+    WriteType::new(PROGRAM_RULE_ACTION, &[], &["code", "attributeValues"])
+        .text_if_absent(&[(EVALUATION_TIME, "ALWAYS")])
+        .references_loaded()
+        .never_deleted(),
     WriteType::new(
         PROGRAM_RULE_VARIABLE,
         &["useCodeForOptionSet"],
@@ -160,6 +164,12 @@ const PROGRAM_INDICATOR: &str = "programIndicator";
 const BOUNDARIES: &str = "analyticsPeriodBoundaries";
 const BOUNDARY_CLASS: &str = "org.hisp.dhis.program.AnalyticsPeriodBoundary";
 const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
+const PROGRAM_RULE_ACTION: &str = "programRuleAction";
+const PROGRAM_RULE_CLASS: &str = "org.hisp.dhis.programrule.ProgramRule";
+/// Of a program rule action.
+const ENVIRONMENTS: &str = "programRuleActionEvaluationEnvironments";
+const EVALUATION_TIME: &str = "programRuleActionEvaluationTime";
+const ALL_ENVIRONMENTS: [&str; 2] = ["ANDROID", "WEB"];
 const PROGRAM_RULE: &str = "programRule";
 const PROGRAM_RULE_VARIABLE: &str = "programRuleVariable";
 const DATA_APPROVAL_WORKFLOW: &str = "dataApprovalWorkflow";
@@ -590,6 +600,8 @@ enum Column {
     ReportParams,
     /// A set of texts, only written when it is empty.
     EmptySet,
+    /// A set of constants, as a JSON array (`evaluationEnvironments`).
+    Constants,
     /// A row of `expression` that belongs to the object. Each update writes a new one.
     Expression,
     /// By name in the payload and by id in the column.
@@ -607,6 +619,7 @@ impl Column {
             | Column::Style
             | Column::ReportParams
             | Column::EmptySet
+            | Column::Constants
             | Column::Expression
             | Column::PeriodType
             | Column::Date => Stored::Text(None),
@@ -857,6 +870,7 @@ impl Target {
                 Some("java.util.Set") if mapped.hibernate_type.as_deref() == Some("jsbString") => {
                     Column::EmptySet
                 }
+                Some("java.util.Set") if field_name == ENVIRONMENTS => Column::Constants,
                 Some("org.hisp.dhis.visualization.ReportingParams") => Column::ReportParams,
                 _ if mapped.hibernate_type.as_deref() == Some("enum-string")
                     && p.constants.is_some() =>
@@ -880,6 +894,7 @@ impl Target {
                         | Column::Style
                         | Column::ReportParams
                         | Column::EmptySet
+                        | Column::Constants
                         | Column::Expression
                         | Column::PeriodType
                 );
@@ -890,7 +905,11 @@ impl Target {
             };
             fields.push(Field {
                 property: p,
-                name: &p.name,
+                // in JSON these have the names of the fields, not those of the schema
+                name: match field_name {
+                    ENVIRONMENTS | EVALUATION_TIME => field_name,
+                    _ => &p.name,
+                },
                 column,
                 kind,
                 primitive: write_type.primitives.contains(&p.name.as_str()),
@@ -1277,6 +1296,18 @@ fn day(raw: &RawValue) -> Result<String, NotPorted> {
     }
 }
 
+/// A set of `ProgramRuleActionEvaluationEnvironment`, in a fixed order; Java's own is not.
+fn environments(raw: &RawValue) -> Result<Value, NotPorted> {
+    let bad = NotPorted("payload: environments");
+    let mut given: Vec<String> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    if !given.iter().all(|e| ALL_ENVIRONMENTS.contains(&e.as_str())) {
+        return Err(bad);
+    }
+    given.sort();
+    given.dedup();
+    Ok(serde_json::json!(given))
+}
+
 /// `ObjectStyle`: what is `null` is left out when it is stored and audited. Java audits an empty one
 /// differently before and after it is stored.
 fn style(raw: &RawValue) -> Result<Value, NotPorted> {
@@ -1586,7 +1617,9 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
         }
         let name = Some(path)
             .filter(|n| {
-                target.fields.iter().any(|f| f.name == *n)
+                // Java looks a path up in the schema, where these have other names
+                let in_schema = ![ENVIRONMENTS, EVALUATION_TIME].contains(n);
+                in_schema && target.fields.iter().any(|f| f.name == *n)
                     || ["sharing", "translations"].contains(n)
                     || *n == RELATIVE_PERIODS_NAME && target.schema.singular == REPORT
                     || *n == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR
@@ -1646,6 +1679,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 ),
                 Column::EmptySet if raw.get() == "[]" => Stored::Json(Value::Array(Vec::new())),
                 Column::EmptySet => return Err(NotPorted("payload: property")),
+                Column::Constants => Stored::Json(environments(raw)?),
                 Column::Bool if is_null && !target.write_type.false_if_absent.contains(&f.name) => {
                     Stored::Text(None)
                 }
@@ -1791,6 +1825,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             {
                 out.values
                     .insert(f.name, Stored::Text(Some(text.to_string())));
+            }
+            None if f.kind == Column::Constants => {
+                let all = serde_json::json!(ALL_ENVIRONMENTS);
+                out.values.insert(f.name, Stored::Json(all));
             }
             None if f.kind == Column::EmptySet => {
                 let none = Stored::Json(Value::Array(Vec::new()));
@@ -2292,6 +2330,10 @@ async fn write(
         }
         (invalidation.publish_collection(PROGRAM_CLASS, "programIndicators", &programs)).await;
     }
+    if schema.singular == PROGRAM_RULE_ACTION {
+        (invalidation.publish_collection(PROGRAM_RULE_CLASS, "programRuleActions", &programs))
+            .await;
+    }
     for id in option_sets {
         (invalidation.publish(Change::Update, OPTION_SET_CLASS, id)).await;
         (invalidation.publish_collection(OPTION_SET_CLASS, "options", &[id])).await;
@@ -2543,6 +2585,10 @@ impl ObjectState {
                 Some(Stored::Int(n)) => n.to_string(),
                 Some(Stored::Bool(b)) => b.to_string(),
                 Some(Stored::Json(_)) if target.write_type.style_not_audited => continue,
+                // the serializer of the audits knows no property of a constant
+                Some(Stored::Json(Value::Array(v))) if f.kind == Column::Constants => {
+                    format!("[{}]", vec!["{}"; v.len()].join(","))
+                }
                 Some(Stored::Json(v)) => v.to_string(),
                 Some(Stored::Date(day)) => format!(r#""{day}T00:00:00.000""#),
                 // TrimNameEventListener, and the trigger trg_trim_name for the row
@@ -2759,7 +2805,8 @@ struct Writer<'a> {
     option_sets: Vec<i64>,
     /// The period boundaries that are gone and those in their place.
     boundaries: Vec<(Change, i64)>,
-    /// Whose program indicators have changed.
+    /// The programs whose indicators have changed, or the program rules whose actions have: Java
+    /// caches both lists.
     programs: Vec<i64>,
     max_members: Option<usize>,
     /// The ids of the legends that are gone and of those in their place.
@@ -2960,7 +3007,7 @@ impl Writer<'_> {
             Some(Stored::Text(Some(s))) => Ok(s.clone()),
             _ => Err(NotPorted("payload: required property missing")),
         };
-        let reference = |name| match payload.values.get(name) {
+        let reference = |name: &'static str| match payload.values.get(name) {
             Some(Stored::Reference(Some(uid))) => Ok(uid.clone()),
             _ => Err(NotPorted("payload: required property missing")),
         };
@@ -3057,6 +3104,136 @@ impl Writer<'_> {
         let lower = name.trim().to_lowercase();
         if names.iter().any(|n| n.trim().to_lowercase() == lower) {
             return Err(NotPorted("payload: name exists in the program"));
+        }
+        Ok(())
+    }
+
+    /// `ProgramRuleActionObjectBundleHook`: the kind of an action decides what it must refer to.
+    async fn check_rule_action(
+        &mut self,
+        payload: &Payload,
+        persisted: Option<&Persisted>,
+    ) -> Result<(), NotPorted> {
+        if self.target.schema.singular != PROGRAM_RULE_ACTION {
+            return Ok(());
+        }
+        let reference = |name: &'static str| match payload.values.get(name) {
+            Some(Stored::Reference(uid)) => uid.as_deref(),
+            _ => None,
+        };
+        let has = |name: &'static str| reference(name).is_some();
+        let text = |name| match payload.values.get(name) {
+            Some(Stored::Text(Some(text))) => Some(text.as_str()),
+            _ => None,
+        };
+        let missing = NotPorted("payload: required property missing");
+        let rule = reference("programRule").ok_or(missing)?;
+        let rule: Option<(i64, i64, String)> = sqlx::query_as(
+            "select r.programruleid, p.programid, p.type from programrule r \
+             join program p using (programid) where r.uid = $1",
+        )
+        .bind(rule)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        let (rule, program, program_type) = rule.ok_or(NotPorted("payload: unknown reference"))?;
+        self.programs.push(rule);
+        if let Some(persisted) = persisted {
+            let before: Option<i64> = sqlx::query_scalar(
+                "select programruleid from programruleaction where programruleactionid = $1",
+            )
+            .bind(persisted.id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            self.programs
+                .extend(before.filter(|before| *before != rule));
+        }
+        let none_of = |names: &[&'static str]| !names.iter().any(|name| has(name));
+        let (valid, of_program) = match text("programRuleActionType").ok_or(missing)? {
+            "DISPLAYTEXT"
+            | "DISPLAYKEYVALUEPAIR"
+            | "WARNINGONCOMPLETE"
+            | "ERRORONCOMPLETE"
+            | "SHOWWARNING"
+            | "SHOWERROR" => (true, false),
+            "ASSIGN" => {
+                let content = text("content").is_some_and(|c| !c.trim().is_empty());
+                (
+                    has("dataElement") || has("trackedEntityAttribute") || content,
+                    false,
+                )
+            }
+            "CREATEEVENT" | "HIDEFIELD" | "SETMANDATORYFIELD" => (true, true),
+            "HIDEOPTION" => (
+                has("option") && none_of(&["programStage", "optionGroup", "programStageSection"]),
+                true,
+            ),
+            "SHOWOPTIONGROUP" | "HIDEOPTIONGROUP" => (
+                has("optionGroup") && none_of(&["option", "programStage", "programStageSection"]),
+                true,
+            ),
+            "HIDESECTION" => (
+                has("programStageSection")
+                    && none_of(&["dataElement", "option", "optionGroup", "programStage"]),
+                false,
+            ),
+            "HIDEPROGRAMSTAGE" => (
+                has("programStage")
+                    && none_of(&[
+                        "dataElement",
+                        "option",
+                        "optionGroup",
+                        "programStageSection",
+                    ]),
+                false,
+            ),
+            "SCHEDULEEVENT" => {
+                let stage = reference("programStage").ok_or(missing)?;
+                let in_program = sqlx::query_scalar(
+                    "select exists (select 1 from programstage where uid = $1 and programid = $2)",
+                )
+                .bind(stage)
+                .bind(program)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+                (in_program && program_type == "WITH_REGISTRATION", false)
+            }
+            // those with a notification template
+            _ => return Err(NotPorted("payload: kind of action")),
+        };
+        if !valid {
+            return Err(NotPorted("payload: references of the action"));
+        }
+        if of_program {
+            let (sql, uid) = match (
+                reference("dataElement"),
+                reference("trackedEntityAttribute"),
+            ) {
+                (Some(uid), _) => (
+                    "select exists (select 1 from programstage s \
+                     join programstagedataelement using (programstageid) \
+                     join dataelement d using (dataelementid) where s.programid = $1 and d.uid = $2)",
+                    uid,
+                ),
+                (None, Some(uid)) => (
+                    "select exists (select 1 from program_attributes a \
+                     join trackedentityattribute t using (trackedentityattributeid) \
+                     where a.programid = $1 and t.uid = $2)",
+                    uid,
+                ),
+                (None, None) => return Err(missing),
+            };
+            let used: bool = sqlx::query_scalar(sql)
+                .bind(program)
+                .bind(uid)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            if !used {
+                return Err(NotPorted("payload: not in the program"));
+            }
         }
         Ok(())
     }
@@ -3373,6 +3550,7 @@ impl Writer<'_> {
         self.check_data_element(&payload, None).await?;
         self.check_rule_variable(&mut payload, &uid).await?;
         self.check_rule(&payload, &uid).await?;
+        self.check_rule_action(&payload, None).await?;
         self.check_document(&payload)?;
         self.check_option_set(&mut payload, None).await?;
         let option_set = self.check_option(&mut payload, &uid, None).await?;
@@ -3515,6 +3693,7 @@ impl Writer<'_> {
         self.check_data_element(&payload, Some(persisted)).await?;
         self.check_rule_variable(&mut payload, uid).await?;
         self.check_rule(&payload, uid).await?;
+        self.check_rule_action(&payload, Some(persisted)).await?;
         self.check_document(&payload)?;
         self.check_sql_view(uid).await?;
         self.check_option_set(&mut payload, Some(persisted)).await?;
