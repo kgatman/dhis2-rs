@@ -141,7 +141,7 @@ impl CurrentSettings<'_> {
 
 /// Java writes setting keys into the JSON verbatim (measured: `a\b` comes out raw, `"` and
 /// control characters make it fail with a 500), so only keys that need no escaping are handled.
-fn verbatim_key(key: &str) -> bool {
+pub(super) fn verbatim_key(key: &str) -> bool {
     !key.chars().any(|c| c == '"' || c == '\\' || c < ' ')
 }
 
@@ -275,6 +275,19 @@ async fn get_current_user(
     }
 }
 
+/// The settings of the session, or these of them, as a JSON object without confidential ones.
+pub(super) fn settings_json(
+    user: &dhis_auth::CurrentUser,
+    keys: Option<&[String]>,
+) -> Result<String, &'static str> {
+    let snapshot = user.settings.as_ref().ok_or("no user settings snapshot")?;
+    let members = settings_members(&CurrentSettings { snapshot }, keys, false)?;
+    let members: Vec<String> = (members.iter())
+        .map(|(key, value)| format!("\"{key}\":{value}"))
+        .collect();
+    Ok(format!("{{{}}}", members.join(",")))
+}
+
 /// `getSettings`: `toJson(false)`, or `toJson(false, key)` for a non-empty `key` set.
 async fn get_settings(
     Authenticated(user): Authenticated,
@@ -284,27 +297,11 @@ async fn get_settings(
     if !json_only(&req) {
         return fallback("content negotiation");
     }
-    let Some(snapshot) = &user.settings else {
-        return fallback("no user settings snapshot");
-    };
-    let settings = CurrentSettings { snapshot };
     let keys = params.string_set("key").filter(|keys| !keys.is_empty());
-    let members = match settings_members(&settings, keys.as_deref(), false) {
-        Ok(m) => m,
-        Err(reason) => return fallback(reason),
-    };
-    let mut body = String::from("{");
-    for (i, (key, value)) in members.iter().enumerate() {
-        if i > 0 {
-            body.push(',');
-        }
-        body.push('"');
-        body.push_str(key);
-        body.push_str("\":");
-        body.push_str(value);
+    match settings_json(&user, keys.as_deref()) {
+        Ok(body) => json_response(body, Some("no-cache, private")),
+        Err(reason) => fallback(reason),
     }
-    body.push('}');
-    json_response(body, Some("no-cache, private"))
 }
 
 /// `getSetting`: `toJson(false, Set.of(key)).get(key)`; a confidential key is absent from that

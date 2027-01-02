@@ -2990,3 +2990,30 @@ methods = ["GET", "HEAD", "POST", "PUT", "DELETE"]
 path = "/api/dataStore/{namespace}/{key}"
 backend = "rust"
 note = "DatastoreController#getKeysInNamespace, #getEntry, #addEntry, #putEntry, #deleteEntry"
+
+# --- Settings --------------------------------------------------------------------------------
+# ci/e2e/compare-settings.py. Writes are Java's: it keeps settings in memory and would not notice
+# those of Rust.
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/systemSettings"
+backend = "rust"
+note = "SystemSettingsController#getSystemSettingsJson"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/systemSettings/{key}"
+backend = "rust"
+note = "SystemSettingsController#getSystemSettingJson, #getSystemSettingPlain, #getSystemSettingTranslation"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/userSettings"
+backend = "rust"
+note = "UserSettingsController#getAllUserSettings"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/userSettings/{key}"
+backend = "rust"
+note = "UserSettingsController#getUserSettingByKey"

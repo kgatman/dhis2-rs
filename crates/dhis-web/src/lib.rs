@@ -65,6 +65,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(controller::metadata_object::write::routes())
         .merge(controller::metadata_object::sharing::routes())
         .merge(controller::datastore_controller::routes())
+        .merge(controller::settings_controller::routes())
         .layer(axum::middleware::from_fn(crate::http::rfd::layer))
         .layer(axum::middleware::from_fn(crate::http::etag::layer))
         .layer(axum::middleware::from_fn_with_state(
@@ -83,6 +84,7 @@ pub fn auth_probe(normalized_path: &str) -> dhis_auth::delegated::Probe {
         Probe::Settings
     } else if controller::metadata_controller::needs_settings(normalized_path)
         || controller::metadata_object::is_object_path(normalized_path)
+        || controller::settings_controller::is_path(normalized_path)
         || ["/api/me", "/api/sharing", "/api/sharing/search"].contains(&normalized_path)
     {
         Probe::AuthoritiesAndSettings
@@ -98,6 +100,7 @@ pub fn needs_identity(normalized_path: &str) -> bool {
         || controller::metadata_object::is_object_path(normalized_path)
         || controller::metadata_object::write::is_write_path(normalized_path)
         || controller::datastore_controller::is_path(normalized_path)
+        || controller::settings_controller::is_path(normalized_path)
         || ["/api/me", "/api/sharing/search"].contains(&normalized_path)
 }
 
