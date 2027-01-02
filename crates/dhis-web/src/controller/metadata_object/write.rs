@@ -311,6 +311,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(EVENT_FILTER, &[], &[]),
     WriteType::new(ENTITY_FILTER, &["sortOrder"], &["code", "attributeValues"]).references_loaded(),
     WriteType::new(WORKING_LIST, &[], &["code", "attributeValues"]).references_loaded(),
+    WriteType::new(USER_ROLE, &[], &["code", "attributeValues"]),
     WriteType::new(OPTION_SET, &["version"], &["attributeValues"])
         .positions_from(0)
         .never_deleted(),
@@ -373,6 +374,12 @@ const SECTION: &str = "section";
 const SECTION_CLASS: &str = "org.hisp.dhis.dataset.Section";
 const USER: &str = "user";
 const USER_GROUP: &str = "userGroup";
+const USER_ROLE: &str = "userRole";
+/// Of a user role: the sets of texts, each with its table and column.
+const ROLE_TEXTS: [(&str, &str, &str); 2] = [
+    ("authorities", "userroleauthorities", "authority"),
+    ("restrictions", "userrolerestrictions", "restriction"),
+];
 const ACCESS_CONTROL_PATH: &str = "/api/sharing";
 const PROGRAM_INDICATOR: &str = "programIndicator";
 /// Of a program indicator, written with it: see [`Boundary`].
@@ -1116,6 +1123,7 @@ impl Target {
                 || [STAGE_ELEMENTS, PROGRAM_ATTRIBUTES].contains(&field_name)
                 || field_name == LEVELS && schema.singular == VALIDATION_RULE
                 || field_name == CHANNELS && schema.singular == DATA_SET_NOTIFICATION
+                || schema.singular == USER_ROLE && ROLE_TEXTS.iter().any(|t| t.0 == field_name)
             {
                 continue;
             }
@@ -1364,6 +1372,8 @@ struct Payload {
     program_attributes: Vec<ProgramAttribute>,
     levels: std::collections::BTreeSet<i32>,
     channels: std::collections::BTreeSet<String>,
+    /// As [`ROLE_TEXTS`] has them.
+    role_texts: [std::collections::BTreeSet<String>; 2],
     attribute_values: AttributeValues,
     /// Whether it has a `user`.
     names_user: bool,
@@ -2364,7 +2374,12 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
     for o in operations {
         let path = o.path.clone();
         let path = path.strip_prefix('/').ok_or(NotPorted("patch: path"))?;
-        if let Some(name) = (target.collections().map(|c| c.name)).find(|name| {
+        let texts = match target.schema.singular.as_str() {
+            USER_ROLE => &ROLE_TEXTS[..],
+            _ => &[],
+        };
+        let lists = (target.collections().map(|c| c.name)).chain(texts.iter().map(|t| t.0));
+        if let Some(name) = lists.into_iter().find(|name| {
             path.strip_suffix("/-") == Some(name) || o.op == "remove-by-id" && *name == path
         }) {
             patch_collection(&mut object, name, path, o)?;
@@ -2384,6 +2399,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
                     || *n == PROGRAM_ATTRIBUTES_NAME && target.schema.singular == PROGRAM
                     || *n == LEVELS && target.schema.singular == VALIDATION_RULE
                     || *n == CHANNELS && target.schema.singular == DATA_SET_NOTIFICATION
+                    || target.schema.singular == USER_ROLE && ROLE_TEXTS.iter().any(|t| t.0 == *n)
                     || *n == "attributeValues" && target.has(n)
                     || *n == "code" && target.schema.singular == EVENT_FILTER
                     || target.collections().any(|c| c.name == *n)
@@ -2586,6 +2602,13 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             if !(out.channels.iter()).all(|c| ["SMS", "EMAIL", "HTTP"].contains(&c.as_str())) {
                 return Err(NotPorted("payload: delivery channels"));
             }
+            continue;
+        }
+        if target.schema.singular == USER_ROLE
+            && let Some(i) = ROLE_TEXTS.iter().position(|t| t.0 == name)
+        {
+            out.role_texts[i] = serde_json::from_str(raw.get())
+                .map_err(|_| NotPorted("payload: authorities or restrictions"))?;
             continue;
         }
         if name == LEVELS && target.schema.singular == VALIDATION_RULE {
@@ -3307,6 +3330,11 @@ async fn write(
     if schema.singular == DATA_SET_NOTIFICATION {
         (invalidation.publish_collection(&schema.klass, CHANNELS, &[id])).await;
     }
+    if schema.singular == USER_ROLE {
+        for (list, ..) in ROLE_TEXTS {
+            (invalidation.publish_collection(&schema.klass, list, &[id])).await;
+        }
+    }
     if schema.singular == PROGRAM_INDICATOR && !programs.is_empty() {
         (invalidation.publish_collection(&schema.klass, BOUNDARIES, &[id])).await;
         for (change, id) in &boundaries {
@@ -3555,6 +3583,10 @@ struct ObjectState {
     deleted: bool,
     /// How many organisation unit levels, loaded with the members too.
     levels: usize,
+    /// How many of each of [`ROLE_TEXTS`], the same.
+    role_texts: [usize; 2],
+    /// The authorities of a role as Java shows them where it has loaded those alone.
+    only_authorities: Option<Value>,
     /// When only the sharing changes, Java has the period type's id to show.
     period_type: Option<i32>,
     /// `None`: null in the database, which is a change for every update.
@@ -3643,6 +3675,14 @@ impl ObjectState {
         if self.members.is_some() && target.schema.singular == VALIDATION_RULE {
             let levels = vec!["{}"; self.levels].join(",");
             data.insert(LEVELS.into(), format!("[{levels}]"));
+        }
+        if let Some(authorities) = &self.only_authorities {
+            data.insert(ROLE_TEXTS[0].0.into(), authorities.to_string());
+        }
+        if self.members.is_some() && target.schema.singular == USER_ROLE && !self.deleted {
+            for ((name, ..), n) in ROLE_TEXTS.iter().zip(self.role_texts) {
+                data.insert(name.to_string(), format!("[{}]", vec!["{}"; n].join(",")));
+            }
         }
         if self.members.is_some()
             && target.schema.singular == DATA_SET_NOTIFICATION
@@ -5094,6 +5134,7 @@ impl Writer<'_> {
         self.check_program(&payload, &uid)?;
         self.check_expression_item(&payload).await?;
         self.check_criteria(&payload).await?;
+        self.check_role(Some(&payload), None).await?;
         if self.target.schema.singular == EXPRESSION_ITEM {
             // `ExpressionDimensionItemController#preCreateEntity`
             (payload.sharing.get_or_insert_default()).public = Some("r-------".into());
@@ -5115,8 +5156,12 @@ impl Writer<'_> {
                 .get_or_insert_with(|| self.user.uid.to_string());
         }
         let now = time::now_millis();
-        let created = match self.target.write_type.created_updatable {
-            true => read,
+        // the constructor of a role sets it
+        let created = match self.target.write_type.created_updatable
+            || self.target.schema.singular == USER_ROLE
+        {
+            // before it is saved, however fast that is
+            true => read.min(now - 1),
             false => now,
         };
         let created = time::format_iso_millis(payload.created.unwrap_or(created));
@@ -5131,6 +5176,8 @@ impl Writer<'_> {
                 more_members: payload.more_members.clone(),
                 boundaries: payload.part_uids(),
                 levels: payload.levels.len() + payload.channels.len(),
+                role_texts: payload.role_texts.each_ref().map(|t| t.len()),
+                only_authorities: None,
                 period_type: None,
                 attribute_values: Some(payload.attribute_values.clone()),
                 created: Some(created.clone()),
@@ -5263,6 +5310,7 @@ impl Writer<'_> {
         self.check_program(&payload, uid)?;
         self.check_expression_item(&payload).await?;
         self.check_criteria(&payload).await?;
+        self.check_role(Some(&payload), Some(persisted)).await?;
         if schema.singular == ENTITY_FILTER
             && let Some(criteria @ Stored::Text(None)) =
                 payload.values.get_mut("entityQueryCriteria")
@@ -5303,7 +5351,10 @@ impl Writer<'_> {
         }
         // elsewhere not stored, but Java audits it
         let created = (!patch).then(|| {
-            let absent = if updatable { read } else { now };
+            let absent = match updatable || schema.singular == USER_ROLE {
+                true => read.min(now - 1),
+                false => now,
+            };
             time::format_iso_millis(payload.created.unwrap_or(absent))
         });
         if self.audited {
@@ -5318,6 +5369,8 @@ impl Writer<'_> {
                 more_members: payload.more_members.clone(),
                 boundaries: payload.part_uids(),
                 levels: payload.levels.len() + payload.channels.len(),
+                role_texts: payload.role_texts.each_ref().map(|t| t.len()),
+                only_authorities: None,
                 period_type: None,
                 attribute_values: Some(payload.attribute_values.clone()),
                 created: created.clone().or_else(|| before.created.clone()),
@@ -5334,6 +5387,7 @@ impl Writer<'_> {
                 [TRACKED_ENTITY_TYPE, PROGRAM, PROGRAM_STAGE].contains(&&*schema.singular)
                     && !state.boundaries.is_empty()
                     || schema.singular == DATA_SET_NOTIFICATION && state.levels > 0
+                    || state.role_texts != [0, 0]
             };
             let has_members = [&before, &after]
                 .into_iter()
@@ -5343,6 +5397,7 @@ impl Writer<'_> {
             before.more_members.clone_from(&after.more_members);
             before.boundaries.clone_from(&after.boundaries);
             before.levels = after.levels;
+            before.role_texts = after.role_texts;
             let styles: Vec<&'static str> = (self.target.fields.iter())
                 .filter(|f| f.kind == Column::Style || f.has_own_row())
                 .map(|f| f.name)
@@ -5639,6 +5694,113 @@ impl Writer<'_> {
         .await
         .map_err(db)?;
         Ok(())
+    }
+
+    async fn store_role_texts(
+        &mut self,
+        id: i64,
+        texts: &[std::collections::BTreeSet<String>; 2],
+    ) -> Result<(), NotPorted> {
+        for ((_, table, column), texts) in ROLE_TEXTS.iter().zip(texts) {
+            // empty text is null in Java, which Hibernate leaves out
+            let texts: Vec<&String> = texts.iter().filter(|t| !t.is_empty()).collect();
+            sqlx::query(AssertSqlSafe(format!(
+                "delete from {table} where userroleid = $1"
+            )))
+            .bind(id)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            sqlx::query(AssertSqlSafe(format!(
+                "insert into {table} (userroleid, {column}) select $1, unnest($2::text[])"
+            )))
+            .bind(id)
+            .bind(&texts)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        }
+        Ok(())
+    }
+
+    async fn role_authorities(&mut self, id: i64) -> Result<Vec<String>, NotPorted> {
+        // null is an authority nobody has
+        sqlx::query_scalar(
+            "select coalesce(authority, '') from userroleauthorities \
+             where userroleid = $1 order by 1",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)
+    }
+
+    /// `UserService#validateUserRoleCreateOrUpdate`, and what a changed role means to others.
+    /// Without a payload the role keeps its authorities.
+    async fn check_role(
+        &mut self,
+        payload: Option<&Payload>,
+        persisted: Option<&Persisted>,
+    ) -> Result<(), NotPorted> {
+        if self.target.schema.singular != USER_ROLE {
+            return Ok(());
+        }
+        let stored = match persisted {
+            Some(p) => self.role_authorities(p.id).await?,
+            None => Vec::new(),
+        };
+        let result: Vec<String> = match payload {
+            Some(p) => p.role_texts[0].iter().cloned().collect(),
+            None => stored.clone(),
+        };
+        let is_all = |a: &String| a == "ALL";
+        if !self.user.superuser
+            && (stored.iter().any(is_all)
+                || !result.iter().all(|a| self.user.authorities.contains(a)))
+        {
+            return Err(NotPorted("authorities the user does not have"));
+        }
+        let sorted: std::collections::BTreeSet<&String> = stored.iter().collect();
+        if let Some(p) = persisted
+            && !sorted.into_iter().eq(result.iter())
+        {
+            // Java ends the sessions of the role's members, which are in its memory
+            let members = "select exists (select 1 from userrolemembers where userroleid = $1)";
+            let has_members: bool = sqlx::query_scalar(members)
+                .bind(p.id)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            if has_members {
+                return Err(NotPorted("sessions of the role's members"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Java refuses to delete a role somebody has, and takes it out of the programs.
+    async fn check_role_deletion(&mut self, persisted: &Persisted) -> Result<(), NotPorted> {
+        if self.target.schema.singular != USER_ROLE {
+            return Ok(());
+        }
+        let stored = self.role_authorities(persisted.id).await?;
+        if !self.user.superuser && stored.iter().any(|a| a == "ALL") {
+            return Err(NotPorted("authorities the user does not have"));
+        }
+        let used: bool = sqlx::query_scalar(
+            "select exists (select 1 from userrolemembers where userroleid = $1) \
+             or exists (select 1 from program_userroles where userroleid = $1) \
+             or exists (select 1 from configuration where selfregistrationrole = $1)",
+        )
+        .bind(persisted.id)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        if used {
+            return Err(NotPorted("deletion: role in use"));
+        }
+        self.store_role_texts(persisted.id, &Default::default())
+            .await
     }
 
     async fn store_channels(&mut self, id: i64, payload: &Payload) -> Result<(), NotPorted> {
@@ -6065,6 +6227,9 @@ impl Writer<'_> {
         }
         if self.target.schema.singular == DATA_SET_NOTIFICATION {
             self.store_channels(id, payload).await?;
+        }
+        if self.target.schema.singular == USER_ROLE {
+            self.store_role_texts(id, &payload.role_texts).await?;
         }
         if !self.target.collection.as_ref().is_some_and(|c| c.embedded) {
             self.set_members(id, &payload.members).await?;
@@ -6637,12 +6802,24 @@ impl Writer<'_> {
                 state.last_updated_by = user;
             }
             let has_list = self.target.collection.is_some()
-                || self.target.schema.singular == TRACKED_ENTITY_TYPE;
+                || [TRACKED_ENTITY_TYPE, USER_ROLE].contains(&&*self.target.schema.singular);
+            // `validateUserRoleDelete` has looked at them
+            let authorities = match self.target.schema.singular.as_str() {
+                USER_ROLE if !self.user.superuser => {
+                    Some(self.role_authorities(persisted.id).await?)
+                }
+                _ => None,
+            };
             if other_user && has_list {
-                self.audit(AuditType::Update, state.clone());
+                let mut state = state.clone();
+                state.only_authorities = (authorities.as_ref())
+                    .map(|a| Value::Array(vec![serde_json::json!({}); a.len()]));
+                self.audit(AuditType::Update, state);
             }
+            state.only_authorities = authorities.map(Value::from);
             self.audit(AuditType::Delete, state);
         }
+        self.check_role_deletion(persisted).await?;
         // the parts go with it
         let parts = match self.target.schema.singular.as_str() {
             TRACKED_ENTITY_TYPE => {
@@ -6857,6 +7034,8 @@ impl Writer<'_> {
             deleted: false,
             boundaries,
             levels: stored.levels.len() + stored.channels.len(),
+            role_texts: stored.role_texts.each_ref().map(|t| t.len()),
+            only_authorities: None,
             period_type: None,
             values: stored.values,
             sharing: persisted.sharing.clone(),
@@ -6996,6 +7175,15 @@ impl Writer<'_> {
                 self.target.id_column
             ));
         }
+        if self.target.schema.singular == USER_ROLE {
+            for (name, table, column) in ROLE_TEXTS {
+                object.push_str(&format!(
+                    ", '{name}', (select coalesce(json_agg(t.{column}), '[]') \
+                     from {table} t where t.userroleid = e.{})",
+                    self.target.id_column
+                ));
+            }
+        }
         if self.target.schema.singular == TRACKED_ENTITY_TYPE {
             object.push_str(&format!(
                 ", '{TYPE_ATTRIBUTES}', (select coalesce(json_agg(json_strip_nulls(json_build_object(\
@@ -7100,6 +7288,7 @@ impl Writer<'_> {
         {
             return Err(NotPorted("data sharing"));
         }
+        self.check_role(None, Some(persisted)).await?;
         let sharing = self.new_sharing(Some(given), None).await?;
         let mut a = Assignments::default();
         a.add(
@@ -7118,6 +7307,7 @@ impl Writer<'_> {
     ) -> Result<(), NotPorted> {
         let given = access_control(body)?;
         self.can_update(persisted)?;
+        self.check_role(None, Some(persisted)).await?;
         if persisted.sharing.owner.is_none() {
             return Err(NotPorted("object without owner"));
         }
@@ -7304,6 +7494,11 @@ impl Writer<'_> {
                     .fetch_one(&mut *self.tx)
                     .await
                     .map_err(db)?;
+            }
+            if of_sharing && self.target.schema.singular == USER_ROLE && !self.user.superuser {
+                // `validateSharingUpdate` has looked at them
+                let shown = vec![serde_json::json!({}); after.role_texts[0]];
+                after.only_authorities = Some(Value::Array(shown));
             }
             if self.target.schema.singular == DATA_APPROVAL_WORKFLOW {
                 after.values.remove("periodType");
