@@ -3860,3 +3860,27 @@ methods = ["POST", "DELETE"]
 path = "/api/validationRules/{uid}/subscriber"
 backend = "rust"
 note = "ValidationRuleController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST"]
+path = "/api/programRuleVariables"
+backend = "rust"
+note = "ProgramRuleVariableController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/programRuleVariables/{uid}"
+backend = "rust"
+note = "ProgramRuleVariableController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programRuleVariables/{uid}/translations"
+backend = "rust"
+note = "ProgramRuleVariableController#replaceTranslations"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programRuleVariables/{uid}/sharing"
+backend = "rust"
+note = "ProgramRuleVariableController#setSharing"

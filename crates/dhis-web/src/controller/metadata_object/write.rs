@@ -108,6 +108,14 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(REPORT, &[], &["code"])
         .text_if_absent(&[("cacheStrategy", "RESPECT_SYSTEM_SETTING")])
         .never_deleted(),
+    WriteType::new(
+        PROGRAM_RULE_VARIABLE,
+        &["useCodeForOptionSet"],
+        &["code", "attributeValues"],
+    )
+    .text_if_absent(&[("valueType", "TEXT")])
+    .references_loaded()
+    .never_deleted(),
     WriteType::new(SQL_VIEW, &[], &["code", "attributeValues"])
         .text_if_absent(&[
             ("type", "VIEW"),
@@ -143,6 +151,7 @@ const PROGRAM_INDICATOR: &str = "programIndicator";
 const BOUNDARIES: &str = "analyticsPeriodBoundaries";
 const BOUNDARY_CLASS: &str = "org.hisp.dhis.program.AnalyticsPeriodBoundary";
 const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
+const PROGRAM_RULE_VARIABLE: &str = "programRuleVariable";
 const DATA_ELEMENT: &str = "dataElement";
 const PREDICTOR: &str = "predictor";
 const VALIDATION_RULE: &str = "validationRule";
@@ -2900,6 +2909,94 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// `ProgramRuleVariableObjectBundleHook`: the source decides which of the references are kept,
+    /// and the value type is that of the data element or attribute.
+    async fn check_rule_variable(
+        &mut self,
+        payload: &mut Payload,
+        uid: &str,
+    ) -> Result<(), NotPorted> {
+        if self.target.schema.singular != PROGRAM_RULE_VARIABLE {
+            return Ok(());
+        }
+        let text = |name| match payload.values.get(name) {
+            Some(Stored::Text(Some(s))) => Ok(s.clone()),
+            _ => Err(NotPorted("payload: required property missing")),
+        };
+        let reference = |name| match payload.values.get(name) {
+            Some(Stored::Reference(Some(uid))) => Ok(uid.clone()),
+            _ => Err(NotPorted("payload: required property missing")),
+        };
+        let (name, program) = (text("name")?, reference("program")?);
+        if name
+            .split_whitespace()
+            .any(|w| ["and", "or", "not"].contains(&w))
+        {
+            return Err(NotPorted("payload: keyword in the name"));
+        }
+        let taken: bool = sqlx::query_scalar(
+            "select exists (select 1 from programrulevariable v join program p using (programid) \
+             where v.name = $1 and p.uid = $2 and v.uid <> $3)",
+        )
+        .bind(&name)
+        .bind(&program)
+        .bind(uid)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        if taken {
+            return Err(NotPorted("payload: name exists in the program"));
+        }
+        let (dropped, of): (&[&'static str], _) =
+            match text("programRuleVariableSourceType")?.as_str() {
+                "CALCULATED_VALUE" => {
+                    text("valueType")?;
+                    (
+                        &["trackedEntityAttribute", "dataElement", "programStage"],
+                        None,
+                    )
+                }
+                "DATAELEMENT_CURRENT_EVENT"
+                | "DATAELEMENT_NEWEST_EVENT_PROGRAM"
+                | "DATAELEMENT_PREVIOUS_EVENT" => (
+                    &["trackedEntityAttribute", "programStage"],
+                    Some(("dataelement", reference("dataElement")?)),
+                ),
+                "DATAELEMENT_NEWEST_EVENT_PROGRAM_STAGE" => {
+                    reference("dataElement")?;
+                    reference("programStage")?;
+                    text("valueType")?;
+                    (&["trackedEntityAttribute"], None)
+                }
+                "TEI_ATTRIBUTE" => (
+                    &["dataElement", "programStage"],
+                    Some((
+                        "trackedentityattribute",
+                        reference("trackedEntityAttribute")?,
+                    )),
+                ),
+                _ => return Err(NotPorted("payload: source of the variable")),
+            };
+        for name in dropped {
+            // it has to exist all the same, which is checked for what is stored
+            if matches!(payload.values.get(name), Some(Stored::Reference(Some(_)))) {
+                return Err(NotPorted("payload: reference the source does not need"));
+            }
+        }
+        if let Some((table, of)) = of {
+            let sql = format!("select valuetype from {table} where uid = $1");
+            let value_type: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .bind(of)
+                .fetch_optional(&mut *self.tx)
+                .await
+                .map_err(db)?
+                .flatten();
+            let value_type = value_type.ok_or(NotPorted("payload: reference not found"))?;
+            (payload.values).insert("valueType", Stored::Text(Some(value_type)));
+        }
+        Ok(())
+    }
+
     /// `VersionedObjectObjectBundleHook#preUpdate` and `OptionService#validateOptionSet`.
     async fn check_option_set(
         &mut self,
@@ -3154,6 +3251,7 @@ impl Writer<'_> {
         }
         self.default_category_combo(&mut payload).await?;
         self.check_data_element(&payload, None).await?;
+        self.check_rule_variable(&mut payload, &uid).await?;
         self.check_option_set(&mut payload, None).await?;
         let option_set = self.check_option(&mut payload, &uid, None).await?;
         self.check_category_combo(&payload, None)?;
@@ -3293,6 +3391,7 @@ impl Writer<'_> {
         }
         self.default_category_combo(&mut payload).await?;
         self.check_data_element(&payload, Some(persisted)).await?;
+        self.check_rule_variable(&mut payload, uid).await?;
         self.check_sql_view(uid).await?;
         self.check_option_set(&mut payload, Some(persisted)).await?;
         let option_set = self
