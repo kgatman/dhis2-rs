@@ -116,6 +116,12 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .text_if_absent(&[("valueType", "TEXT")])
     .references_loaded()
     .never_deleted(),
+    WriteType::new(DATA_APPROVAL_WORKFLOW, &[], &[])
+        .owner_replaced()
+        .never_deleted(),
+    WriteType::new(DOCUMENT, &["external"], &["code", "attributeValues"])
+        .false_if_absent(&["attachment"])
+        .never_deleted(),
     WriteType::new(SQL_VIEW, &[], &["code", "attributeValues"])
         .text_if_absent(&[
             ("type", "VIEW"),
@@ -152,6 +158,8 @@ const BOUNDARIES: &str = "analyticsPeriodBoundaries";
 const BOUNDARY_CLASS: &str = "org.hisp.dhis.program.AnalyticsPeriodBoundary";
 const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
 const PROGRAM_RULE_VARIABLE: &str = "programRuleVariable";
+const DATA_APPROVAL_WORKFLOW: &str = "dataApprovalWorkflow";
+const DOCUMENT: &str = "document";
 const DATA_ELEMENT: &str = "dataElement";
 const PREDICTOR: &str = "predictor";
 const VALIDATION_RULE: &str = "validationRule";
@@ -1222,8 +1230,16 @@ fn is_valid_attribute_value(value_type: &str, value: &str) -> bool {
         "INTEGER_POSITIVE" => whole().is_some_and(|n| n > 0),
         "INTEGER_NEGATIVE" => whole().is_some_and(|n| n < 0),
         "INTEGER_ZERO_OR_POSITIVE" => whole().is_some_and(|n| n >= 0),
+        // in the ISO calendar, which the caller checks
+        "DATE" => is_day(value),
         _ => false,
     }
+}
+
+/// `yyyy-MM-dd`, one that exists.
+fn is_day(value: &str) -> bool {
+    let plain = value.len() == 10 && value.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+    plain && RawValue::from_string(format!("\"{value}\"")).is_ok_and(|raw| day(&raw).is_ok())
 }
 
 /// `EmptyStringToNullStdDeserializer`, for JSON strings and `null` only.
@@ -2271,6 +2287,15 @@ async fn write(
     Ok(answer(operation, schema, &uid, parts))
 }
 
+/// `DocumentObjectBundleHook#URL_PATTERN`
+fn is_document_url(url: &str) -> bool {
+    let rest = (url.strip_prefix("http://")).or_else(|| url.strip_prefix("https://"));
+    let last = |c: char| c.is_ascii_alphanumeric() || "-+&@#/%=~_|".contains(c);
+    rest.is_some_and(|rest| {
+        rest.ends_with(last) && rest.chars().all(|c| last(c) || "?!:,.;".contains(c))
+    })
+}
+
 /// `CategoryService#validate`, which the endpoints for single members do not ask.
 fn max_members(state: &AppState, schema: &RegisteredSchema) -> Result<Option<usize>, NotPorted> {
     if schema.singular != CATEGORY {
@@ -2997,6 +3022,20 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// `DocumentObjectBundleHook`. One that is not external is a file, which Java marks as used.
+    fn check_document(&self, payload: &Payload) -> Result<(), NotPorted> {
+        if self.target.schema.singular != DOCUMENT {
+            return Ok(());
+        }
+        if payload.values.get("external") != Some(&Stored::Bool(true)) {
+            return Err(NotPorted("payload: file of a document"));
+        }
+        match payload.values.get("url") {
+            Some(Stored::Text(Some(url))) if is_document_url(url) => Ok(()),
+            _ => Err(NotPorted("payload: url")),
+        }
+    }
+
     /// `VersionedObjectObjectBundleHook#preUpdate` and `OptionService#validateOptionSet`.
     async fn check_option_set(
         &mut self,
@@ -3194,7 +3233,11 @@ impl Writer<'_> {
 
     /// The current user's database id, if the attribute values are what the attributes of the type
     /// ask for (`MandatoryAttributesCheck`, `UniqueAttributesCheck`, `MetadataAttributeCheck`).
-    async fn prepare_write(&mut self, values: &AttributeValues) -> Result<i64, NotPorted> {
+    async fn prepare_write(
+        &mut self,
+        uid: &str,
+        values: &AttributeValues,
+    ) -> Result<i64, NotPorted> {
         if !self.target.has("attributeValues") {
             return self.user_id().await;
         }
@@ -3219,24 +3262,62 @@ impl Writer<'_> {
                 .await
                 .map_err(db)?;
         let schema = registered::by_klass(ATTRIBUTE).ok_or(NotPorted("attribute types"))?;
-        let mut known = 0;
-        for (uid, value_type, mandatory, unique, sharing) in attributes {
+        let (mut known, mut dates) = (0, false);
+        for (attribute, value_type, mandatory, unique, sharing) in attributes {
             let sharing = acl_sharing(sharing.as_deref()).ok_or(NotPorted("sharing"))?;
-            match values.get(&uid) {
+            match values.get(&attribute) {
                 None if mandatory => return Err(NotPorted("mandatory attribute")),
                 None => {}
                 Some(_) if !dhis_acl::can_read(self.user, schema, &sharing) => {
                     return Err(NotPorted("unreadable attribute"));
                 }
-                Some(_) if unique => return Err(NotPorted("unique attribute")),
-                Some(v) if is_valid_attribute_value(&value_type, v) => known += 1,
+                Some(v) if unique && self.is_attribute_value_taken(uid, &attribute, v).await? => {
+                    return Err(NotPorted("unique attribute"));
+                }
+                Some(v) if is_valid_attribute_value(&value_type, v) => {
+                    known += 1;
+                    dates |= value_type == "DATE";
+                }
                 Some(_) => return Err(NotPorted("attribute value")),
+            }
+        }
+        if dates {
+            let other: bool = sqlx::query_scalar(
+                "select exists (select 1 from systemsetting \
+                 where name = 'keyCalendar' and value <> 'iso8601')",
+            )
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            if other {
+                return Err(NotPorted("calendar"));
             }
         }
         if known != values.len() {
             return Err(NotPorted("attribute of another type"));
         }
         self.user_id().await
+    }
+
+    /// Whether another object of the type has the value, readable for the user or not.
+    async fn is_attribute_value_taken(
+        &mut self,
+        uid: &str,
+        attribute: &str,
+        value: &str,
+    ) -> Result<bool, NotPorted> {
+        let sql = format!(
+            "select exists (select 1 from {} where {} #>> array[$1, 'value'] = $2 and uid <> $3)",
+            self.target.table,
+            self.target.column("attributeValues")?
+        );
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .bind(attribute)
+            .bind(value)
+            .bind(uid)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)
     }
 
     /// `handleCreates` with `IdentifiableObjectBundleHook#preCreate`.
@@ -3252,10 +3333,11 @@ impl Writer<'_> {
         self.default_category_combo(&mut payload).await?;
         self.check_data_element(&payload, None).await?;
         self.check_rule_variable(&mut payload, &uid).await?;
+        self.check_document(&payload)?;
         self.check_option_set(&mut payload, None).await?;
         let option_set = self.check_option(&mut payload, &uid, None).await?;
         self.check_category_combo(&payload, None)?;
-        let user_id = self.prepare_write(&payload.attribute_values).await?;
+        let user_id = self.prepare_write(&uid, &payload.attribute_values).await?;
         let mut sharing = self.new_sharing(payload.sharing.take(), None).await?;
         self.store_expressions(&mut payload).await?;
         if self.target.has("sharing") {
@@ -3392,6 +3474,7 @@ impl Writer<'_> {
         self.default_category_combo(&mut payload).await?;
         self.check_data_element(&payload, Some(persisted)).await?;
         self.check_rule_variable(&mut payload, uid).await?;
+        self.check_document(&payload)?;
         self.check_sql_view(uid).await?;
         self.check_option_set(&mut payload, Some(persisted)).await?;
         let option_set = self
@@ -3401,7 +3484,7 @@ impl Writer<'_> {
             let before = self.state(persisted).await?;
             self.check_category_combo(&payload, Some(&before))?;
         }
-        let user_id = self.prepare_write(&payload.attribute_values).await?;
+        let user_id = self.prepare_write(uid, &payload.attribute_values).await?;
         let sharing = self
             .new_sharing(payload.sharing.take(), persisted.creator.as_deref())
             .await?;
@@ -4730,6 +4813,9 @@ impl Writer<'_> {
                     .await
                     .map_err(db)?;
             }
+            if self.target.schema.singular == DATA_APPROVAL_WORKFLOW {
+                after.values.remove("periodType");
+            }
             // nor does it load what the object refers to
             let write_type = self.target.write_type;
             if !write_type.references_loaded {
@@ -5312,6 +5398,9 @@ mod tests {
             ("INTEGER", "2147483647", Some("2147483648")),
             ("BOOLEAN", "false", Some("False")),
             ("TRUE_ONLY", "true", Some("false")),
+            ("DATE", "2024-02-29", Some("2023-02-29")),
+            ("DATE", "2020-12-31", Some("2020-1-1")),
+            ("DATE", "2020-01-01", Some("2020-01-01T00:00:00.000")),
         ] {
             assert!(
                 is_valid_attribute_value(value_type, yes),
@@ -5324,7 +5413,6 @@ mod tests {
                 );
             }
         }
-        assert!(!is_valid_attribute_value("DATE", "2020-01-01"));
         assert!(!is_valid_attribute_value("GEOJSON", "{}"));
     }
 

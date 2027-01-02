@@ -106,9 +106,9 @@ def row(s, uid):
     if not text:
         return None
     r = json.loads(text)
-    if s["type"] != "options":  # Java takes the two times separately: equal or not by chance
+    if s["type"] not in ("options", "documents"):  # Java takes the two times separately: equal or not by chance
         r["created = lastupdated"] = r["created"] == r["lastupdated"]
-    r.pop("optionvalueid" if s["table"] == "optionvalue" else s["table"] + "id")
+    r.pop({"optionvalue": "optionvalueid", "dataapprovalworkflow": "workflowid"}.get(s["table"], s["table"] + "id"))
     if r.get("optionsetid"):
         r["optionsetid"] = sql(f"select uid from optionset where optionsetid = {r['optionsetid']}")
     if isinstance(r.get("translations"), list):  # a set
@@ -171,7 +171,7 @@ def audits(s, uid, started, last):
             if name in s.get("sets", []):
                 value.sort()
         # a PUT's audit shows a `created` of its own
-        if s["type"] != "options":
+        if s["type"] not in ("options", "documents"):
             entry["created = lastUpdated"] = entry["created"] == entry["lastUpdated"]
     return {"rows": rows, "lines": lines}
 
@@ -264,6 +264,9 @@ def run(s, send):
         for path, body in s.get("after", []) if s.get("used") else []:
             status, _, text = request(java, "DELETE", f"{path}/{body['id']}")
             assert status in (200, 404), (s["name"], body["id"], status, text[:300])
+        if s["type"] == "dataApprovalWorkflows":  # Java deletes none that has levels
+            sql("delete from dataapprovalworkflowlevels where workflowid = "
+                f"(select workflowid from dataapprovalworkflow where uid = '{uid}')")
     for statement in s.get("sql afterwards", []):  # of a run that was interrupted
         sql(statement)
     delete_users()
