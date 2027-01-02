@@ -135,6 +135,11 @@ class Type:
                 kind, other = self.inverse
                 s["inverse"] = [f"{kind}/{e}?fields=id,{other}[id]" for e in elements] + [
                     f"{kind}?filter={other}.id:eq:{uid}&fields=id&order=id:asc"]
+        if self.name == "programs":
+            s["sets"] = ["organisationUnits", "programStages", "programSections", "userRoles", "notificationTemplates"]
+            if "organisationUnits" in json.dumps([s.get("given"), s.get("body"), s["path"]]):
+                # which Java updates when it deletes a program: a deadlock with the next one
+                s["by turns"] = "organisation units of programs"
         if self.name == "dataApprovalWorkflows" and "twice" not in name:  # there are two levels only
             if name == "patch: append a member":
                 s["by"] = "java"
@@ -304,6 +309,8 @@ class Type:
             self.build_tracked_entity_types()
         if self.name == "programStages":
             self.build_program_stages()
+        if self.name == "programs":
+            self.build_programs()
         if self.name == "reports":
             add("create without a design, for Jasper", "POST", {"type": "JASPER_JDBC", "designContent": "-"})
             add("create with the name only", "POST", {p: "-" for p in self.values})
@@ -614,6 +621,147 @@ class Type:
             path=f"/api/sharing?type=trackedEntityType&id={self.uid()}")
         add("delete with attributes", "DELETE", None, few, warm=True)
         add("delete with attributes as another user", "DELETE", None, few, user="corpussuper")
+
+    def build_programs(self):
+        """Java writes all attributes of a program anew with each update, and counts its versions."""
+        columns = ["uid", "code", "trackedentityattributeid", "displayinlist", "mandatory", "sort_order", "allowfuturedate", "renderoptionsasradio",
+                   "rendertype", "searchable", "created", "lastupdated", "lastupdatedby"]
+        key, teas = "programTrackedEntityAttributes", ("Crp0TEA0000", "Crp0TEA0010", "Crp0TEA0001")  # the last one is private
+        tracker = {"programType": "WITH_REGISTRATION", "trackedEntityType": {"id": "Crp0TETy001"}}
+        def add(name, method, body=None, given=None, ids=True, **more):
+            n = self.uid()[-3:]
+            def attribute(a):
+                i, v = (a, {}) if isinstance(a, int) else a
+                one = {"id": f"CrpWrPa{'abc'[i]}{n}", "trackedEntityAttribute": {"id": teas[i]}} | v
+                return {k: x for k, x in one.items() if x != "-"}
+            made = lambda v: [attribute(a) for a in v] if isinstance(v, list) else v
+            fill = lambda v: v | {key: made(v[key])} if isinstance(v, dict) and key in v else v
+            if isinstance(body, list):
+                body = [o | {"value": made(o["value"])} if o["path"] == "/" + key and "value" in o else o for o in body]
+            shown = ", ".join(f"'{c}', {c}" for c in (columns if ids else columns[1:]))
+            self.add(name, method, fill(body), fill(given), **{"inverse": [],
+                "members table": ["program_attributes", "programid", f"jsonb_build_object({shown})", "sort_order"]} | more)
+        of = lambda *a: tracker | {key: list(a)}
+        few = of((0, {"mandatory": True, "displayInList": True}), (1, {"searchable": True, "renderType": {"MOBILE": {"type": "DEFAULT"}}}))
+        add("create with attributes", "POST", few)
+        add("create with attributes, other values", "POST", self.others | few)
+        add("create with attributes in another order", "POST", of((1, {"sortOrder": 7}), (0, {"sortOrder": 3})))
+        add("create with a full attribute", "POST", of((0, {"code": f"A {self.uid()}", "mandatory": False, "displayInList": False, "searchable": False,
+            "allowFutureDate": True, "renderOptionsAsRadio": True, "renderType": {"DESKTOP": {"type": "VALUE"}}, "sortOrder": 1,
+            "created": "2020-01-02T03:04:05.678", "lastUpdated": "2020-01-02T03:04:05.678", "access": {"read": True}, "displayName": "x", "name": "y",
+            "valueType": "TEXT", "displayShortName": "z", "program": {"id": self.uid()}, "attributeValues": [], "translations": [],
+            "sharing": {"users": {}, "userGroups": {}}})))
+        add("create with nulls in an attribute", "POST", of((0, {f: None for f in ("mandatory", "searchable", "code", "allowFutureDate",
+            "renderOptionsAsRadio", "renderType", "sortOrder")})))
+        without = of((0, {"id": "-"}), (1, {"id": "-"}))
+        add("create with attributes without ids", "POST", without, ids=False, **{"random ids": True})
+        for what, v in (("an unknown attribute", {"trackedEntityAttribute": {"id": "Crp0Nosuch1"}}), ("no attribute", {"trackedEntityAttribute": "-"}),
+                        ("a text for a flag", {"mandatory": "x"}), ("the list flag null", {"displayInList": None}), ("another program", {"program": {"id": "Crp0Prog011"}})):
+            add(f"create with an attribute with {what}", "POST", of((0, v)), by="java")
+        add("create with an attribute twice", "POST", of(0, (1, {"trackedEntityAttribute": {"id": teas[0]}})), by="java")
+        add("create with attributes null", "POST", {key: None}, by="java")
+        add("create with a private attribute of it", "POST", of(2))
+        add("create with a private attribute of it as corpuseditor", "POST", of(2), user="corpuseditor", by="java")
+        add("replace, the same attributes", "PUT", few, few, warm=True)
+        add("replace, attributes without ids", "PUT", without, few, ids=False, **{"random ids": True})
+        add("replace, a changed attribute", "PUT", of((0, {"searchable": True}), 1), few, warm=True)
+        add("replace, another order", "PUT", of(1, 0), few, warm=True)
+        add("replace, other attributes", "PUT", of(1, 2), few, warm=True)
+        add("replace, no attributes", "PUT", tracker, few, warm=True)
+        add("replace, first attributes", "PUT", few, tracker, warm=True)
+        add("replace, a style, with attributes", "PUT", few | {"style": {"color": "#000"}}, few | {"style": {"color": "#fff"}})
+        name = lambda: [put("name", f"Patched {self.uid()}")]
+        add("patch something else, with attributes", "PATCH", name(), few, warm=True)
+        add("patch nothing, with attributes", "PATCH", [], few)
+        add("patch something else, other values and attributes", "PATCH", name(), self.others | few)
+        add("patch nothing, an attribute with nulls", "PATCH", [], of((0, {"searchable": None, "renderOptionsAsRadio": None})))
+        add("patch the attributes", "PATCH", [put(key, [2])], few, warm=True)
+        add("patch: remove the attributes", "PATCH", [{"op": "remove", "path": "/" + key}], few)
+        add("set the sharing, with attributes", "PUT", {"public": "r-r-----"}, few, sub="/sharing")
+        add("set the translations, with attributes", "PUT", {"translations": TRANSLATIONS}, few, sub="/translations")
+        add("access control, with attributes", "POST", {"object": {"publicAccess": "r-rw----"}}, few, path=f"/api/sharing?type=program&id={self.uid()}")
+        # references
+        refs = {"relatedProgram": {"id": "Crp0Prog010"}}
+        add("create with a related program", "POST", tracker | refs)
+        add("create an event program with a related program", "POST", refs, by="java")
+        add("create with itself as related program", "POST", tracker | {"relatedProgram": {"id": self.uid()}}, by="java")
+        add("replace, a related program", "PUT", tracker | refs, tracker, warm=True)
+        add("replace, with itself as related program", "PUT", tracker | {"relatedProgram": {"id": self.uid()}}, tracker, by="java")
+        both = {"categoryCombo": {"id": "Crp0CCmb001"}, "enrollmentCategoryCombo": {"id": "Crp0CCmb002"}}
+        add("replace, other combos", "PUT", both, warm=True)
+        add("replace, no combos", "PUT", {}, both, warm=True)
+        add("patch the combo", "PATCH", [put("categoryCombo", both["categoryCombo"])], warm=True)
+        add("replace, to a tracker program", "PUT", tracker, warm=True)
+        add("replace, to an event program", "PUT", {}, tracker, warm=True)
+        styled = tracker | refs | both | {"dataEntryForm": {"id": "Crp0DEFm001"}, "style": {"color": "#fff"}, "expiryPeriodType": "Monthly"}
+        for warm in ({}, {"warm": True}):
+            known = ", known to Java" if warm else ""
+            add("replace, a style and every reference" + known, "PUT", tracker, styled, **warm)
+            add("replace, a style and no reference" + known, "PUT", styled | {"style": {"color": "#000"}}, styled, **warm)
+            add("replace, a style and first references" + known, "PUT", styled, {"style": {"color": "#000"}}, **warm)
+            add("replace, a style and other references" + known, "PUT", styled | {"relatedProgram": {"id": "Crp0Prog011"}, "categoryCombo": {"id": "Crp0CCmb002"}}, styled, **warm)
+            add("patch a style and the references" + known, "PATCH", [put("categoryCombo", {"id": "Crp0CCmb002"}), {"op": "remove", "path": "/relatedProgram"},
+                put("style", {"color": "#000"})], styled, **warm)
+        add("set the sharing, with every reference", "PUT", {"public": "r-r-----"}, styled, sub="/sharing")
+        add("set the translations, with every reference", "PUT", {"translations": TRANSLATIONS}, styled, sub="/translations")
+        for given, new in ((0, 0), (4, 4), (4, 2), (4, 7), (4, "-")):
+            add(f"replace version {given} with {new}", "PUT", {"version": new}, {"version": given})
+        add("patch the version", "PATCH", [put("version", 9)], {"version": 4})
+        # user roles
+        roles = lambda *uids: {"userRoles": [{"id": u} for u in uids]}
+        table = {"members table": ["program_userroles", "programid", "userroleid"]}
+        add("create with user roles", "POST", roles("Crp0Role001", "Crp0Role002"), **table)
+        add("replace the user roles", "PUT", roles("Crp0Role002", "Crp0Role003"), roles("Crp0Role001", "Crp0Role002"), warm=True, **table)
+        add("patch the user roles", "PATCH", [put("userRoles", roles("Crp0Role003")["userRoles"])], roles("Crp0Role001"), warm=True, **table)
+        add("items: add a user role", "POST", None, roles("Crp0Role001"), sub="/userRoles/Crp0Role002", warm=True, **table)
+        # what stays with Java
+        mapping = {"categoryMappings": [{"id": "CrpWrMapp01", "categoryId": "Crp0Categ01", "mappingName": "m", "optionMappings": []}]}
+        add("create with category mappings", "POST", mapping, by="java")
+        add("patch, with category mappings", "PATCH", name(), mapping, by="java")
+        add("create with stages", "POST", {"programStages": [{"id": "Crp0Nosuch1"}]}, by="java")
+        add("create with notification templates", "POST", {"notificationTemplates": [{"id": "Crp0Nosuch1"}]}, by="java")
+        add("version, which is not a collection", "POST", None, sub="/version", by="java")
+        # its stages; the one of an event program gets its sharing
+        def with_stages(name, method, body=None, given=None, count=1, **more):
+            uids = [f"CrpWrPt{i}{self.uid()[-3:]}" for i in "vw"[:count]]
+            keeps = more.pop("keeps", True)
+            if method == "PUT" and "sub" not in more and keeps:
+                body = (body or {}) | {"programStages": [{"id": u} for u in uids]}
+            stage = more.pop("stage", {})
+            more["after"] = [["/api/programStages", {"id": u, "name": f"Stage {u}", "program": {"id": self.uid()}, "sortOrder": i + 1,
+                                                     "programStageDataElements": [{"id": f"CrpWrPe{'vw'[i]}{self.uid()[-3:]}", "dataElement": {"id": "Crp0DEl0000"}}]} | stage]
+                             for i, u in enumerate(uids)]
+            more["others"] = [{"type": "programStages", "table": "programstage", "uid": u,
+                               "sets": ["programStageDataElements"]} for u in uids]
+            add(name, method, body, given, **{"audited": "UPDATE"} | more)
+        shared = {"sharing": {"public": "rwrw----", "users": {A: {"id": A, "access": "r-r-----"}}}}
+        with_stages("replace with the same, with a stage", "PUT")
+        with_stages("replace with the same, with a stage known to Java", "PUT", warm=True)
+        with_stages("replace the sharing, with a stage", "PUT", shared, warm=True)
+        with_stages("replace the sharing, with a full stage", "PUT", shared, stage={"style": {"color": "#fff"}, "periodType": "Monthly"}, warm=True)
+        with_stages("replace as another user, with a stage", "PUT", shared, user="corpussuper")
+        with_stages("replace with the same, with the stage of somebody else", "PUT", **{"given by": "corpussuper"})
+        # without it, Java takes the stage out of the program, and then cannot delete it any more
+        add("replace, with an unknown stage", "PUT", {"programStages": [{"id": "Crp0Nosuch1"}]}, by="java")
+        with_stages("patch something else, with a stage", "PATCH", name(), warm=True)
+        with_stages("patch something else, with a stage, as another user", "PATCH", name(), user="corpussuper")
+        with_stages("patch the sharing, with a stage", "PATCH", [put("sharing", shared["sharing"])], warm=True)
+        with_stages("set the sharing, with a stage", "PUT", {"public": "r-r-----"}, sub="/sharing", warm=True)
+        with_stages("set the translations, with a stage", "PUT", {"translations": TRANSLATIONS}, sub="/translations", warm=True)
+        with_stages("access control, with a stage", "POST", {"object": {"publicAccess": "r-rw----"}}, path=f"/api/sharing?type=program&id={self.uid()}", warm=True)
+        with_stages("access control, with a stage, as another user", "POST", {"object": {"publicAccess": "r-rw----"}}, path=f"/api/sharing?type=program&id={self.uid()}", user="corpussuper")
+        # whoever shuts themselves out may not save the stage either
+        editable, closed = {"sharing": {"public": "rw------"}}, {"sharing": {"public": "r-------"}}
+        without = {p: "-" for p in self.editor_without}
+        with_stages("replace as corpuseditor, with a stage", "PUT", without | editable, without | editable, user="corpuseditor")
+        with_stages("replace the sharing as corpuseditor, shut out of the stage", "PUT", without | closed, without | editable, user="corpuseditor", by="java", audited=None)
+        with_stages("patch the sharing as corpuseditor, shut out of the stage", "PATCH", [put("sharing", closed["sharing"])], without | editable, user="corpuseditor", by="java", audited=None)
+        with_stages("set the sharing as corpuseditor, with a stage", "PUT", {"public": "rw------"}, without | editable, sub="/sharing", user="corpuseditor")
+        with_stages("replace with the same, with two stages of an event program", "PUT", count=2, by="java")
+        with_stages("replace the sharing, with two stages", "PUT", tracker | shared, tracker, count=2, warm=True)
+        with_stages("patch something else, with two stages", "PATCH", name(), tracker, count=2, warm=True)
+        with_stages("access control, with two stages", "POST", {"object": {"publicAccess": "r-rw----"}}, tracker, count=2, path=f"/api/sharing?type=program&id={self.uid()}", warm=True)
+        with_stages("items: a unit, with a stage", "POST", None, sub="/organisationUnits/Crp0OrgU001", warm=True, audited=None)
 
     def build_program_stages(self):
         """Java writes all data elements of a stage anew with each update."""
@@ -1164,7 +1312,7 @@ class Type:
         add("create with an unknown member", "POST", {name: refs(a, "Crp0Nosuch1")}, by="java")
         add("create with a member twice", "POST", {name: refs(a, a)}, by="java")
         if not self.random_ids:
-            if self.name != "userGroups":  # Java makes up an id for its message
+            if self.name not in ("userGroups", "programs"):  # Java makes up an id for its message
                 add("create with a member without id", "POST", {name: [{"code": "x"}]}, by="java")
         add("replace: a member more", "PUT", all_, few, warm=True)
         add("replace: a member less", "PUT", few, all_, warm=True)
@@ -1479,6 +1627,24 @@ TYPES = [
          {"sortOrder": 4, "formName": "form", "description": "about", "style": {"color": "#fff"}},
          invalid=[("code", None), ("sortOrder", "x"), ("style", {})], zero=("sortOrder", "style", "formName"),
          never_deleted=True, attribute="Crp0Attr098", free=True, has=("attributes",)),
+    Type("programs", "program", "CrpWrPro", {"programType": "WITHOUT_REGISTRATION"},
+         {"description": "about", "formName": "form", "version": 3, "style": {"color": "#fff"}, "enrollmentDateLabel": "Enrolled", "incidentDateLabel": "Happened",
+          "enrollmentLabel": "En", "enrollmentsLabel": "Ens", "followUpLabel": "Fo", "orgUnitLabel": "Ou", "relationshipLabel": "Re", "relationshipsLabel": "Res",
+          "noteLabel": "No", "notesLabel": "Nos", "trackedEntityAttributeLabel": "At", "trackedEntityAttributesLabel": "Ats", "programStageLabel": "St",
+          "programStagesLabel": "Sts", "eventLabel": "Ev", "eventsLabel": "Evs", "programType": "WITH_REGISTRATION", "trackedEntityType": {"id": "Crp0TETy001"},
+          "displayIncidentDate": False, "ignoreOverdueEvents": True, "onlyEnrollOnce": True, "selectEnrollmentDatesInFuture": True, "selectIncidentDatesInFuture": True,
+          "displayFrontPageList": True, "useFirstStageDuringRegistration": True, "skipOffline": True, "enableChangeLog": True, "relatedProgram": {"id": "Crp0Prog010"},
+          "dataEntryForm": {"id": "Crp0DEFm001"}, "categoryCombo": {"id": "Crp0CCmb001"}, "enrollmentCategoryCombo": {"id": "Crp0CCmb002"}, "featureType": "POINT",
+          "expiryDays": 2, "expiryPeriodType": "Monthly", "completeEventsExpiryDays": 3, "openDaysAfterCoEndDate": -1, "minAttributesRequiredToSearch": 2,
+          "maxTeiCountToReturn": 9, "accessLevel": "PROTECTED"},
+         zero=("version", "style", "displayIncidentDate", "onlyEnrollOnce", "skipOffline", "minAttributesRequiredToSearch", "maxTeiCountToReturn", "accessLevel",
+               "categoryCombo", "dataEntryForm", "expiryPeriodType", "featureType", "enrollmentLabel", "trackedEntityType"),
+         invalid=(("programType", None), ("programType", "NOSUCH"), ("accessLevel", "NOSUCH"), ("featureType", "NOSUCH"), ("version", "x"), ("expiryDays", "x"),
+                  ("enrollmentLabel", "x"), ("onlyEnrollOnce", "x"), ("trackedEntityType", {"id": "Crp0Nosuch1"}), ("categoryCombo", {"id": "Crp0Nosuch1"}),
+                  ("expiryPeriodType", "Nosuch")),
+         never_deleted=True, attribute="Crp0Attr082", has=("sharing", "attributes", "shortName"), inverse=("organisationUnits", "programs"), shared_members=False,
+         members=("organisationUnits", ["program_organisationunits", "programid", "organisationunitid"], "organisationUnits",
+                  ("Crp0OrgU001", "Crp0OrgU002", "Crp0OrgU003"))),
     Type("programStages", "programstage", "CrpWrPSt", {"program": {"id": "Crp0Prog011"}},
          {"description": "about", "formName": "form", "minDaysFromStart": 3, "repeatable": True, "dataEntryForm": {"id": "Crp0DEFm001"}, "standardInterval": 7,
           "executionDateLabel": "Seen on", "dueDateLabel": "Due on", "programStageLabel": "Visit", "eventLabel": "One", "eventsLabel": "Many",

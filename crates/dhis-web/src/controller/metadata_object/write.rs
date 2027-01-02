@@ -276,6 +276,34 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .text_if_absent(&[("validationStrategy", "ON_COMPLETE")])
     .references_loaded()
     .never_deleted(),
+    WriteType::new(
+        PROGRAM,
+        &[
+            "version",
+            "skipOffline",
+            "expiryDays",
+            "completeEventsExpiryDays",
+            "openDaysAfterCoEndDate",
+            "minAttributesRequiredToSearch",
+            "maxTeiCountToReturn",
+            "enableChangeLog",
+        ],
+        &[],
+    )
+    .number_if_absent(&[("minAttributesRequiredToSearch", 1)])
+    .flag_if_absent(&[
+        ("displayIncidentDate", true),
+        ("ignoreOverdueEvents", false),
+        ("onlyEnrollOnce", false),
+        ("selectEnrollmentDatesInFuture", false),
+        ("selectIncidentDatesInFuture", false),
+        ("displayFrontPageList", false),
+        ("useFirstStageDuringRegistration", false),
+    ])
+    .text_if_absent(&[("accessLevel", "OPEN")])
+    .only_empty(&["categoryMappings"])
+    .style_not_audited()
+    .never_deleted(),
     WriteType::new(OPTION_SET, &["version"], &["attributeValues"])
         .positions_from(0)
         .never_deleted(),
@@ -296,7 +324,7 @@ const PARENT_LISTS: &[(&str, &str, &str, &str)] = &[
         PROGRAM_STAGE_CLASS,
         "programStageSections",
     ),
-    (PROGRAM_STAGE, "program", PROGRAM_CLASS, "programStages"),
+    (PROGRAM_STAGE, PROGRAM, PROGRAM_CLASS, PROGRAM_STAGES),
     (
         "programSection",
         "program",
@@ -317,6 +345,12 @@ const SET_ELEMENTS: &str = "dataSetElements";
 const SET_ELEMENT_CLASS: &str = "org.hisp.dhis.dataset.DataSetElement";
 const DATA_ELEMENT_CLASS: &str = "org.hisp.dhis.dataelement.DataElement";
 
+const PROGRAM: &str = "program";
+/// Of a program, written with it: see [`ProgramAttribute`]. In Java and in the API.
+const PROGRAM_ATTRIBUTES: &str = "programAttributes";
+const PROGRAM_ATTRIBUTES_NAME: &str = "programTrackedEntityAttributes";
+const PROGRAM_ATTRIBUTE_CLASS: &str = "org.hisp.dhis.program.ProgramTrackedEntityAttribute";
+const PROGRAM_STAGES: &str = "programStages";
 const PROGRAM_STAGE: &str = "programStage";
 const PROGRAM_STAGE_CLASS: &str = "org.hisp.dhis.program.ProgramStage";
 /// Of a program stage, written with it: see [`StageElement`].
@@ -976,11 +1010,13 @@ impl Collection {
         if mapped.table.is_none() {
             // the actions of a program rule are in no order
             let position = match mapped.order_by.as_deref() {
+                // a program does not number its stages and sections
+                Some(_) if schema.singular == PROGRAM => None,
                 Some(order) => {
                     let order = order.split([' ', ',']).next()?;
                     Some(element.entity.properties.get(order)?.column.as_deref()?)
                 }
-                None if [PROGRAM_RULE, PROGRAM_STAGE].contains(&&*schema.singular) => None,
+                None if [PROGRAM_RULE, PROGRAM_STAGE, PROGRAM].contains(&&*schema.singular) => None,
                 None => return None,
             };
             return Some(Self {
@@ -1062,7 +1098,7 @@ impl Target {
             if field_name == BOUNDARIES
                 || field_name == TYPE_ATTRIBUTES
                 || field_name == SET_ELEMENTS && schema.singular == DATA_SET
-                || field_name == STAGE_ELEMENTS
+                || [STAGE_ELEMENTS, PROGRAM_ATTRIBUTES].contains(&field_name)
                 || field_name == LEVELS && schema.singular == VALIDATION_RULE
                 || field_name == CHANNELS && schema.singular == DATA_SET_NOTIFICATION
             {
@@ -1087,10 +1123,9 @@ impl Target {
                         collection = Some(c.ok_or(NotPorted("collection mapping"))?);
                     }
                     m if p.owner && p.min.is_none_or(|min| min <= 0.0) => {
-                        // those of a stage have to stay as they are
-                        let joined = |c: &Collection| {
-                            !c.embedded && (!c.by_reference || schema.singular == PROGRAM_STAGE)
-                        };
+                        // the parts of a program or a stage have to stay as they are
+                        let has_parts = [PROGRAM, PROGRAM_STAGE].contains(&&*schema.singular);
+                        let joined = |c: &Collection| !c.embedded && (!c.by_reference || has_parts);
                         let c = Collection::of(schema, p, m)
                             .filter(|c| joined(c) && collection.as_ref().is_some_and(joined));
                         more_collections.push(c.ok_or(NotPorted("collection mapping"))?);
@@ -1209,6 +1244,14 @@ impl Target {
         })
     }
 
+    /// The uids in the collection of that field.
+    fn members_of<'a>(&self, field: &str, payload: &'a Payload) -> &'a [String] {
+        match &self.collection {
+            Some(c) if c.field == field => &payload.members,
+            _ => payload.more_members.get(field).map_or(&[], |m| m),
+        }
+    }
+
     fn collections(&self) -> impl Iterator<Item = &Collection> {
         self.collection.iter().chain(&self.more_collections)
     }
@@ -1294,6 +1337,7 @@ struct Payload {
     type_attributes: Vec<TypeAttribute>,
     set_elements: Vec<SetElement>,
     stage_elements: Vec<StageElement>,
+    program_attributes: Vec<ProgramAttribute>,
     levels: std::collections::BTreeSet<i32>,
     channels: std::collections::BTreeSet<String>,
     attribute_values: AttributeValues,
@@ -1302,14 +1346,15 @@ struct Payload {
 }
 
 impl Payload {
-    /// Of the period boundaries, the attributes of a type or the elements of a stage: no type has
-    /// two of them. The elements of a
+    /// Of the period boundaries, the attributes of a type or program, or the elements of a stage:
+    /// no type has two of them. The elements of a
     /// data set have no uids: how Java audits them.
     fn part_uids(&self) -> Vec<String> {
         let attributes = self.type_attributes.iter().map(|a| &a.uid);
         (self.boundaries.iter().map(|b| &b.uid))
             .chain(attributes)
             .chain(self.stage_elements.iter().map(|e| &e.uid))
+            .chain(self.program_attributes.iter().map(|a| &a.uid))
             .cloned()
             .chain(self.set_elements.iter().map(SetElement::audit_data))
             .collect()
@@ -1441,6 +1486,85 @@ impl StageElement {
 
     fn read_all(raw: &RawValue) -> Result<Vec<Self>, NotPorted> {
         let bad = NotPorted("payload: element of a stage");
+        let items: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        items.iter().map(|item| Self::read(item)).collect()
+    }
+}
+
+/// An attribute of a program, written as those of a tracked entity type. What it says of its order
+/// does not count.
+#[derive(Debug, Default, PartialEq)]
+struct ProgramAttribute {
+    uid: String,
+    created: Option<i64>,
+    code: Option<String>,
+    attribute: String,
+    /// The program it names, if it does.
+    of: Option<String>,
+    display_in_list: bool,
+    mandatory: bool,
+    allow_future_date: Option<bool>,
+    options_as_radio: Option<bool>,
+    searchable: Option<bool>,
+    render_type: Option<Value>,
+}
+
+impl ProgramAttribute {
+    fn read(raw: &RawValue) -> Result<Self, NotPorted> {
+        let bad = NotPorted("payload: attribute of a program");
+        let Members(members) = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        let flag =
+            |raw: &RawValue| serde_json::from_str::<Option<bool>>(raw.get()).map_err(|_| bad);
+        let mut out = Self {
+            options_as_radio: Some(false),
+            searchable: Some(false),
+            ..Self::default()
+        };
+        for (name, raw) in &members {
+            match name.as_str() {
+                "id" => out.uid = string(raw)?.unwrap_or_default(),
+                "created" => out.created = date(raw)?,
+                "code" => {
+                    out.code = string(raw)?;
+                    if (out.code.as_ref()).is_some_and(|c| c.encode_utf16().count() > 50) {
+                        return Err(bad);
+                    }
+                }
+                "trackedEntityAttribute" => out.attribute = reference(raw)?,
+                PROGRAM => out.of = Some(reference(raw)?),
+                "displayInList" => out.display_in_list = flag(raw)?.ok_or(bad)?,
+                // `isMandatory` is what Hibernate stores
+                "mandatory" => out.mandatory = flag(raw)?.unwrap_or_default(),
+                "allowFutureDate" => out.allow_future_date = flag(raw)?,
+                "renderOptionsAsRadio" => out.options_as_radio = flag(raw)?,
+                "searchable" => out.searchable = flag(raw)?,
+                "renderType" if raw.get() == "null" => out.render_type = None,
+                "renderType" => out.render_type = Some(value_render_types(raw)?),
+                "sortOrder" => {
+                    serde_json::from_str::<Option<i32>>(raw.get()).map_err(|_| bad)?;
+                }
+                "lastUpdated" => {
+                    date(raw)?;
+                }
+                // what the API shows with it, made from the attribute and the program
+                "name" | "displayName" | "displayShortName" | "valueType" | "href" => {
+                    string(raw)?;
+                }
+                "attributeValues" | "translations" | "favorites" if raw.get() == "[]" => {}
+                "access" | "sharing" if raw.get().starts_with('{') => {}
+                _ => return Err(bad),
+            }
+        }
+        if out.uid.is_empty() {
+            out.uid = generate_uid();
+        }
+        (is_valid_uid(&out.uid) && !out.attribute.is_empty())
+            .then_some(out)
+            .ok_or(bad)
+    }
+
+    fn read_all(raw: &RawValue) -> Result<Vec<Self>, NotPorted> {
+        let bad = NotPorted("payload: attribute of a program");
         let items: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
         items.iter().map(|item| Self::read(item)).collect()
     }
@@ -2233,6 +2357,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
                     || *n == TYPE_ATTRIBUTES && target.schema.singular == TRACKED_ENTITY_TYPE
                     || *n == SET_ELEMENTS && target.schema.singular == DATA_SET
                     || *n == STAGE_ELEMENTS && target.schema.singular == PROGRAM_STAGE
+                    || *n == PROGRAM_ATTRIBUTES_NAME && target.schema.singular == PROGRAM
                     || *n == LEVELS && target.schema.singular == VALIDATION_RULE
                     || *n == CHANNELS && target.schema.singular == DATA_SET_NOTIFICATION
                     || *n == "attributeValues" && target.has(n)
@@ -2350,6 +2475,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         }
         if name == SET_ELEMENTS && target.schema.singular == DATA_SET {
             out.set_elements = SetElement::read_all(raw)?;
+            continue;
+        }
+        if name == PROGRAM_ATTRIBUTES_NAME && target.schema.singular == PROGRAM {
+            out.program_attributes = ProgramAttribute::read_all(raw)?;
             continue;
         }
         if name == STAGE_ELEMENTS && target.schema.singular == PROGRAM_STAGE {
@@ -2567,6 +2696,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     PropertyType::Other(kind) if kind == "PHONENUMBER" => false,
                     PropertyType::Other(kind) if kind == "EMAIL" => !is_plain_email(s),
                     PropertyType::Other(kind) if kind == "CONSTANT" => false,
+                    _ if f.kind == Column::PeriodType => false,
                     _ => return Err(NotPorted("payload: kind of text")),
                 };
                 if blank
@@ -2812,6 +2942,7 @@ async fn write_items(
         data_elements: Vec::new(),
         loaded_groups: Vec::new(),
         sections: Vec::new(),
+        stage: None,
         max_members: None,
         option_combo_limits: None,
         option_combos: Vec::new(),
@@ -2912,6 +3043,7 @@ async fn write(
         data_elements: Vec::new(),
         loaded_groups: Vec::new(),
         sections: Vec::new(),
+        stage: None,
         max_members: max_members(state, schema)?,
         option_combo_limits: option_combo_limits(state, schema)?,
         option_combos: Vec::new(),
@@ -2951,6 +3083,7 @@ async fn write(
     let version = w.version;
     let data_elements = std::mem::take(&mut w.data_elements);
     let sections = std::mem::take(&mut w.sections);
+    let stage = w.stage;
     let (old_legends, new_legends) = (
         std::mem::take(&mut w.old_legends),
         std::mem::take(&mut w.new_legends),
@@ -3062,6 +3195,15 @@ async fn write(
             invalidation.publish(*change, BOUNDARY_CLASS, *id).await;
         }
         (invalidation.publish_collection(PROGRAM_CLASS, "programIndicators", &programs)).await;
+    }
+    if let Some(stage) = stage {
+        (invalidation.publish(Change::Update, PROGRAM_STAGE_CLASS, stage)).await;
+    }
+    if schema.singular == PROGRAM && !boundaries.is_empty() {
+        (invalidation.publish_collection(&schema.klass, PROGRAM_ATTRIBUTES, &[id])).await;
+        for (change, id) in &boundaries {
+            (invalidation.publish(*change, PROGRAM_ATTRIBUTE_CLASS, *id)).await;
+        }
     }
     if schema.singular == PROGRAM_STAGE && !boundaries.is_empty() {
         (invalidation.publish_collection(&schema.klass, STAGE_ELEMENTS, &[id])).await;
@@ -3340,6 +3482,10 @@ impl ObjectState {
                 .collect();
             data.insert("attributeValues".into(), format!("[{}]", values.join(",")));
         }
+        for (p, _) in (target.only_empty.iter()).filter(|(p, m)| p.collection && m.column.is_some())
+        {
+            data.insert(p.field_name.clone().unwrap_or_default(), "[]".into());
+        }
         if target.has("sharing") {
             data.insert("sharing".into(), sharing_json(&self.sharing).to_string());
         }
@@ -3360,6 +3506,10 @@ impl ObjectState {
         if self.members.is_some() && target.schema.singular == TRACKED_ENTITY_TYPE {
             let uids = serde_json::json!(self.boundaries);
             data.insert(TYPE_ATTRIBUTES.into(), uids.to_string());
+        }
+        if self.members.is_some() && target.schema.singular == PROGRAM {
+            let uids = serde_json::json!(self.boundaries);
+            data.insert(PROGRAM_ATTRIBUTES.into(), uids.to_string());
         }
         if self.members.is_some() && target.schema.singular == PROGRAM_STAGE {
             let uids = serde_json::json!(self.boundaries);
@@ -3647,6 +3797,8 @@ struct Writer<'a> {
     data_elements: Vec<i64>,
     /// The sections of a data set that have been saved with it.
     sections: Vec<i64>,
+    /// The stage of an event program that has been saved with it.
+    stage: Option<i64>,
     /// User groups Java has loaded before it changes the object: it audits references to those.
     loaded_groups: Vec<String>,
     max_members: Option<usize>,
@@ -3677,6 +3829,7 @@ impl Writer<'_> {
             data_elements: Vec::new(),
             loaded_groups: Vec::new(),
             sections: Vec::new(),
+            stage: None,
             max_members: None,
             option_combo_limits: None,
             option_combos: Vec::new(),
@@ -3744,7 +3897,7 @@ impl Writer<'_> {
                 (Some(column), None) => (
                     self.target.table,
                     id_column,
-                    format!(" and {column} is not null"),
+                    format!(" and {column} is not null and {column}::text <> '[]'"),
                 ),
                 (None, Some(table)) => {
                     let key = mapped.key_column.as_deref().ok_or(bad)?;
@@ -4250,10 +4403,94 @@ impl Writer<'_> {
         payload: &mut Payload,
         persisted: Option<&Persisted>,
     ) -> Result<(), NotPorted> {
-        if self.target.schema.singular != DATA_SET {
+        if ![DATA_SET, PROGRAM].contains(&&*self.target.schema.singular) {
             return Ok(());
         }
         self.check_version(payload, persisted).await
+    }
+
+    /// `ProgramObjectBundleHook`
+    fn check_program(&self, payload: &Payload, uid: &str) -> Result<(), NotPorted> {
+        match payload.values.get("relatedProgram") {
+            Some(Stored::Reference(Some(related)))
+                if related == uid || is_event_program(&payload.values) =>
+            {
+                Err(NotPorted("payload: related program"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Of an event program its stage gets the sharing and the creator. Java audits that if it
+    /// changes anything, without the lists of the stage. The user has to be allowed to update the
+    /// stage with its new sharing.
+    async fn share_with_stage(
+        &mut self,
+        values: &BTreeMap<&'static str, Stored>,
+        stages: &[String],
+        sharing: &dhis_acl::Sharing,
+        creator: Option<&str>,
+    ) -> Result<(), NotPorted> {
+        if self.target.schema.singular != PROGRAM || !is_event_program(values) {
+            return Ok(());
+        }
+        let uid = match stages {
+            [] => return Ok(()),
+            [uid] => uid,
+            // one of them, in no order
+            _ => return Err(NotPorted("event program with several stages")),
+        };
+        let schema = registered::by_singular(PROGRAM_STAGE).ok_or(NotPorted("not registered"))?;
+        let target = Arc::new(Target::of(schema)?);
+        let user_id = self.user_id().await?;
+        let now = time::now_millis();
+        let by = self.last_updated_by();
+        let mut w = self.of(&target);
+        let mut persisted = w.lock_with_any(uid).await?;
+        let mut sharing = sharing.clone();
+        sharing.owner.get_or_insert_with(|| w.user.uid.to_string());
+        let mut state = match w.audited {
+            true => Some(w.state_with_attributes(&persisted).await?),
+            false => None,
+        };
+        persisted.sharing = sharing.clone();
+        persisted.creator = creator.map(str::to_string);
+        w.can_update(&persisted)?;
+        sqlx::query(
+            "update programstage set sharing = $2::jsonb, lastupdatedby = $3, \
+             lastupdated = $4::timestamp, \
+             userid = (select userinfoid from userinfo where uid = $5) where programstageid = $1",
+        )
+        .bind(persisted.id)
+        .bind(sharing_json(&sharing).to_string())
+        .bind(user_id)
+        .bind(time::format_iso_millis(now))
+        .bind(creator)
+        .execute(&mut *w.tx)
+        .await
+        .map_err(db)?;
+        let same_creator = state
+            .as_ref()
+            .is_some_and(|s| s.created_by.as_deref() == creator);
+        let same = |s: &ObjectState| sharing_json(&s.sharing) == sharing_json(&sharing);
+        if same_creator && state.as_ref().is_some_and(same) {
+            state = None;
+        }
+        if let Some(state) = &mut state {
+            state.members = None;
+            state.sharing = sharing;
+            state.created_by = creator.map(str::to_string);
+            state.last_updated = Some(time::format_iso_millis(now));
+            state.last_updated_by = by;
+        }
+        self.stage = Some(persisted.id);
+        if let Some(state) = state {
+            let object = state.clone();
+            let mut entry = Entry::new(AuditType::Update, state, &object);
+            entry.of = Some((target.clone(), uid.clone()));
+            self.audits.push(entry);
+        }
+        Ok(())
     }
 
     /// `ProgramStageObjectBundleHook`
@@ -4576,6 +4813,7 @@ impl Writer<'_> {
         self.check_option_set(&mut payload, None).await?;
         self.check_data_set(&mut payload, None).await?;
         self.check_program_stage(&payload)?;
+        self.check_program(&payload, &uid)?;
         // Java takes out the references to what is not saved yet
         for element in &mut payload.set_elements {
             if element.of.as_ref() == Some(&uid) {
@@ -4738,6 +4976,7 @@ impl Writer<'_> {
         self.check_option_set(&mut payload, Some(persisted)).await?;
         self.check_data_set(&mut payload, Some(persisted)).await?;
         self.check_program_stage(&payload)?;
+        self.check_program(&payload, uid)?;
         let option_set = self
             .check_option(&mut payload, uid, Some(persisted))
             .await?;
@@ -4798,7 +5037,7 @@ impl Writer<'_> {
             };
             // a list of new objects; the boundaries of a program indicator do not count
             let has_attributes = |state: &ObjectState| {
-                [TRACKED_ENTITY_TYPE, PROGRAM_STAGE].contains(&&*schema.singular)
+                [TRACKED_ENTITY_TYPE, PROGRAM, PROGRAM_STAGE].contains(&&*schema.singular)
                     && !state.boundaries.is_empty()
                     || schema.singular == DATA_SET_NOTIFICATION && state.levels > 0
             };
@@ -4860,7 +5099,7 @@ impl Writer<'_> {
                 self.audits
                     .push(Entry::new(AuditType::Update, first, &after));
             }
-            if !styles.is_empty() && !patch && schema.singular == DATA_SET {
+            if !styles.is_empty() && !patch && [DATA_SET, PROGRAM].contains(&&*schema.singular) {
                 // Java saves it before it has loaded what the object refers to, except for what the
                 // payload names as well
                 let named: Vec<&String> = (after.values.values())
@@ -4921,6 +5160,10 @@ impl Writer<'_> {
         }
         self.store_members(persisted.id, &payload, now).await?;
         self.generate_option_combos(persisted.id, user_id, now, patch)
+            .await?;
+        let stages = self.target.members_of(PROGRAM_STAGES, &payload).to_vec();
+        let creator = persisted.creator.as_deref();
+        self.share_with_stage(&payload.values, &stages, &sharing, creator)
             .await?;
         match option_set {
             Some(set) if patch => self.raise_version(set).await,
@@ -5514,6 +5757,9 @@ impl Writer<'_> {
         if self.target.schema.singular == TRACKED_ENTITY_TYPE {
             self.store_type_attributes(id, payload, now).await?;
         }
+        if self.target.schema.singular == PROGRAM {
+            self.store_program_attributes(id, payload, now).await?;
+        }
         if self.target.schema.singular == PROGRAM_STAGE {
             self.store_stage_elements(id, payload, now).await?;
         }
@@ -5619,6 +5865,65 @@ impl Writer<'_> {
             .bind(a.mandatory)
             .bind(a.searchable)
             .bind(position)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            self.boundaries.push((Change::Insert, new));
+        }
+        Ok(())
+    }
+
+    async fn store_program_attributes(
+        &mut self,
+        id: i64,
+        payload: &Payload,
+        now: i64,
+    ) -> Result<(), NotPorted> {
+        let uid: String = sqlx::query_scalar("select uid from program where programid = $1")
+            .bind(id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        let given = &payload.program_attributes;
+        let others = |a: &ProgramAttribute| a.of.as_ref().is_some_and(|of| *of != uid);
+        let named: Vec<String> = given.iter().map(|a| a.attribute.clone()).collect();
+        let distinct: std::collections::BTreeSet<_> = named.iter().collect();
+        if distinct.len() < named.len() || given.iter().any(others) {
+            return Err(NotPorted("payload: attribute of a program"));
+        }
+        let to = Referenced::of("org.hisp.dhis.trackedentity.TrackedEntityAttribute")
+            .ok_or(NotPorted("property mapping"))?;
+        let attributes = self.resolve(to, &named).await?;
+        let gone: Vec<i64> = sqlx::query_scalar(
+            "delete from program_attributes where programid = $1 \
+             returning programtrackedentityattributeid",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        (self.boundaries).extend(gone.into_iter().map(|id| (Change::Delete, id)));
+        for ((a, attribute), position) in given.iter().zip(attributes).zip(1..) {
+            let new: i64 = sqlx::query_scalar(
+                "insert into program_attributes (programtrackedentityattributeid, uid, created, \
+                 lastupdated, code, programid, trackedentityattributeid, displayinlist, mandatory, \
+                 sort_order, allowfuturedate, renderoptionsasradio, rendertype, searchable) values \
+                 (nextval('hibernate_sequence'), $1, $2::timestamp, $3::timestamp, $4, $5, $6, $7, \
+                 $8, $9, $10, $11, $12::jsonb, $13) returning programtrackedentityattributeid",
+            )
+            .bind(&a.uid)
+            .bind(time::format_iso_millis(a.created.unwrap_or(now)))
+            .bind(time::format_iso_millis(now))
+            .bind(&a.code)
+            .bind(id)
+            .bind(attribute)
+            .bind(a.display_in_list)
+            .bind(a.mandatory)
+            .bind(position)
+            .bind(a.allow_future_date)
+            .bind(a.options_as_radio)
+            .bind(a.render_type.as_ref().map(Value::to_string))
+            .bind(a.searchable)
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db)?;
@@ -6338,7 +6643,12 @@ impl Writer<'_> {
                 None => format!("'{name}', e.{column}"),
             })
             .collect();
-        let mut object = object.join(", ");
+        // PostgreSQL takes 100 arguments at most, two for each
+        let mut parts = object.chunks(40);
+        let mut object = parts.next().unwrap_or_default().join(", ");
+        let more: String = parts
+            .map(|part| format!(", json_build_object({})::text", part.join(", ")))
+            .collect();
         if self.target.schema.singular == VALIDATION_RULE {
             object.push_str(&format!(
                 ", '{LEVELS}', (select coalesce(json_agg(l.organisationunitlevel), '[]') \
@@ -6417,6 +6727,22 @@ impl Writer<'_> {
                 self.target.id_column
             ));
         }
+        if self.target.schema.singular == PROGRAM {
+            object.push_str(&format!(
+                ", '{PROGRAM_ATTRIBUTES_NAME}', (select coalesce(json_agg(json_strip_nulls(\
+                 json_build_object('id', a.uid, \
+                 'created', to_char(a.created, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS'), \
+                 'code', a.code, 'trackedEntityAttribute', json_build_object('id', t.uid), \
+                 'displayInList', a.displayinlist, 'mandatory', a.mandatory, \
+                 'allowFutureDate', a.allowfuturedate, \
+                 'renderOptionsAsRadio', a.renderoptionsasradio, 'renderType', a.rendertype, \
+                 'searchable', a.searchable, 'lastUpdatedBy', a.lastupdatedby)) \
+                 order by a.sort_order), '[]') from program_attributes a \
+                 join trackedentityattribute t using (trackedentityattributeid) \
+                 where a.programid = e.{})",
+                self.target.id_column
+            ));
+        }
         if self.target.schema.singular == PROGRAM_STAGE {
             let flags = STAGE_ELEMENT_FLAGS.map(|(name, column)| format!("'{name}', s.{column}"));
             object.push_str(&format!(
@@ -6440,18 +6766,22 @@ impl Writer<'_> {
             ));
         }
         let sql = format!(
-            "select json_build_object({})::text, {} from {} e where e.{} = $1",
-            object,
+            "select array[json_build_object({object})::text{more}], {} from {} e where e.{} = $1",
             attribute_values.map_or("false".into(), |column| format!("e.{column} is null")),
             self.target.table,
             self.target.id_column
         );
-        let (text, without_attribute_values): (String, bool) = sqlx::query_as(AssertSqlSafe(sql))
-            .bind(persisted.id)
-            .fetch_one(&mut *self.tx)
-            .await
-            .map_err(db)?;
-        Ok((members(text.as_bytes())?, without_attribute_values))
+        let (texts, without_attribute_values): (Vec<String>, bool) =
+            sqlx::query_as(AssertSqlSafe(sql))
+                .bind(persisted.id)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+        let mut object = Members(Vec::new());
+        for text in texts {
+            object.0.append(&mut members(text.as_bytes())?.0);
+        }
+        Ok((object, without_attribute_values))
     }
 
     /// `setSharing`/`DefaultSharingService#saveSharing`.
@@ -6483,8 +6813,7 @@ impl Writer<'_> {
             sharing_json(&sharing).to_string(),
             "::jsonb",
         )?;
-        self.store(persisted, a, |state| state.sharing = sharing)
-            .await
+        self.store_sharing(persisted, a, sharing).await
     }
 
     /// `SharingController#postSharing`.
@@ -6548,7 +6877,26 @@ impl Writer<'_> {
         self.loaded_groups = (sharing.user_groups.iter())
             .map(|(id, _)| id.clone())
             .collect();
+        self.store_sharing(persisted, a, sharing).await
+    }
+
+    async fn store_sharing(
+        &mut self,
+        persisted: &Persisted,
+        a: Assignments,
+        sharing: dhis_acl::Sharing,
+    ) -> Result<(), NotPorted> {
+        let shared = sharing.clone();
         self.store(persisted, a, |state| state.sharing = sharing)
+            .await?;
+        if self.target.schema.singular != PROGRAM {
+            return Ok(());
+        }
+        let (object, _) = self.members(persisted).await?;
+        let stored = payload(self.target, &object)?;
+        let stages = self.target.members_of(PROGRAM_STAGES, &stored).to_vec();
+        let creator = persisted.creator.as_deref();
+        self.share_with_stage(&stored.values, &stages, &shared, creator)
             .await
     }
 
@@ -6683,6 +7031,10 @@ impl Writer<'_> {
         }
         self.execute_update(persisted, a).await
     }
+}
+
+fn is_event_program(values: &BTreeMap<&'static str, Stored>) -> bool {
+    matches!(values.get("programType"), Some(Stored::Text(Some(t))) if t == "WITHOUT_REGISTRATION")
 }
 
 fn sharing_json(s: &dhis_acl::Sharing) -> Value {
