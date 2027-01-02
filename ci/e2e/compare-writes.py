@@ -33,6 +33,8 @@ java, gateway = urlsplit(sys.argv[1]), urlsplit(sys.argv[2])
 db, gateway_container = sys.argv[3], sys.argv[4]
 audit_log = sys.argv[5] if len(sys.argv) > 5 else None
 # the types of which Java takes the time of creation and that of the update separately
+# sets of enum values, in an order of its own each time Java starts
+ENUM_SETS = ("programRuleActionEvaluationEnvironments", "blockedSearchOperators")
 TWO_TIMES = ("options", "documents", "organisationUnits", "userGroups")
 PASSWORDS = {"admin": "district"}
 # objects of corpus/phase2/setup.sh to sort the written one among
@@ -184,7 +186,7 @@ def audits(s, uid, started, last):
                 entry[side]["id"] = "its present row" if str(entry[side]["id"]) == now else "another row"
         entry.get("translations", []).sort(key=json.dumps)
         for name, value in entry.items():
-            if name in s.get("sets", []):
+            if name in s.get("sets", []) or name in ENUM_SETS:
                 value.sort(key=json.dumps)
         # a PUT's audit shows a `created` of its own
         if s["type"] not in TWO_TIMES:
