@@ -304,6 +304,9 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .only_empty(&["categoryMappings"])
     .style_not_audited()
     .never_deleted(),
+    WriteType::new(EXPRESSION_ITEM, &[], &["code", "attributeValues"])
+        .flag_if_absent(&[("slidingWindow", false)])
+        .text_if_absent(&[("missingValueStrategy", "SKIP_IF_ALL_VALUES_MISSING")]),
     WriteType::new(OPTION_SET, &["version"], &["attributeValues"])
         .positions_from(0)
         .never_deleted(),
@@ -345,6 +348,7 @@ const SET_ELEMENTS: &str = "dataSetElements";
 const SET_ELEMENT_CLASS: &str = "org.hisp.dhis.dataset.DataSetElement";
 const DATA_ELEMENT_CLASS: &str = "org.hisp.dhis.dataelement.DataElement";
 
+const EXPRESSION_ITEM: &str = "expressionDimensionItem";
 const PROGRAM: &str = "program";
 /// Of a program, written with it: see [`ProgramAttribute`]. In Java and in the API.
 const PROGRAM_ATTRIBUTES: &str = "programAttributes";
@@ -3402,7 +3406,8 @@ fn answer(
         let location = format!(
             "{}/api{}/{uid}",
             crate::http::paths::context_path(&parts.headers),
-            schema.controller_path()
+            // Java writes a type without an endpoint as `/apinull/…`
+            schema.relative_api_endpoint.as_deref().unwrap_or("null")
         );
         if let Ok(v) = HeaderValue::from_str(&location) {
             r.headers_mut().insert(header::LOCATION, v);
@@ -4409,6 +4414,33 @@ impl Writer<'_> {
         self.check_version(payload, persisted).await
     }
 
+    /// `ExpressionDimensionItemObjectBundleHook`
+    async fn check_expression_item(&mut self, payload: &Payload) -> Result<(), NotPorted> {
+        if self.target.schema.singular != EXPRESSION_ITEM {
+            return Ok(());
+        }
+        let bad = NotPorted("payload: expression");
+        let Some(Stored::Text(Some(text))) = payload.values.get("expression") else {
+            return Err(bad);
+        };
+        let mut items = arithmetic_items(text).ok_or(bad)?;
+        for (at, class) in [
+            (0, "org.hisp.dhis.dataelement.DataElement"),
+            (1, "org.hisp.dhis.category.CategoryOptionCombo"),
+        ] {
+            let mut uids: Vec<String> = (items.iter_mut())
+                .filter_map(|item| item.get_mut(at).map(std::mem::take))
+                .collect();
+            uids.sort();
+            uids.dedup();
+            if !uids.is_empty() {
+                let to = Referenced::of(class).ok_or(NotPorted("property mapping"))?;
+                self.resolve(to, &uids).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// `ProgramObjectBundleHook`
     fn check_program(&self, payload: &Payload, uid: &str) -> Result<(), NotPorted> {
         match payload.values.get("relatedProgram") {
@@ -4643,7 +4675,7 @@ impl Writer<'_> {
         let mut sharing = if given.public.is_some() {
             given
         } else {
-            let access = if public {
+            let access = if public && !schema.default_private {
                 "rw------"
             } else {
                 dhis_acl::DEFAULT
@@ -4712,10 +4744,15 @@ impl Writer<'_> {
         let attribute = hibernate::entity(ATTRIBUTE).ok_or(NotPorted("not mapped"))?;
         let flag = |t: &str| flag_sql(attribute, "a", t).ok_or(NotPorted("attribute types"));
         let upper = |s: &str| s.replace('_', "").to_ascii_uppercase();
-        let constant = OBJECT_TYPES
+        let constant = match OBJECT_TYPES
             .iter()
             .find(|t| upper(t) == upper(&self.target.schema.singular))
-            .ok_or(NotPorted("attribute types"))?;
+        {
+            Some(constant) => constant,
+            // no attribute can be assigned to the type
+            None if values.is_empty() => return self.user_id().await,
+            None => return Err(NotPorted("attribute types")),
+        };
         let sql = format!(
             "select a.uid, a.valuetype, a.mandatory, coalesce(a.isunique, false), a.sharing::text \
              from attribute a \
@@ -4814,6 +4851,11 @@ impl Writer<'_> {
         self.check_data_set(&mut payload, None).await?;
         self.check_program_stage(&payload)?;
         self.check_program(&payload, &uid)?;
+        self.check_expression_item(&payload).await?;
+        if self.target.schema.singular == EXPRESSION_ITEM {
+            // `ExpressionDimensionItemController#preCreateEntity`
+            (payload.sharing.get_or_insert_default()).public = Some("r-------".into());
+        }
         // Java takes out the references to what is not saved yet
         for element in &mut payload.set_elements {
             if element.of.as_ref() == Some(&uid) {
@@ -4977,6 +5019,7 @@ impl Writer<'_> {
         self.check_data_set(&mut payload, Some(persisted)).await?;
         self.check_program_stage(&payload)?;
         self.check_program(&payload, uid)?;
+        self.check_expression_item(&payload).await?;
         let option_set = self
             .check_option(&mut payload, uid, Some(persisted))
             .await?;
@@ -7033,6 +7076,52 @@ impl Writer<'_> {
     }
 }
 
+/// The data elements and operands in an expression of numbers, `+ - * /` and parentheses. `None` if
+/// it has anything else, or if it is not well-formed.
+fn arithmetic_items(text: &str) -> Option<Vec<Vec<String>>> {
+    let mut items = Vec::new();
+    let mut rest = text;
+    let mut depth = 0;
+    // whether a value has to come next
+    let mut value = true;
+    loop {
+        rest = rest.trim_start_matches([' ', '\t', '\n', '\r']);
+        let Some(c) = rest.chars().next() else {
+            return (!value && depth == 0).then_some(items);
+        };
+        match c {
+            '(' if value => depth += 1,
+            '-' if value => {}
+            ')' if !value && depth > 0 => depth -= 1,
+            '+' | '-' | '*' | '/' if !value => value = true,
+            '#' if value => {
+                let (item, after) = rest.strip_prefix("#{")?.split_once('}')?;
+                let uids: Vec<String> = item.split('.').map(str::to_string).collect();
+                if uids.len() > 2 || !uids.iter().all(|uid| is_valid_uid(uid)) {
+                    return None;
+                }
+                items.push(uids);
+                (rest, value) = (after, false);
+                continue;
+            }
+            '0'..='9' if value => {
+                let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+                let mut end = digits(rest);
+                if let Some(fraction) = rest[end..].strip_prefix('.') {
+                    match digits(fraction) {
+                        0 => return None,
+                        n => end += 1 + n,
+                    }
+                }
+                (rest, value) = (&rest[end..], false);
+                continue;
+            }
+            _ => return None,
+        }
+        rest = &rest[1..];
+    }
+}
+
 fn is_event_program(values: &BTreeMap<&'static str, Stored>) -> bool {
     matches!(values.get("programType"), Some(Stored::Text(Some(t))) if t == "WITHOUT_REGISTRATION")
 }
@@ -7745,6 +7834,36 @@ mod tests {
         assert!(read(r#"[{"offsetPeriods": "2"}]"#).is_err());
         assert!(read(r#"[{"name": "x"}]"#).is_err());
         assert!(read("null").is_err());
+    }
+
+    #[test]
+    fn items_of_arithmetic() {
+        let count = |s| arithmetic_items(s).map(|items| items.len());
+        assert_eq!(count("1"), Some(0));
+        assert_eq!(count(" -(1.5 + #{Crp0DEl0000}) / 2\n"), Some(1));
+        assert_eq!(count("#{Crp0DEl0000.Crp0COCm001}*#{Crp0DEl0001}"), Some(2));
+        for not in [
+            "",
+            " ",
+            "1 +",
+            "(1",
+            "1)",
+            "()",
+            "1 2",
+            "1.",
+            ".5",
+            "1e3",
+            "#{x}",
+            "#{Crp0DEl0000",
+            "#{Crp0DEl0000.*}",
+            "C{Crp0Const01}",
+            "1 > 2",
+            "avg(1)",
+            "* 2",
+            "é",
+        ] {
+            assert_eq!(count(not), None, "{not}");
+        }
     }
 
     #[test]

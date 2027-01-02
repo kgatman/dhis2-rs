@@ -170,7 +170,8 @@ class Type:
         add("the same", {"publicAccess": "r-------", "userAccesses": [user("rw------")]}, shared)
         add("data access", {"publicAccess": "rwrw----", "userAccesses": [user("rwr-----")]})
         add("as another user", everything, user="corpussuper")
-        add("as the editor", everything, user="corpuseditor")
+        closed = self.name in ("expressionDimensionItems",)  # private from the start
+        add("as the editor", everything, user="corpuseditor", **({"by": "java"} if closed else {}))
         add("as corpusbasic", everything, user="corpusbasic", by="java")
         if self.name != "constants":  # the same for all
             return
@@ -311,6 +312,8 @@ class Type:
             self.build_program_stages()
         if self.name == "programs":
             self.build_programs()
+        if self.name == "expressionDimensionItems":
+            self.build_expression_items()
         if self.name == "reports":
             add("create without a design, for Jasper", "POST", {"type": "JASPER_JDBC", "designContent": "-"})
             add("create with the name only", "POST", {p: "-" for p in self.values})
@@ -621,6 +624,21 @@ class Type:
             path=f"/api/sharing?type=trackedEntityType&id={self.uid()}")
         add("delete with attributes", "DELETE", None, few, warm=True)
         add("delete with attributes as another user", "DELETE", None, few, user="corpussuper")
+
+    def build_expression_items(self):
+        add, operand = self.add, "#{Crp0DEl0000.HllvX50cXC0}"  # with the default option combo
+        for what, text in (("arithmetic", "-(1.5 + #{Crp0DEl0000}) * 2 / 3"), ("an operand", operand + " + #{Crp0DEl0001}"),
+                           ("a division by zero", "1/0"), ("spaces and lines", " 1\n+ 2 "), ("two signs", "1 - -2"), ("nested parentheses", "((1))")):
+            add("create with " + what, "POST", {"expression": text})
+            add("patch: " + what, "PATCH", [put("expression", text)])
+        for what, text in (("a function", "if(1 > 2, 3, 4)"), ("an open parenthesis", "(1"), ("nonsense", "nosuch"), ("blanks", "  "), ("the text null", "null"),
+                           ("an unknown element", "#{Crp0Nosuch1}"), ("an unknown combo", "#{Crp0DEl0000.Crp0Nosuch1}"), ("a wildcard", "#{Crp0DEl0000.*}"),
+                           ("a comparison", "1 > 2"), ("a constant", "C{Crp0Cnst001}"), ("an exponent", "2 ^ 3")):
+            add("create with " + what, "POST", {"expression": text}, by="java")
+        for public in ("rw------", "--------", "r-------"):
+            add(f"create with public access {public}", "POST", {"sharing": {"public": public, "users": {A: {"id": A, "access": "rw------"}}}})
+            add(f"replace, public access {public}", "PUT", {"sharing": {"public": public}})
+        add("create with sharing without public access", "POST", {"sharing": {"users": {A: {"id": A, "access": "rw------"}}}})
 
     def build_programs(self):
         """Java writes all attributes of a program anew with each update, and counts its versions."""
@@ -1627,6 +1645,11 @@ TYPES = [
          {"sortOrder": 4, "formName": "form", "description": "about", "style": {"color": "#fff"}},
          invalid=[("code", None), ("sortOrder", "x"), ("style", {})], zero=("sortOrder", "style", "formName"),
          never_deleted=True, attribute="Crp0Attr098", free=True, has=("attributes",)),
+    Type("expressionDimensionItems", "expressiondimensionitem", "CrpWrEDI", {"expression": "#{Crp0DEl0000} + 1"},
+         {"expression": "2 * 3", "slidingWindow": True, "missingValueStrategy": "NEVER_SKIP", "formName": "form", "description": "about"},
+         zero=("slidingWindow", "missingValueStrategy", "description", "formName"),
+         invalid=(("expression", None), ("expression", ""), ("slidingWindow", "x"), ("missingValueStrategy", "NOSUCH")),
+         boxed=("missingValueStrategy",), free=True, has=("sharing", "shortName")),
     Type("programs", "program", "CrpWrPro", {"programType": "WITHOUT_REGISTRATION"},
          {"description": "about", "formName": "form", "version": 3, "style": {"color": "#fff"}, "enrollmentDateLabel": "Enrolled", "incidentDateLabel": "Happened",
           "enrollmentLabel": "En", "enrollmentsLabel": "Ens", "followUpLabel": "Fo", "orgUnitLabel": "Ou", "relationshipLabel": "Re", "relationshipsLabel": "Res",

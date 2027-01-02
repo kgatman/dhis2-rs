@@ -33,6 +33,9 @@ pub struct RegisteredSchema {
     pub data_shareable: bool,
     #[serde(default)]
     pub implicit_private_authority: bool,
+    /// Objects without sharing are not open to the public.
+    #[serde(default)]
+    pub default_private: bool,
     #[serde(default)]
     pub identifiable_object: bool,
     #[serde(default)]
