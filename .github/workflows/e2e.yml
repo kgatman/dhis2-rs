@@ -101,7 +101,7 @@ jobs:
 
       - name: Compare writes, and the rest, with Java
         if: startsWith(matrix.part, 'writes') || matrix.part == 'other'
-        # about a second for each of 6,033 scenarios, divided by five, after starting a stack
+        # about a second for each of 6,174 scenarios, divided by five, after starting a stack
         timeout-minutes: 45
         env:
           PART: ${{ matrix.part }}

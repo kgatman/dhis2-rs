@@ -13,6 +13,7 @@ use axum::routing::{post, put};
 use dhis_auth::sessions::Identity;
 use dhis_config::ConfigurationKey as K;
 use dhis_core_model::criteria::Criteria;
+use dhis_core_model::java::hash::{Construction, hash_set_order};
 use dhis_core_model::java::{json, time};
 use dhis_core_model::uid::{generate_uid, is_valid_uid};
 use dhis_query::attribute_flags::{ATTRIBUTE, OBJECT_TYPES, flag_sql};
@@ -312,6 +313,9 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(ENTITY_FILTER, &["sortOrder"], &["code", "attributeValues"]).references_loaded(),
     WriteType::new(WORKING_LIST, &[], &["code", "attributeValues"]).references_loaded(),
     WriteType::new(USER_ROLE, &[], &["code", "attributeValues"]),
+    WriteType::new(DASHBOARD, &["restrictFilters"], &[])
+        .positions_from(0)
+        .deleted_with_members(),
     WriteType::new(OPTION_SET, &["version"], &["attributeValues"])
         .positions_from(0)
         .never_deleted(),
@@ -375,6 +379,55 @@ const SECTION_CLASS: &str = "org.hisp.dhis.dataset.Section";
 const USER: &str = "user";
 const USER_GROUP: &str = "userGroup";
 const USER_ROLE: &str = "userRole";
+const DASHBOARD: &str = "dashboard";
+const DASHBOARD_ITEM_CLASS: &str = "org.hisp.dhis.dashboard.DashboardItem";
+/// Of a dashboard item: what it can show, by class, each with its column.
+const ITEM_OBJECTS: [(&str, &str, &str); 5] = [
+    (
+        "visualization",
+        "org.hisp.dhis.visualization.Visualization",
+        "visualizationid",
+    ),
+    (
+        "eventVisualization",
+        "org.hisp.dhis.eventvisualization.EventVisualization",
+        "eventvisualizationid",
+    ),
+    (
+        "eventChart",
+        "org.hisp.dhis.eventchart.EventChart",
+        "eventchartid",
+    ),
+    ("map", "org.hisp.dhis.mapping.Map", "mapid"),
+    (
+        "eventReport",
+        "org.hisp.dhis.eventreport.EventReport",
+        "eventreport",
+    ),
+];
+/// The lists of links it can have instead, with the table and the column.
+const ITEM_LISTS: [(&str, &str, &str, &str); 3] = [
+    (
+        "users",
+        "org.hisp.dhis.user.User",
+        "dashboarditem_users",
+        "userid",
+    ),
+    (
+        "reports",
+        "org.hisp.dhis.report.Report",
+        "dashboarditem_reports",
+        "reportid",
+    ),
+    (
+        "resources",
+        "org.hisp.dhis.document.Document",
+        "dashboarditem_resources",
+        "resourceid",
+    ),
+];
+/// `DashboardCheck#LAYOUT_COLUMN_LIMIT`
+const LAYOUT_COLUMNS: usize = 60;
 /// Of a user role: the sets of texts, each with its table and column.
 const ROLE_TEXTS: [(&str, &str, &str); 2] = [
     ("authorities", "userroleauthorities", "authority"),
@@ -874,6 +927,8 @@ enum Column {
     ReportParams,
     /// A set of texts, only written when it is empty.
     EmptySet,
+    /// A list or set of texts, as a JSON array.
+    Texts,
     /// A set of constants, as a JSON array (`evaluationEnvironments`).
     Constants,
     /// A row of `expression` that belongs to the object. Each update writes a new one.
@@ -903,6 +958,7 @@ impl Column {
             | Column::Style
             | Column::ReportParams
             | Column::EmptySet
+            | Column::Texts
             | Column::Constants
             | Column::Expression
             | Column::Constraint
@@ -1015,6 +1071,20 @@ impl Collection {
         let klass = mapped.element_class.as_deref()?;
         let field = p.field_name.as_deref()?;
         let element = Referenced::of(klass)?;
+        if klass == DASHBOARD_ITEM_CLASS {
+            return Some(Self {
+                name: p.collection_name.as_deref()?,
+                field,
+                table: mapped.table.as_deref()?,
+                key_column: mapped.key_column.as_deref()?,
+                element_column: mapped.element_column.as_deref()?,
+                index_column: mapped.index_column.as_deref(),
+                element,
+                by_reference: false,
+                embedded: true,
+                inverse: None,
+            });
+        }
         if mapped.table.is_none() && p.embedded_object {
             return (klass == "org.hisp.dhis.legend.Legend").then_some(Self {
                 name: p.collection_name.as_deref()?,
@@ -1204,6 +1274,9 @@ impl Target {
                     Column::RenderTypes
                 }
                 Some("java.util.Date") => Column::Date,
+                _ if matches!(mapped.hibernate_type.as_deref(), Some("jbSet" | "jbList")) => {
+                    Column::Texts
+                }
                 Some("java.util.Set") if mapped.hibernate_type.as_deref() == Some("jsbString") => {
                     Column::EmptySet
                 }
@@ -1232,6 +1305,7 @@ impl Target {
                         | Column::Style
                         | Column::ReportParams
                         | Column::EmptySet
+                        | Column::Texts
                         | Column::Constants
                         | Column::RenderTypes
                         | Column::Operators
@@ -1250,7 +1324,7 @@ impl Target {
                 // in JSON these have the names of the fields, not those of the schema
                 name: match field_name {
                     ENVIRONMENTS | EVALUATION_TIME => field_name,
-                    _ if matches!(kind, Column::Criteria(_)) => {
+                    _ if matches!(kind, Column::Criteria(_) | Column::Texts) => {
                         p.collection_name.as_deref().unwrap_or(&p.name)
                     }
                     _ => &p.name,
@@ -1365,6 +1439,7 @@ struct Payload {
     more_members: MoreMembers,
     /// Those members, if they are written with the object.
     legends: Vec<Legend>,
+    items: Vec<DashboardItem>,
     boundaries: Vec<Boundary>,
     type_attributes: Vec<TypeAttribute>,
     set_elements: Vec<SetElement>,
@@ -1739,6 +1814,103 @@ impl Legend {
     }
 }
 
+/// A part of a dashboard. As with legends, Java deletes all of them and writes new ones with every
+/// update.
+#[derive(Debug, Default, PartialEq)]
+struct DashboardItem {
+    uid: String,
+    created: Option<i64>,
+    code: Option<String>,
+    /// As in [`ITEM_OBJECTS`].
+    objects: [Option<String>; 5],
+    /// As in [`ITEM_LISTS`].
+    lists: [Vec<String>; 3],
+    text: Option<String>,
+    messages: Option<bool>,
+    app_key: Option<String>,
+    shape: Option<String>,
+    /// x, y, height and width.
+    place: [Option<i32>; 4],
+    translations: Vec<Value>,
+}
+
+impl DashboardItem {
+    const PLACE: [&'static str; 4] = ["x", "y", "height", "width"];
+
+    fn read(raw: &RawValue) -> Result<Self, NotPorted> {
+        let bad = NotPorted("payload: dashboard item");
+        let Members(members) = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        let mut out = Self::default();
+        for (name, raw) in &members {
+            let is_null = raw.get() == "null";
+            let text = |max: usize| {
+                let s = string(raw)?;
+                match &s {
+                    Some(s) if s.encode_utf16().count() > max => Err(bad),
+                    _ => Ok(s),
+                }
+            };
+            if let Some(i) = ITEM_OBJECTS.iter().position(|o| o.0 == name) {
+                out.objects[i] = (!is_null).then(|| reference(raw)).transpose()?;
+                continue;
+            }
+            if let Some(i) = ITEM_LISTS.iter().position(|l| l.0 == name) {
+                out.lists[i] = references(raw)?;
+                continue;
+            }
+            if let Some(i) = Self::PLACE.iter().position(|p| p == name) {
+                out.place[i] = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+                continue;
+            }
+            match name.as_str() {
+                "id" => out.uid = string(raw)?.unwrap_or_default(),
+                "created" => out.created = date(raw)?,
+                "code" => out.code = text(50)?,
+                "text" => out.text = string(raw)?,
+                "messages" => {
+                    out.messages = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+                }
+                "appKey" => out.app_key = text(255)?,
+                "shape" => {
+                    out.shape = string(raw)?;
+                    let known = ["NORMAL", "DOUBLE_WIDTH", "FULL_WIDTH"];
+                    if out.shape.as_ref().is_some_and(|s| !known.contains(&&**s)) {
+                        return Err(bad);
+                    }
+                }
+                "translations" => out.translations = translations(raw, true)?,
+                "lastUpdated" => {
+                    date(raw)?;
+                }
+                // what the API shows with an item, and setters that do nothing
+                "displayText" | "displayName" | "name" | "href" | "type" => {
+                    string(raw)?;
+                }
+                "contentCount" | "interpretationCount" | "interpretationLikeCount" => {}
+                "attributeValues" if raw.get() == "[]" => {}
+                "access" | "sharing" if raw.get().starts_with('{') => {}
+                _ => return Err(bad),
+            }
+        }
+        // `DashboardController#checkPreConditions`
+        let has_type = out.objects.iter().any(Option::is_some)
+            || out.lists.iter().any(|l| !l.is_empty())
+            || out.text.is_some()
+            || out.messages.is_some()
+            || out.app_key.is_some();
+        if !has_type {
+            return Err(NotPorted("payload: dashboard item without a type"));
+        }
+        if out.uid.is_empty() {
+            out.uid = generate_uid();
+        }
+        if !is_valid_uid(&out.uid) {
+            return Err(bad);
+        }
+        Ok(out)
+    }
+}
+
 /// A period boundary as part of its program indicator. As with legends, Java deletes all of them and
 /// writes new ones with every update.
 #[derive(Debug, Default, PartialEq)]
@@ -1970,6 +2142,22 @@ fn string(raw: &RawValue) -> Result<Option<String>, NotPorted> {
         return Err(NotPorted("payload: NUL character"));
     }
     Ok(s.filter(|s| !s.is_empty()))
+}
+
+/// A list or set of texts, in the order Java stores them.
+fn texts(raw: &RawValue, p: &Property) -> Result<Value, NotPorted> {
+    let bad = NotPorted("payload: texts");
+    let given: Vec<String> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    if given.iter().any(|t| t.is_empty() || t.contains('\0')) {
+        return Err(bad);
+    }
+    if p.klass.as_deref() != Some("java.util.Set") {
+        return Ok(given.into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let unique = given.iter().map(String::as_str).filter(|t| seen.insert(*t));
+    let order = hash_set_order(unique, Construction::Default).ok_or(bad)?;
+    Ok(order.into())
 }
 
 /// A day, as the API writes it or without the time. Java would audit another time but not store it.
@@ -2532,6 +2720,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 ),
                 Column::EmptySet if raw.get() == "[]" => Stored::Json(Value::Array(Vec::new())),
                 Column::EmptySet => return Err(NotPorted("payload: property")),
+                Column::Texts => Stored::Json(texts(raw, f.property)?),
                 Column::Constants => Stored::Json(environments(raw)?),
                 Column::Bool if is_null && !target.write_type.false_if_absent.contains(&f.name) => {
                     Stored::Text(None)
@@ -2558,10 +2747,17 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         if (target.collection.as_ref()).is_some_and(|c| c.name == name && c.embedded) {
             let bad = NotPorted("payload: collection");
             let items: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
-            out.legends = (items.iter())
-                .map(|raw| Legend::read(raw))
-                .collect::<Result<_, _>>()?;
-            out.members = out.legends.iter().map(|l| l.uid.clone()).collect();
+            if target.schema.singular == DASHBOARD {
+                out.items = (items.iter())
+                    .map(|raw| DashboardItem::read(raw))
+                    .collect::<Result<_, _>>()?;
+                out.members = out.items.iter().map(|i| i.uid.clone()).collect();
+            } else {
+                out.legends = (items.iter())
+                    .map(|raw| Legend::read(raw))
+                    .collect::<Result<_, _>>()?;
+                out.members = out.legends.iter().map(|l| l.uid.clone()).collect();
+            }
             let unique: std::collections::HashSet<_> = out.members.iter().collect();
             if unique.len() < out.members.len() {
                 return Err(bad);
@@ -2656,6 +2852,8 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 ignored_reference(raw)?;
                 out.names_user = true;
             }
+            // whether the user has it among theirs, not the property `favorites`
+            "favorite" => {}
             "href" | "formName" => {
                 string(raw)?;
             }
@@ -2799,7 +2997,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 let all = serde_json::json!(ALL_ENVIRONMENTS);
                 out.values.insert(f.name, Stored::Json(all));
             }
-            None if matches!(f.kind, Column::EmptySet | Column::Operators) => {
+            None if matches!(f.kind, Column::EmptySet | Column::Texts | Column::Operators) => {
                 let none = Stored::Json(Value::Array(Vec::new()));
                 out.values.insert(f.name, none);
             }
@@ -3148,6 +3346,11 @@ async fn write(
     };
     if uid.as_deref().is_some_and(|u| !is_valid_uid(u)) {
         return Err(NotPorted("not an object id"));
+    }
+    if schema.singular == DASHBOARD && operation == Operation::Patch {
+        // Jackson refuses to write one as the JSON to patch, as its items are no longer a
+        // `BaseIdentifiableObject`
+        return Err(NotPorted("patch: an error of Java's"));
     }
     let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
     let target = Target::of(schema)?;
@@ -3725,7 +3928,10 @@ impl ObjectState {
                 Some(Stored::Json(_)) if target.write_type.style_not_audited => continue,
                 // the serializer of the audits knows no property of a constant
                 Some(Stored::Json(Value::Array(v)))
-                    if matches!(f.kind, Column::Constants | Column::Operators) && !self.deleted =>
+                    if matches!(
+                        f.kind,
+                        Column::Constants | Column::Operators | Column::Texts
+                    ) && !self.deleted =>
                 {
                     format!("[{}]", vec!["{}"; v.len()].join(","))
                 }
@@ -5135,6 +5341,7 @@ impl Writer<'_> {
         self.check_expression_item(&payload).await?;
         self.check_criteria(&payload).await?;
         self.check_role(Some(&payload), None).await?;
+        self.check_dashboard(&payload)?;
         if self.target.schema.singular == EXPRESSION_ITEM {
             // `ExpressionDimensionItemController#preCreateEntity`
             (payload.sharing.get_or_insert_default()).public = Some("r-------".into());
@@ -5311,6 +5518,7 @@ impl Writer<'_> {
         self.check_expression_item(&payload).await?;
         self.check_criteria(&payload).await?;
         self.check_role(Some(&payload), Some(persisted)).await?;
+        self.check_dashboard(&payload)?;
         if schema.singular == ENTITY_FILTER
             && let Some(criteria @ Stored::Text(None)) =
                 payload.values.get_mut("entityQueryCriteria")
@@ -5778,6 +5986,121 @@ impl Writer<'_> {
         Ok(())
     }
 
+    fn check_dashboard(&self, payload: &Payload) -> Result<(), NotPorted> {
+        if self.target.schema.singular != DASHBOARD {
+            return Ok(());
+        }
+        let columns = match payload.values.get("layout") {
+            Some(Stored::Json(layout)) => layout["columns"].as_array().map_or(0, Vec::len),
+            _ => 0,
+        };
+        match columns > LAYOUT_COLUMNS {
+            true => Err(NotPorted("payload: layout columns")),
+            false => Ok(()),
+        }
+    }
+
+    /// Takes the items of a dashboard away, and what they link to.
+    async fn delete_dashboard_items(&mut self, id: i64) -> Result<(), NotPorted> {
+        self.old_legends = sqlx::query_scalar(
+            "delete from dashboard_items where dashboardid = $1 returning dashboarditemid",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        let tables = ITEM_LISTS.iter().map(|l| l.2).chain(["dashboarditem"]);
+        for table in tables {
+            sqlx::query(AssertSqlSafe(format!(
+                "delete from {table} where dashboarditemid = any($1)"
+            )))
+            .bind(&self.old_legends)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        }
+        Ok(())
+    }
+
+    async fn store_dashboard_items(
+        &mut self,
+        id: i64,
+        items: &[DashboardItem],
+        now: i64,
+    ) -> Result<(), NotPorted> {
+        self.delete_dashboard_items(id).await?;
+        for (position, item) in items.iter().enumerate() {
+            let mut objects = [None; 5];
+            for ((object, uid), (_, klass, _)) in
+                objects.iter_mut().zip(&item.objects).zip(ITEM_OBJECTS)
+            {
+                let Some(uid) = uid else { continue };
+                let class = Referenced::of(klass).ok_or(NotPorted("reference mapping"))?;
+                *object = self
+                    .resolve(class, std::slice::from_ref(uid))
+                    .await?
+                    .first()
+                    .copied();
+            }
+            let columns = ITEM_OBJECTS.map(|o| o.2).join(", ");
+            let sql = format!(
+                "insert into dashboarditem (dashboarditemid, uid, created, lastupdated, code, \
+                 textcontent, messages, appkey, shape, x, y, height, width, translations, {columns}) \
+                 values (nextval('hibernate_sequence'), $1, $2::timestamp, $3::timestamp, $4, $5, \
+                 $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18) \
+                 returning dashboarditemid"
+            );
+            let [x, y, height, width] = item.place;
+            let mut insert = sqlx::query_scalar(AssertSqlSafe(sql))
+                .bind(&item.uid)
+                .bind(time::format_iso_millis(item.created.unwrap_or(now)))
+                .bind(time::format_iso_millis(now))
+                .bind(&item.code)
+                .bind(&item.text)
+                .bind(item.messages)
+                .bind(&item.app_key)
+                .bind(&item.shape)
+                .bind(x)
+                .bind(y)
+                .bind(height)
+                .bind(width)
+                .bind(Value::from(item.translations.clone()).to_string());
+            for object in objects {
+                insert = insert.bind(object);
+            }
+            let new: i64 = insert.fetch_one(&mut *self.tx).await.map_err(db)?;
+            self.new_legends.push(new);
+            for (uids, (_, klass, table, column)) in item.lists.iter().zip(ITEM_LISTS) {
+                if uids.is_empty() {
+                    continue;
+                }
+                let class = Referenced::of(klass).ok_or(NotPorted("reference mapping"))?;
+                let ids = self.resolve(class, uids).await?;
+                sqlx::query(AssertSqlSafe(format!(
+                    "insert into {table} (dashboarditemid, {column}, sort_order) \
+                     select $1, m.id, (m.n - 1)::int \
+                     from unnest($2::bigint[]) with ordinality m(id, n)"
+                )))
+                .bind(new)
+                .bind(ids)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            }
+            sqlx::query(
+                "insert into dashboard_items (dashboardid, dashboarditemid, sort_order) \
+                 values ($1, $2, $3)",
+            )
+            .bind(id)
+            .bind(new)
+            .bind(position as i32)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        }
+        Ok(())
+    }
+
     /// Java refuses to delete a role somebody has, and takes it out of the programs.
     async fn check_role_deletion(&mut self, persisted: &Persisted) -> Result<(), NotPorted> {
         if self.target.schema.singular != USER_ROLE {
@@ -6240,6 +6563,9 @@ impl Writer<'_> {
                 self.more_changed.push(changed);
             }
             return Ok(());
+        }
+        if self.target.schema.singular == DASHBOARD {
+            return self.store_dashboard_items(id, &payload.items, now).await;
         }
         self.old_legends = sqlx::query_scalar(
             "delete from maplegend where maplegendsetid = $1 returning maplegendid",
@@ -6764,7 +7090,9 @@ impl Writer<'_> {
             true => Some(self.state_with_attributes(persisted).await?),
             false => None,
         };
-        if let Some(c) = &self.target.collection {
+        if self.target.schema.singular == DASHBOARD {
+            self.delete_dashboard_items(persisted.id).await?;
+        } else if let Some(c) = &self.target.collection {
             let sql = format!(
                 "delete from {} where {} = $1 returning {}",
                 c.table, c.key_column, c.element_column
@@ -7130,7 +7458,39 @@ impl Writer<'_> {
             ));
         }
         let collection = self.target.collection.as_ref();
-        if let Some(c) = collection.filter(|c| c.embedded) {
+        if self.target.schema.singular == DASHBOARD {
+            let objects: String = (ITEM_OBJECTS.iter())
+                .filter_map(|(name, klass, column)| {
+                    let Referenced { table, id, uid, .. } = Referenced::of(klass)?;
+                    Some(format!(
+                        ", '{name}', (select json_build_object('id', x.{uid}) \
+                         from {table} x where x.{id} = i.{column})"
+                    ))
+                })
+                .collect();
+            let lists: String = (ITEM_LISTS.iter())
+                .filter_map(|(name, klass, links, column)| {
+                    let Referenced { table, id, uid, .. } = Referenced::of(klass)?;
+                    Some(format!(
+                        ", '{name}', (select coalesce(json_agg(json_build_object('id', x.{uid}) \
+                         order by m.sort_order), '[]') from {links} m \
+                         join {table} x on x.{id} = m.{column} \
+                         where m.dashboarditemid = i.dashboarditemid)"
+                    ))
+                })
+                .collect();
+            object.push_str(&format!(
+                ", 'dashboardItems', (select coalesce(json_agg(json_strip_nulls(json_build_object(\
+                 'id', i.uid, 'created', to_char(i.created, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS'), \
+                 'code', i.code, 'text', i.textcontent, 'messages', i.messages, \
+                 'appKey', i.appkey, 'shape', i.shape, 'x', i.x, 'y', i.y, 'height', i.height, \
+                 'width', i.width, 'translations', coalesce(i.translations, '[]'), \
+                 'lastUpdatedBy', i.lastupdatedby{objects}{lists})) order by d.sort_order), '[]') \
+                 from dashboard_items d join dashboarditem i using (dashboarditemid) \
+                 where d.dashboardid = e.{})",
+                self.target.id_column
+            ));
+        } else if let Some(c) = collection.filter(|c| c.embedded) {
             object.push_str(&format!(
                 ", '{}', (select coalesce(json_agg(json_strip_nulls(json_build_object(\
                  'id', l.uid, 'created', to_char(l.created, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS'), \
