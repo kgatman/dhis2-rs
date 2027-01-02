@@ -221,6 +221,17 @@ class Type:
             turns = {"by turns": "sections that move", "data sets": ["Crp0DSet020", "Crp0DSet021"]}
             for method, body in (("PUT", {"dataSet": {"id": "Crp0DSet021"}}), ("PATCH", [put("dataSet", {"id": "Crp0DSet021"})])):
                 add(f"move to another data set, {method}", method, body, {"dataSet": {"id": "Crp0DSet020"}}, warm=True, **turns)
+        if self.name == "userGroups":
+            one, two = ([{"id": f"Crp0User00{n}"} for n in numbers] for numbers in ((1,), (1, 3)))
+            table = {"members table": ["usergroupmembers", "usergroupid", "userid"],
+                     "inverse": [f"users/Crp0User00{n}?fields=id,userGroups[id]" for n in (1, 3)]}
+            for what, body, by in (("the same users", {"users": one}, "rust"), ("another user", {"users": two}, "java"), ("no users", {}, "java")):
+                add("replace with " + what, "PUT", body | {"description": "changed"}, {"users": one}, by=by, warm=True, **table)
+            add("patch something else, with users", "PATCH", [put("description", "patched")], {"users": one}, warm=True, **table)
+            add("patch the users", "PATCH", [put("users", two)], {"users": one}, by="java", warm=True, **table)
+            add("add a user", "POST", None, {"users": one}, sub="/users/Crp0User003", by="java", warm=True, **table)
+            add("add a user it has", "POST", None, {"users": one}, sub="/users/Crp0User001", warm=True, **table)
+            add("take out a user", "DELETE", None, {"users": one}, sub="/users/Crp0User001", by="java", warm=True, **table)
         add("replace with the same and translations", "PUT", {"translations": TRANSLATIONS})
         add("replace as another user", "PUT", self.others, user="corpussuper")
         add("replace with an owner", "PUT", self.others | {"sharing": {"public": "r-------", "owner": A}})
@@ -834,7 +845,8 @@ class Type:
         add("create with an unknown member", "POST", {name: refs(a, "Crp0Nosuch1")}, by="java")
         add("create with a member twice", "POST", {name: refs(a, a)}, by="java")
         if not self.random_ids:
-            add("create with a member without id", "POST", {name: [{"code": "x"}]}, by="java")
+            if self.name != "userGroups":  # Java makes up an id for its message
+                add("create with a member without id", "POST", {name: [{"code": "x"}]}, by="java")
         add("replace: a member more", "PUT", all_, few, warm=True)
         add("replace: a member less", "PUT", few, all_, warm=True)
         add("replace: other members", "PUT", {name: refs(c)}, few, warm=True)
@@ -1035,6 +1047,29 @@ TYPES = [
                   ("indicators", [{"id": "Crp0Nosuch1"}]), ("greyedFields", [{"dataElement": {"id": "Crp0DEl0000"}}])),
          members=("dataElements", ["(select sectionid, dataelementid as e, sort_order from sectiondataelements union all select sectionid, indicatorid, sort_order + 1000 from sectionindicators) m", "sectionid", "e", "sort_order"], "dataElements",
                   ("Crp0DEl0000", "Crp0DEl0001", "Crp0DEl0002"))),
+    Type("userGroups", "usergroup", "CrpWrUGr", {"description": "about"}, {"description": "else"}, zero=("description",),
+         invalid=(("description", "x"), ("users", [{"id": "Crp0User001"}]), ("users", [{"id": "Crp0Nosuch1"}])),
+         never_deleted=True, id_column="usergroupid", has=("sharing", "attributes"), inverse=("userGroups", "managedByGroups"),
+         members=("managedGroups", ["usergroupmanaged", "managedbygroupid", "managedgroupid"], "managedGroups",
+                  ("Crp0Grp0001", "Crp0Grp0003", "Crp0Grp0002"))),
+    Type("programSections", "programsection", "CrpWrPSc", {"program": {"id": "Crp0Prog010"}, "sortOrder": 7},
+         {"description": "about", "sortOrder": 3, "formName": "form", "renderType": {"MOBILE": {"type": "MATRIX"}, "DESKTOP": {"type": "LISTING"}},
+          "style": {"color": "#fff"}},
+         free=True, zero=("renderType", "style", "formName"),
+         invalid=(("program", {"id": "Crp0Nosuch1"}), ("sortOrder", None), ("renderType", {"TV": {"type": "LISTING"}})),
+         members=("trackedEntityAttributes", ["programsection_attributes", "programsectionid", "trackedentityattributeid", "sort_order"],
+                  "trackedEntityAttributes", ("Crp0TEA0000", "Crp0TEA0001", "Crp0TEA0010"))),
+    Type("trackedEntityAttributes", "trackedentityattribute", "CrpWrTEA", {"valueType": "TEXT", "aggregationType": "NONE"},
+         {"valueType": "NUMBER", "aggregationType": "AVERAGE", "description": "about", "formName": "form", "style": {"color": "#fff"}, "unique": True,
+          "inherit": True, "orgunitScope": True, "displayInListNoProgram": True, "sortOrderInListNoProgram": 2, "minCharactersToSearch": 3,
+          "preferredSearchOperator": "EQ", "blockedSearchOperators": ["SW", "LIKE"], "trigramIndexable": True, "skipAnalytics": True,
+          "pattern": "x", "expression": "y"},
+         zero=("blockedSearchOperators", "preferredSearchOperator", "unique", "minCharactersToSearch", "style", "pattern", "trigramIndexable"),
+         boxed=("blockedSearchOperators", "unique", "trigramIndexable"), never_deleted=True, has=("sharing", "attributes", "shortName"),
+         invalid=(("valueType", None), ("valueType", "NOSUCH"), ("aggregationType", None), ("generated", True), ("fieldMask", "XXX"), ("blockedSearchOperators", ["EQ"]),
+                  ("preferredSearchOperator", "NE"), ("optionSet", {"id": "Crp0Nosuch1"}), ("name", "Corpus tea 0"), ("description", "x")),
+         members=("legendSets", ["trackedentityattributelegendsets", "trackedentityattributeid", "legendsetid", "sort_order"], "legendSets",
+                  ("Crp0LSet001", "Crp0LSet002", "Crp0LSet003"))),
     Type("programStageSections", "programstagesection", "CrpWrPSS", {"programStage": {"id": "Crp0PStg001"}, "sortOrder": 7},
          {"description": "about", "sortOrder": 3, "formName": "form", "renderType": {"MOBILE": {"type": "MATRIX"}, "DESKTOP": {"type": "LISTING"}},
           "programIndicators": [{"id": "Crp0PInd001"}], "style": {"color": "#fff"}},

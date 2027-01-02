@@ -33,7 +33,7 @@ java, gateway = urlsplit(sys.argv[1]), urlsplit(sys.argv[2])
 db, gateway_container = sys.argv[3], sys.argv[4]
 audit_log = sys.argv[5] if len(sys.argv) > 5 else None
 # the types of which Java takes the time of creation and that of the update separately
-TWO_TIMES = ("options", "documents", "organisationUnits")
+TWO_TIMES = ("options", "documents", "organisationUnits", "userGroups")
 PASSWORDS = {"admin": "district"}
 # objects of corpus/phase2/setup.sh to sort the written one among
 NEIGHBOURS = "Crp0Cnst001,Crp0Cnst002"
@@ -81,11 +81,14 @@ def sql(query):
     return p.stdout.strip()
 
 
-def delete_stage_section(uid):
-    """Java answers 200 to its deletion, but saves it again with its stage."""
-    of = f"where programstagesectionid in (select programstagesectionid from programstagesection where uid = '{uid}')"
-    sql(f"delete from programstagesection_dataelements {of}; delete from programstagesection_programindicators {of}; "
-        f"delete from programstagesection where uid = '{uid}'")
+# Java answers 200 to their deletion, but saves them again with what they are part of
+KEPT = {"programStageSections": ("programstagesection", ["_dataelements", "_programindicators"])}
+
+
+def delete_kept(s, uid):
+    table, lists = KEPT[s["type"]]
+    for name in [table + more for more in lists] + [table]:
+        sql(f"delete from {name} where {table}id in (select {table}id from {table} where uid = '{uid}')")
 
 
 def fallbacks(since):
@@ -119,6 +122,9 @@ def row(s, uid):
         r["created = lastupdated"] = r["created"] == r["lastupdated"]
     r.pop({"optionvalue": "optionvalueid", "dataapprovalworkflow": "workflowid"}.get(s["table"], s["table"] + "id"))
     (r.get("environments") or []).sort()  # a set
+    (r.get("blockedsearchoperators") or []).sort()  # so is this
+    if s["table"] == "usergroup":  # made up
+        r["uuid"] = bool(r["uuid"])
     if r.get("optionsetid"):
         r["optionsetid"] = sql(f"select uid from optionset where optionsetid = {r['optionsetid']}")
     if isinstance(r.get("translations"), list):  # a set
@@ -215,6 +221,9 @@ def seen_by_java(s, uid, made_up=None):
             # others change the same elements meanwhile
             body = json.dumps(body).count(f'"{uid}"')
         else:
+            for attribute in (body, *body.get("trackedEntityAttributes", [])):
+                if isinstance(attribute, dict):
+                    attribute.get("blockedSearchOperators", []).sort()
             for legend_set in (body, *body.get("legendSets", [])):  # a set
                 if "legends" in legend_set:
                     legend_set["legends"].sort(key=lambda v: (v.get("name", ""), v["id"]))
@@ -280,8 +289,8 @@ def run(s, send):
     for statement in s.get("sql afterwards", []):  # of a run that was interrupted
         sql(statement)
     delete_users()
-    if s["type"] == "programStageSections":
-        delete_stage_section(uid)
+    if s["type"] in KEPT:
+        delete_kept(s, uid)
     if request(java, "DELETE", f"/api/{s['type']}/{uid}")[0] == 200:  # so is this
         sql(f"delete from deletedobject where uid = '{uid}'")
     # objects around it, which the write may change too
@@ -361,9 +370,9 @@ def run(s, send):
     for statement in s.get("sql afterwards", []):
         sql(statement)
     delete_users()
-    if s["type"] == "programStageSections":
+    if s["type"] in KEPT:
         time.sleep(0.7)  # for the audits, of which none is known to be the last
-        delete_stage_section(target)
+        delete_kept(s, target)
     cleanup, _, answer = request(java, "DELETE", f"/api/{s['type']}/{target}")
     assert cleanup in (200, 404), (s["name"], "deleted afterwards", cleanup, answer[:300])
     deleted = cleanup == 200
@@ -423,6 +432,10 @@ def compare(s):
 def compared(s):
     expected = run(s, lambda *args: request(java, *args))
     actual, reasons = through_gateway(s)
+    for _ in range(3):  # with another scenario: says nothing about this one
+        if "database deadlock" not in reasons:
+            break
+        actual, reasons = through_gateway(s)
     problems = []
     if expected != actual:
         problems += difflib.unified_diff(expected.splitlines(), actual.splitlines(), "java", "gateway",
