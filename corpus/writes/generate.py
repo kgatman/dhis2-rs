@@ -135,6 +135,8 @@ class Type:
                 kind, other = self.inverse
                 s["inverse"] = [f"{kind}/{e}?fields=id,{other}[id]" for e in elements] + [
                     f"{kind}?filter={other}.id:eq:{uid}&fields=id&order=id:asc"]
+        if self.name == "userRoles":
+            s["sets"] = ["authorities", "restrictions"]
         if self.name == "programs":
             s["sets"] = ["organisationUnits", "programStages", "programSections", "userRoles", "notificationTemplates"]
             if "organisationUnits" in json.dumps([s.get("given"), s.get("body"), s["path"]]):
@@ -170,7 +172,7 @@ class Type:
         add("the same", {"publicAccess": "r-------", "userAccesses": [user("rw------")]}, shared)
         add("data access", {"publicAccess": "rwrw----", "userAccesses": [user("rwr-----")]})
         add("as another user", everything, user="corpussuper")
-        closed = self.name in ("expressionDimensionItems", "eventFilters", "trackedEntityInstanceFilters", "programStageWorkingLists")  # private from the start
+        closed = self.name == "userRoles" or self.name in ("expressionDimensionItems", "eventFilters", "trackedEntityInstanceFilters", "programStageWorkingLists")  # private from the start; or with authorities the editor lacks
         add("as the editor", everything, user="corpuseditor", **({"by": "java"} if closed else {}))
         add("as corpusbasic", everything, user="corpusbasic", by="java")
         if self.name != "constants":  # the same for all
@@ -316,6 +318,8 @@ class Type:
             self.build_expression_items()
         if self.name in ("eventFilters", "trackedEntityInstanceFilters", "programStageWorkingLists"):
             self.build_filters()
+        if self.name == "userRoles":
+            self.build_user_roles()
         if self.name == "reports":
             add("create without a design, for Jasper", "POST", {"type": "JASPER_JDBC", "designContent": "-"})
             add("create with the name only", "POST", {p: "-" for p in self.values})
@@ -626,6 +630,47 @@ class Type:
             path=f"/api/sharing?type=trackedEntityType&id={self.uid()}")
         add("delete with attributes", "DELETE", None, few, warm=True)
         add("delete with attributes as another user", "DELETE", None, few, user="corpussuper")
+
+    def build_user_roles(self):
+        """Authorities, which nobody can give who does not have them, and restrictions."""
+        add = self.add
+        name = [put("description", "patched")]
+        some, other = {"authorities": ["F_CONSTANT_ADD", "M_x"], "restrictions": ["R1", "R2"]}, {"authorities": ["F_CONSTANT_ADD", "F_y", ""]}
+        everything = {"authorities": ["ALL"]}
+        add("create with an authority twice", "POST", {"authorities": ["b", "a", "b"]})
+        for what, given in (("no authorities", {"authorities": []}), ("authorities", some), ("all authorities", everything)):
+            add(f"replace {what}", "PUT", other, given, warm=True)
+            add(f"replace {what} by the same", "PUT", given, given)
+            add(f"patch something else, with {what}", "PATCH", name, given, warm=True)
+            add(f"set the sharing, with {what}", "PUT", {"public": "r-------"}, given, sub="/sharing")
+            add(f"set the translations, with {what}", "PUT", {"translations": TRANSLATIONS}, given, sub="/translations")
+            add(f"delete with {what}", "DELETE", None, given, warm=True)
+            add(f"delete with {what} as another user", "DELETE", None, given, user="corpussuper")
+        add("patch the authorities", "PATCH", [put("authorities", ["F_y"])], some, warm=True)
+        add("patch the restrictions", "PATCH", [put("restrictions", ["R3"])], some, warm=True)
+        add("patch: remove the authorities", "PATCH", [{"op": "remove", "path": "/authorities"}], some, warm=True)
+        add("patch: append an authority", "PATCH", [{"op": "add", "path": "/authorities/-", "value": "F_y"}], some, warm=True)
+        add("patch: append an authority it has", "PATCH", [{"op": "add", "path": "/authorities/-", "value": "M_x"}], some)
+        users = {"users": [{"id": A}]}
+        add("create with users", "POST", users)
+        add("replace with users", "PUT", users | {"description": "changed"})
+        add("patch the users", "PATCH", [put("users", users["users"])], by="java")
+        for what, v in (("null", None), ("a text", "x"), ("null among them", [None, "a"])):
+            add(f"create with {what} for the authorities", "POST", {"authorities": v}, by="java")
+        # corpuseditor has the authorities for user roles
+        held, shared = {"authorities": ["F_USERROLE_DELETE"]}, {"sharing": {"public": "rw------"}}
+        add("create as the editor, with authorities of their own", "POST", held, user="corpuseditor")
+        add("create as the editor, with others", "POST", some, user="corpuseditor", by="java")
+        add("create as the editor, with all", "POST", everything, user="corpuseditor", by="java")
+        for what, given, by in (("authorities of their own", held, "rust"), ("others", some, "java"), ("all", everything, "java")):
+            given = given | shared
+            add(f"replace as the editor, from {what}", "PUT", held, given, user="corpuseditor", by="java" if what == "all" else "rust")
+            add(f"patch as the editor, with {what}", "PATCH", name, given, user="corpuseditor", by=by)
+            add(f"set the sharing as the editor, with {what}", "PUT", {"public": "r-------"}, given, sub="/sharing", user="corpuseditor", by=by)
+            add(f"access control as the editor, with {what}", "POST", {"object": {"publicAccess": "r-------"}}, given, by=by,
+                path=f"/api/sharing?type=userRole&id={self.uid()}", user="corpuseditor")
+            add(f"set the translations as the editor, with {what}", "PUT", {"translations": TRANSLATIONS}, given, sub="/translations", user="corpuseditor")
+            add(f"delete as the editor, with {what}", "DELETE", None, given, user="corpuseditor", by="java" if what == "all" else "rust")
 
     def build_filters(self):
         """Saved search criteria: JSON that Java checks and writes anew."""
@@ -1619,6 +1664,10 @@ TYPES = [
                   ("indicators", [{"id": "Crp0Nosuch1"}]), ("greyedFields", [{"dataElement": {"id": "Crp0DEl0000"}}])),
          members=("dataElements", ["(select sectionid, dataelementid as e, sort_order from sectiondataelements union all select sectionid, indicatorid, sort_order + 1000 from sectionindicators) m", "sectionid", "e", "sort_order"], "dataElements",
                   ("Crp0DEl0000", "Crp0DEl0001", "Crp0DEl0002"))),
+    Type("userRoles", "userrole", "CrpWrURo", {"authorities": ["F_CONSTANT_ADD"]},
+         {"description": "about", "authorities": ["F_CONSTANT_DELETE", "M_z"], "restrictions": ["F_x"]},
+         zero=("description", "authorities", "restrictions"), boxed=("authorities", "restrictions"),
+         invalid=(("description", "x"), ("description", "x" * 256), ("name", "Superuser"), ("authorities", ["x" * 256])), has=("sharing",)),
     Type("userGroups", "usergroup", "CrpWrUGr", {"description": "about"}, {"description": "else"}, zero=("description",),
          invalid=(("description", "x"), ("users", [{"id": "Crp0User001"}]), ("users", [{"id": "Crp0Nosuch1"}])),
          never_deleted=True, id_column="usergroupid", has=("sharing", "attributes"), inverse=("userGroups", "managedByGroups"),

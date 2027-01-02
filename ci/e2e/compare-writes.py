@@ -247,6 +247,9 @@ def seen_by_java(s, uid, made_up=None, written_by_java=True):
                              f"where s.uid = '{uid}' and e.uid = '{path.split('/')[3].split('?')[0]}'")
                 body = written_by_java or str(body) == listed
         else:
+            for role in (body, *body.get("userRoles", [])):  # sets, in an order that depends on how Java loaded them
+                for texts in ("authorities", "restrictions"):
+                    role.get(texts, []).sort()
             for template in (body, *body.get("dataSetNotificationTemplates", [])):  # a set
                 template.get("deliveryChannels", []).sort()
             for attribute in (body, *body.get("trackedEntityAttributes", [])):

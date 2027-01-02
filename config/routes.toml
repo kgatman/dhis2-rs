@@ -3663,6 +3663,30 @@ note = "ProgramStageWorkingListController#replaceTranslations"
 
 [[route]]
 methods = ["POST"]
+path = "/api/userRoles"
+backend = "rust"
+note = "UserRoleController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/userRoles/{uid}"
+backend = "rust"
+note = "UserRoleController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/userRoles/{uid}/sharing"
+backend = "rust"
+note = "UserRoleController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/userRoles/{uid}/translations"
+backend = "rust"
+note = "UserRoleController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
 path = "/api/dataSets"
 backend = "rust"
 note = "DataSetController#postJsonObject"
