@@ -3567,6 +3567,30 @@ note = "ProgramController#replaceTranslations"
 
 [[route]]
 methods = ["POST"]
+path = "/api/expressionDimensionItems"
+backend = "rust"
+note = "ExpressionDimensionItemController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/expressionDimensionItems/{uid}"
+backend = "rust"
+note = "ExpressionDimensionItemController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/expressionDimensionItems/{uid}/sharing"
+backend = "rust"
+note = "ExpressionDimensionItemController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/expressionDimensionItems/{uid}/translations"
+backend = "rust"
+note = "ExpressionDimensionItemController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
 path = "/api/dataSets"
 backend = "rust"
 note = "DataSetController#postJsonObject"
