@@ -53,6 +53,8 @@ const SUPER_MIRRORED: &[&str] = &[
 #[derive(Default)]
 pub struct SystemInfoCache {
     database: OnceCell<dhis_db::database_info::DatabaseInfo>,
+    /// `apiVersion` and `oidcProviders` of `/api/loginConfig`.
+    pub login_config: OnceCell<super::login_config_controller::OfJava>,
     public_mirror: OnceCell<serde_json::Map<String, Value>>,
     super_mirror: OnceCell<serde_json::Map<String, Value>>,
 }
@@ -114,7 +116,7 @@ async fn fetch_mirror(
     fields: &[&str],
 ) -> Option<serde_json::Map<String, Value>> {
     let java = state.java.as_ref()?;
-    let doc = java
+    let doc: Value = java
         .fetch_json(
             &format!("/api/system/info?fields={}", fields.join(",")),
             headers,

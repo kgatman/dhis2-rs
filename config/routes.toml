@@ -3017,3 +3017,10 @@ methods = ["GET", "HEAD"]
 path = "/api/userSettings/{key}"
 backend = "rust"
 note = "UserSettingsController#getUserSettingByKey"
+
+# Without a login, as in Java.
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/loginConfig"
+backend = "rust"
+note = "LoginConfigController#getConfig"

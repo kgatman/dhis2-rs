@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares reading /api/systemSettings and /api/userSettings through the gateway with Java, on the
+"""Compares reading /api/systemSettings, /api/userSettings and /api/loginConfig through the gateway with Java, on the
 stack of compare-writes.sh.
 
     compare-settings.py <java url> <gateway url> <db container> <gateway container>
@@ -27,11 +27,13 @@ def sql(q):
 sessions = {}
 
 
-def request(base, method, path, body=None, user="admin", accept=None, kind="text/plain"):
+def request(base, method, path, body=None, user="admin", accept=None, kind="text/plain", more={}):
     """In one session of Java for each user, also through the gateway: a login takes longer than
     everything else."""
     c = http.client.HTTPConnection(base.hostname, base.port, timeout=60)
-    if user in sessions:
+    if user is None:
+        h = {}
+    elif user in sessions:
         h = {"Cookie": sessions[user]}
     else:
         h = {"Authorization": "Basic " + base64.b64encode(f"{user}:{USERS[user]}".encode()).decode()}
@@ -39,12 +41,12 @@ def request(base, method, path, body=None, user="admin", accept=None, kind="text
         h["Accept"] = accept
     if body is not None:
         h["Content-Type"] = kind
-    c.request(method, path, body if body is None else body.encode(), h)
+    c.request(method, path, body if body is None else body.encode(), h | more)
     r = c.getresponse()
     text = r.read().decode()
     c.close()
     headers = [(k.lower(), v) for k, v in r.getheaders()]
-    if user not in sessions:
+    if user and user not in sessions:
         sessions[user] = next(v.split(";")[0] for k, v in headers if k == "set-cookie" and v.startswith("JSESSIONID"))
     kept = sorted(h for h in headers if h[0] not in IGNORED) + [("etag", any(k == "etag" for k, _ in headers))]
     return r.status, kept, text
@@ -69,7 +71,8 @@ def through_java(method, path, body=None, user="admin", kind="text/plain"):
 SYSTEM = {"applicationTitle": 'Né <b> "q" \\ / \t\n\u2028 😀', "keyUiLocale": "fr", "keyDbLocale": "pt_BR", "keyEmailPort": "25",
           "factorDeviation": "3.25", "keyCacheStrategy": "NO_CACHE", "keyEmailPassword": "secret", "keyAccountRecovery": "TRUE",
           "keyLastMonitoringRun": "2026-01-02T03:04:05.006", "recaptchaSite": "site", "keyFlag": "lesotho", "minPasswordLength": "10",
-          "keyApplicationFooter": "foot"}
+          "keyApplicationFooter": "foot", "keyEmailHostName": "mail.example", "keyEmailUsername": "u", "keyUseCustomLogoFront": "true",
+          "loginPageLayout": "CUSTOM", "loginPageTemplate": "<b>\u2028</b>", "keySelfRegistrationNoRecaptcha": "true"}
 RAW = {"keyEmailPort": "x", "minPasswordLength": "+9", "maxPasswordLength": " 9", "factorDeviation": "-4", "keyAccountRecovery": "yes",
        "keyUiLocale": "nolocale", "keyCacheStrategy": "no_cache", "keyLastMonitoringRun": "never", "keyFlag": "", "crpLong": "-012",
        "crpBool": "true", "crpDot": ".50", "crpTwo": "12.5", "crpText": "a b", "keyCrpPrefixed": "7"}
@@ -80,6 +83,20 @@ ACCEPT = [None, "*/*", "application/json", "text/plain", "application/json, text
 
 def cases(state):
     """(path, options); `java`: has to be Java's, `any`: may be."""
+    L = "/api/loginConfig"
+    if state.startswith("login"):
+        out = [(L + q, dict(user=user)) for user in (None, "admin", "corpuseditor")
+               for q in ("", "?locale=fr", "?locale=", "?locale=pt_BR", "?locale=xx", "?locale=en")]
+        out += [(L + "?locale=" + l, dict(user=None, any=True)) for l in ("a.b", "fr&locale=en")]
+        out += [(L, dict(user=None, accept=a, java=a in ACCEPT[3:4] + ACCEPT[6:9], any=a in (ACCEPT[5], ACCEPT[9]))) for a in ACCEPT]
+        out += [(L, dict(user=None, more={"Authorization": "Basic " + base64.b64encode(b"admin:wrong").decode()})),
+                (L, dict(user=None, more={"Authorization": "ApiToken d2pat_x"})),
+                (L, dict(user=None, more={"Cookie": "JSESSIONID=0123456789ABCDEF"})),
+                (L, dict(user=None, more={"Origin": "http://evil.example"}, java=True)),
+                (L, dict(user=None, more={"If-None-Match": "*"})), (L, dict(user=None, method="HEAD")),
+                (L, dict(user=None, method="POST", any=True)), ("/api/42/loginConfig", dict(user=None, any=True))]
+        # with these, and for everything else, nobody gets in without a login
+        return out + [(p, dict(user=None, any=True)) for p in (L + ".json", L + "/", S, U, "/api/me", "/api/dataStore")]
     if state == "unreadable":
         paths = [S, S + "?key=factorDeviation", S + "?key=crpBig", S + "/factorDeviation"]
         return [(p, dict(java=True)) for p in paths] + [(S + "/keyEmailPort", {}), (S + "?key=keyFlag", {})]
@@ -100,6 +117,7 @@ def cases(state):
             for query in ("", "?locale=fr"):
                 out.append((f"{S}/{key}{query}", dict(accept=accept, java=state != "default" and key != "recaptchaSecret")))
                 out.append((f"{S}/{key}{query}", dict(accept=accept, user="corpuseditor", java=True)))
+    out.append((L, dict(user=None, java=state != "default")))
     out.append((S, {}))
     out.append((S, dict(user="corpuseditor")))
     out.append((S, dict(accept="text/plain", java=True)))
@@ -152,10 +170,11 @@ def compare(state):
         assert status == 200 and text == request(java, "GET", U, user="corpuseditor")[2], (state, base.port, text)
     bad = by_java = 0
     for path, o in done:
-        args = dict(user=o.get("user", "admin"), accept=o.get("accept"))
-        a = request(java, "GET", path, **args)
+        args = dict(user=o.get("user", "admin"), accept=o.get("accept"), more=o.get("more", {}))
+        method = o.get("method", "GET")
+        a = request(java, method, path, **args)
         since = time.time()
-        b = request(gateway, "GET", path, **args)
+        b = request(gateway, method, path, **args)
         reasons = fallbacks(since)
         by_java += bool(reasons)
         # Tomcat's pages have the time or an address in them only with a stack trace: compared as they are
@@ -163,11 +182,14 @@ def compare(state):
         right = o.get("any") or bool(reasons) == bool(o.get("java"))
         if not (equal and right):
             bad += 1
-            print("FAIL", state, path, args, reasons or "by Rust")
+            print("FAIL", state, method, path, args, reasons or "by Rust")
             if not equal:
                 print("    java   ", a[0], a[1], repr(a[2][:400]), "\n    gateway", b[0], b[1], repr(b[2][:400]))
     print(f"{state}: {len(done) - bad} of {len(done)} equal, {len(done) - by_java} answered by Rust", flush=True)
     return bad
+
+
+REGISTRATION = "/api/configuration/selfRegistration"
 
 
 def clean():
@@ -175,6 +197,8 @@ def clean():
     # a write through Java, so that it reads all of them again
     through_java("POST", S + "/keyFlag", "x")
     through_java("DELETE", S + "/keyFlag")
+    for what in ("Role", "OrgUnit"):
+        through_java("DELETE", f"{REGISTRATION}{what}")
 
 
 assert sql("select count(*) from systemsetting") == "0", "there are system settings"
@@ -183,14 +207,20 @@ assert sql(f"select count(*) from usersetting where userinfoid={EDITOR}") == "0"
 failed = 0
 try:
     clean()
-    failed += compare("default")
+    failed += compare("default") + compare("login, default")
     for k, v in SYSTEM.items():
         through_java("POST", f"{S}/{k}", v)
     for k, l, v in (("applicationTitle", "fr", "Titre é"), ("applicationTitle", "pt_BR", "Título"), ("applicationTitle", "en", "English"), ("loginPopup", "fr", "<p>\"x\"</p>")):
         through_java("POST", f"{S}/{k}?locale={l}", v)
     for k, v in (("keyUiLocale", "pt"), ("keyDbLocale", "es_419"), ("keyStyle", "é/\"q\""), ("keyMessageEmailNotification", "true"), ("keyAnalysisDisplayProperty", "shortName")):
         through_java("POST", f"{U}/{k}", v, "corpuseditor")
+    for what, table in (("Role", "userrole"), ("OrgUnit", "organisationunit")):
+        through_java("POST", f"{REGISTRATION}{what}", sql(f"select uid from {table} order by uid limit 1"))
     failed += compare("set")
+    through_java("DELETE", S + "/recaptchaSite")
+    failed += compare("login, set")
+    through_java("DELETE", f"{REGISTRATION}OrgUnit")
+    failed += compare("login, half a registration")
     sql("delete from systemsetting; " + "; ".join(
         f"insert into systemsetting (systemsettingid, name, value) values (nextval('hibernate_sequence'), '{k}', '{v}')" for k, v in RAW.items()))
     sql(f"update usersetting set value='\\xaced0005740001' where name='keyStyle' and userinfoid={EDITOR}")
@@ -199,6 +229,8 @@ try:
     through_java("POST", S + "/keyEmailPassword", "secret")
     through_java("POST", S + "/recaptchaSite", "site")
     failed += compare("raw")
+    through_java("DELETE", S + "/recaptchaSite")
+    failed += compare("login, raw")
     for k, v in UNREADABLE.items():
         sql(f"delete from systemsetting where name='{k}'; insert into systemsetting (systemsettingid, name, value) values (nextval('hibernate_sequence'), '{k}', '{v}')")
     through_java("POST", S + "/recaptchaSite", "site2")

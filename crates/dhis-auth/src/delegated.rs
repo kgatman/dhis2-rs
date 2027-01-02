@@ -228,11 +228,11 @@ impl JavaAuthenticator {
 
     /// Reads a JSON document from Java as the requesting user, to mirror values only Java knows
     /// (e.g. its JVM details, see ADR 0005). `None` unless Java answers 200 with JSON.
-    pub async fn fetch_json(
+    pub async fn fetch_json<T: serde::de::DeserializeOwned>(
         &self,
         path_and_query: &str,
         client_headers: &HeaderMap,
-    ) -> Option<serde_json::Value> {
+    ) -> Option<T> {
         let resp = self.get(path_and_query, client_headers).await.ok()?;
         if resp.status() != StatusCode::OK {
             return None;
@@ -327,7 +327,7 @@ impl JavaAuthenticator {
     /// (from the database: call it only right after the session was authenticated, when it
     /// equals the session's own snapshot, see `crate::sessions`).
     pub async fn fetch_identity(&self, headers: &HeaderMap) -> Option<Identity> {
-        let me = self
+        let me: serde_json::Value = self
             .fetch_json("/api/me?fields=id,username,userGroups%5Bid%5D", headers)
             .await?;
         let uid = me.get("id")?.as_str()?.to_string();
@@ -356,7 +356,7 @@ impl JavaAuthenticator {
         set_cookies: &[HeaderValue],
     ) -> Option<Impersonation> {
         let headers = follow_up_headers(client_headers, set_cookies)?;
-        let me = self
+        let me: serde_json::Value = self
             .fetch_json("/api/me?fields=impersonation,canImpersonate", &headers)
             .await?;
         let me = me.as_object()?;

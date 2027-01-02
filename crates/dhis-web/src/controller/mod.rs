@@ -2,6 +2,7 @@
 
 pub mod datastore_controller;
 pub mod datastore_query;
+pub mod login_config_controller;
 pub mod me_controller;
 pub mod metadata_controller;
 pub mod metadata_object;
