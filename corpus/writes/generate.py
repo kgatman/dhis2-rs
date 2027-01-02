@@ -15,6 +15,15 @@ def put(path, value):
     return {"op": "replace", "path": "/" + path, "value": value}
 
 
+def without_repetition(v):
+    """Lists of references with each only once."""
+    if isinstance(v, dict):
+        return {k: without_repetition(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [without_repetition(x) for i, x in enumerate(v) if x not in v[:i]]
+    return v
+
+
 class Type:
     """`values` and `others`: two different settings of the type's own properties. `invalid`: values
     Java refuses or reads in a way Rust does not reproduce. `has`: of sharing, attributes, shortName."""
@@ -48,6 +57,9 @@ class Type:
         # one object for each level
         level = {"level": 100 + len(self.scenarios)} if self.name == "organisationUnitLevels" else {}
         short = level | ({"shortName": f"Short {n}"} if "shortName" in self.has else {})
+        if self.name == "documents":  # which have to have one, a unique date
+            day = f"{2000 + len(self.scenarios) // 28}-01-{len(self.scenarios) % 28 + 1:02d}"
+            short = {"attributeValues": [{"value": day, "attribute": {"id": "Crp0Attr005"}}]}
         return {"name": f"Write {n}"} | short | self.values
 
     def add(self, name, method, body=None, given=None, sub="", by="rust", **more):
@@ -58,6 +70,8 @@ class Type:
             s["given"] = {k: v for k, v in (self.base() | (given or {})).items() if v != "-"}
         s["path"] = more.pop("path", f"/api/{self.name}" + ("" if creates else "/" + uid + sub))
         if creates:
+            if self.name == "documents" and (body or {}).get("attributeValues") == []:
+                del body["attributeValues"]
             body = {"id": uid} | self.base() | (body or {})
         elif method == "PUT" and not sub:
             body = self.base() | (body or {})
@@ -86,6 +100,12 @@ class Type:
                 kind, other = self.inverse
                 s["inverse"] = [f"{kind}/{e}?fields=id,{other}[id]" for e in elements] + [
                     f"{kind}?filter={other}.id:eq:{uid}&fields=id&order=id:asc"]
+        if self.name == "dataApprovalWorkflows" and "twice" not in name:  # there are two levels only
+            if name == "patch: append a member":
+                s["by"] = "java"
+            for part in ("body", "given"):
+                if part in s:
+                    s[part] = without_repetition(s[part])
         # which SQL views cannot have
         if self.name == "sqlViews" and ("translations" in name or "create with everything" in name or sub == "/translations"):
             s["by"] = "java"
@@ -237,6 +257,11 @@ class Type:
                             ("no value type", self.others | {"valueType": None})):
                 add(f"create, {what}", "POST", v, by="java")
             add("create with references it does not need", "POST", attribute | {"dataElement": {"id": "Crp0DEl0000"}}, by="java")
+        if self.name == "documents":
+            value = lambda v: {"attributeValues": [{"value": v, "attribute": {"id": "Crp0Attr005"}}]}
+            add("create with a unique value that exists", "POST", value("2024-01-02"), by="java")
+            add("replace, another unique value", "PUT", value("1999-01-02"))
+            add("create without its mandatory attribute", "POST", {"attributeValues": "-"}, by="java")
         if self.name == "sqlViews":
             for p in ("type", "cacheStrategy"):
                 add(f"create without {p}", "POST", {p: "-"})
@@ -692,8 +717,8 @@ class Type:
         if self.name == "indicatorGroups":
             add("create with several attribute values", "POST",
                 of(Crp0Attr093="true", **{a: "text"}, Crp0Attr092="12"))
-            add("create with a unique attribute value", "POST", of(Crp0Attr091="only one"), by="java")
-            add("create with a date", "POST", of(Crp0Attr094="2020-02-03"), by="java")
+            add("create with a unique attribute value", "POST", of(Crp0Attr091="only one"))
+            add("create with a date", "POST", of(Crp0Attr094="2020-02-03"))
             for uid, value in (("092", "0"), ("092", "01"), ("092", "+1"), ("092", "3000000000"), ("093", "True")):
                 add(f"create with {value} for attribute {uid}", "POST", of(**{f"Crp0Attr{uid}": value}), by="java")
 
@@ -888,6 +913,17 @@ TYPES = [
          invalid=(("programRuleVariableSourceType", "NOSUCH"), ("programRuleVariableSourceType", None), ("program", None),
                   ("program", {"id": "Crp0Nosuch1"}), ("dataElement", None), ("dataElement", {"id": "Crp0Nosuch1"}),
                   ("name", "this or that"), ("name", "corpus_var_1"), ("useCodeForOptionSet", "x"))),
+    Type("dataApprovalWorkflows", "dataapprovalworkflow", "CrpWrDAW",
+         {"periodType": "Monthly", "categoryCombo": {"id": "Crp0CCmb001"}}, {"periodType": "Weekly", "categoryCombo": {"id": "Crp0CCmb002"}},
+         invalid=(("periodType", None), ("periodType", "Nosuch"), ("categoryCombo", {"id": "Crp0Nosuch1"})),
+         never_deleted=True, has=("sharing",), id_column="workflowid",
+         members=("dataApprovalLevels", ["dataapprovalworkflowlevels", "workflowid", "dataapprovallevelid"], "levels",
+                  ("Crp0DALv001", "Crp0DALv002", "Crp0DALv002"))),
+    Type("documents", "document", "CrpWrDoc", {"url": "https://example.org/a?b=1", "external": True},
+         {"url": "http://x", "attachment": True, "contentType": "text/html"}, zero=("attachment", "contentType"), boxed=("attachment",),
+         never_deleted=True, has=("sharing", "attributes"),
+         invalid=(("url", None), ("url", "ftp://x/y"), ("url", "https://x/ y"), ("url", "https://x/y."), ("url", "https://"), ("external", False),
+                  ("external", None), ("external", "x"))),
     Type("sqlViews", "sqlview", "CrpWrSQL", {"sqlQuery": "select 1", "type": "QUERY", "cacheStrategy": "NO_CACHE"},
          {"sqlQuery": "select uid\nfrom constant", "type": "MATERIALIZED_VIEW", "cacheStrategy": "CACHE_1_HOUR", "description": "about"},
          zero=("description",), never_deleted=True, attribute="Crp0Attr088", has=("sharing", "attributes"),

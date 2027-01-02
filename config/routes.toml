@@ -3884,3 +3884,63 @@ methods = ["PUT"]
 path = "/api/programRuleVariables/{uid}/sharing"
 backend = "rust"
 note = "ProgramRuleVariableController#setSharing"
+
+[[route]]
+methods = ["POST"]
+path = "/api/dataApprovalWorkflows"
+backend = "rust"
+note = "DataApprovalWorkflowController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/dataApprovalWorkflows/{uid}"
+backend = "rust"
+note = "DataApprovalWorkflowController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataApprovalWorkflows/{uid}/sharing"
+backend = "rust"
+note = "DataApprovalWorkflowController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataApprovalWorkflows/{uid}/translations"
+backend = "rust"
+note = "DataApprovalWorkflowController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/documents"
+backend = "rust"
+note = "DocumentController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/documents/{uid}"
+backend = "rust"
+note = "DocumentController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/documents/{uid}/sharing"
+backend = "rust"
+note = "DocumentController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/documents/{uid}/translations"
+backend = "rust"
+note = "DocumentController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/dataApprovalWorkflows/{uid}/{property}"
+backend = "rust"
+note = "DataApprovalWorkflowController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataApprovalWorkflows/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "DataApprovalWorkflowController#addCollectionItem, #deleteCollectionItem"
