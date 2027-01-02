@@ -99,6 +99,8 @@ if docker logs "$gw" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'WARN|ERROR' | g
   echo "Rust queries failed" >&2; status=1
 fi
 while read -r route; do
+  # PART=other of compare-writes.sh asks for these, and checks that Rust answers
+  grep -qxF "$route" "$repo/ci/e2e/routes-of-other.txt" && continue
   grep -F "GET $route rust=" <<< "$summary" | grep -qvF ' rust=0 ' \
     || { echo "Rust answered nothing on $route" >&2; status=1; }
 # (routes for writing have ci/e2e/compare-writes.sh)
