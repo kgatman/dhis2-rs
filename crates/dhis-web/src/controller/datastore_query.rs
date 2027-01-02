@@ -505,8 +505,8 @@ impl DatastoreQuery {
         Ok((sql, args))
     }
 
-    /// The answer. `from` is the `from` and the first condition, with the owner as its first
-    /// parameter, if there is one, and the namespace as the next.
+    /// The answer. `from` is the `from` and the first condition, with the owner and the namespace as its
+    /// two parameters.
     pub(super) async fn answer(
         &self,
         connection: &mut PgConnection,
@@ -515,12 +515,9 @@ impl DatastoreQuery {
         owner: Option<i64>,
         namespace: &str,
     ) -> Result<String, NotPorted> {
-        let (sql, args) = self.sql(table, from, if owner.is_some() { 3 } else { 2 })?;
+        let (sql, args) = self.sql(table, from, 3)?;
         let mut query = sqlx::query(AssertSqlSafe(sql)).persistent(false);
-        if let Some(owner) = owner {
-            query = query.bind(owner);
-        }
-        query = query.bind(namespace);
+        query = query.bind(owner).bind(namespace);
         for arg in args {
             query = match arg {
                 Arg::Text(v) => query.bind(v),

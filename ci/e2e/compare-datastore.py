@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares /api/userDataStore through the gateway with Java, on the stack of compare-writes.sh.
+"""Compares /api/userDataStore and /api/dataStore through the gateway with Java, on the stack of compare-writes.sh.
 
     compare-datastore.py <java url> <gateway url> <db container> <gateway container> [<text>]
 
@@ -17,7 +17,9 @@ from urllib.parse import quote, urlsplit
 
 java, gateway = urlsplit(sys.argv[1]), urlsplit(sys.argv[2])
 db, gateway_container = sys.argv[3], sys.argv[4]
-NS, ROOT = "crpuds", "/api/userDataStore"
+NS = "crpuds"
+STORES = {"/api/userDataStore": ("userkeyjsonvalue", "userkey"), "/api/dataStore": ("keyjsonvalue", "namespacekey")}
+ROOT, (TABLE, KEY) = next(iter(STORES.items()))
 USERS = {"admin": "district", "corpuseditor": "Corpus123!"}
 IGNORED = {"date", "set-cookie", "transfer-encoding", "connection", "keep-alive", "x-request-id"}
 START = {"obj": '{"b": 1, "a": [1, 2.50, 1e2], "z": "é\\u00e9<"}', "list": "[1, 2]", "nul": "null", "num": "5",
@@ -92,6 +94,16 @@ for m in ("GET", "HEAD"):
 case("GET", "", user="corpuseditor")
 case("GET", N, user="corpuseditor")
 case("GET", N + "/obj", user="corpuseditor")
+case("GET", N + "?lastUpdated=")
+case("GET", N + "/keys?lastUpdated=2020-01-01", by="java", only="/api/dataStore")
+case("GET", N + "?lastUpdated=2020-01-01", by="java", only="/api/dataStore")
+case("GET", N + "?lastUpdated=2020-01-01", only="/api/userDataStore")
+case("GET", "/protections", by="java", only="/api/dataStore")
+case("GET", "/protections?namespace=capture", by="java", only="/api/dataStore")
+for namespace in ("METADATASTORE", "capture", "sms-config", "DHIS2_MAPS_APP_CORE"):  # protected
+    for m in ("GET", "DELETE"):
+        case(m, f"/{namespace}/crpnone", only="/api/dataStore")
+        case(m, f"/{namespace}/crpnone", by="java", only="/api/dataStore", user="corpuseditor")
 case("GET", N + "?username=admin", by="java", user="corpuseditor")
 case("GET", N + "/obj?username=crpnobody", by="java")
 case("GET", N + "/obj", by="java", headers={"Accept": "application/xml"})
@@ -149,22 +161,34 @@ def unordered(text):
     return text
 
 
+def shared():
+    return ROOT == "/api/dataStore"
+
+
+def answered_by(c):
+    """Of the shared data store, only superusers' requests are Rust's; it has no `username`."""
+    if shared() and c.get("user", "admin") != "admin":
+        return "java"
+    return "rust" if shared() and "username=crpnobody" in c["path"] else c["by"]
+
+
 def views():
     """What Java says about everything there, which also makes it remember it."""
-    keys = sql(f"select distinct namespace || '/' || userkey from userkeyjsonvalue where namespace like '{NS}%' order by 1").splitlines()
+    keys = sql(f"select distinct namespace || '/' || {KEY} from {TABLE} where namespace like '{NS}%' order by 1").splitlines()
     paths = ["", N, *(f"{N}/{k}" for k in [*START, "new", "none"])]
     answers = [(u, p, *prepare("GET", p, user=u)) for u in USERS for p in paths]
     return [(u, p, status, unordered(text)) for u, p, status, text in answers] + keys
 
 
 def run(c, base):
-    sql(f"delete from userkeyjsonvalue where namespace like '{NS}%'")
+    sql(f"delete from {TABLE} where namespace like '{NS}%'")
     for key, value in START.items():
         assert prepare("POST", f"{N}/{key}", value)[0] == 201, key
-    assert prepare("POST", f"{N}/obj", '"of the editor"', "corpuseditor")[0] == 201
+    if not shared():
+        assert prepare("POST", f"{N}/obj", '"of the editor"', "corpuseditor")[0] == 201
     # With old statistics PostgreSQL reads the table or its index, which differs from connection to
     # connection: Java alone then lists the same keys in two orders.
-    sql("analyze userkeyjsonvalue")
+    sql(f"analyze {TABLE}")
     views()
     started = time.time()
     ask = lambda to: request(to, c["method"], c["path"], c["body"], c.get("user", "admin"), c.get("headers", {}))
@@ -174,9 +198,9 @@ def run(c, base):
         headers = [h for h in headers if h[0] != "etag"]
     answer = status, headers, unordered(text), at_once
     reasons = fallbacks(started) if base is gateway else []
-    rows = sql("select jsonb_pretty(jsonb_agg(to_jsonb(t) - 'userkeyjsonvalueid' - 'uid' - 'created' - 'lastupdated' - 'encrypted_value' || jsonb_build_object("
+    rows = sql("select jsonb_pretty(jsonb_agg(to_jsonb(t) - '" + TABLE + "id' - 'uid' - 'created' - 'lastupdated' - 'encrypted_value' || jsonb_build_object("
                "'text', jbvalue::text, 'has encrypted value', encrypted_value is not null, 'same time', created = lastupdated, 'uid', length(uid), 'recent', now() at time zone 'utc' - created < '1 minute') "
-               f"order by userid, userkey)) from userkeyjsonvalue t where namespace like '{NS}%'")
+               f"order by userid, {KEY})) from {TABLE} t where namespace like '{NS}%'")
     return {"answer": answer, "rows": json.loads(rows) if rows else None, "java": views()}, reasons
 
 
@@ -246,7 +270,7 @@ def compare_queries():
     """Java has to be asked only for what it refuses. That is counted for all at once: they run side by side."""
     for key, value in ENTRIES.items():
         assert prepare("POST", f"/{Q}/{key}", value)[0] in (201, 409), key
-    sql("analyze userkeyjsonvalue")
+    sql(f"analyze {TABLE}")
     raws = list(dict.fromkeys(
         "&".join(f"{k}={quote(v, safe='')}" for k, v in ({"fields": ".,n"} | q).items()) for q in queries()))
     raws += ["fields=n&fields=s", "fields=n&filter=n:eq:1&filter=s:eq:Abc", "fields=n&order=n&order=s", "fields=n&page=1&page=2", "fields=n&page=2&page=1&pageSize=2&pageSize=x", "fields=n&page=x&page=1",
@@ -269,24 +293,25 @@ def compare_queries():
         bad += 1
         print("    reasons", collections.Counter(reasons))
         print(f"FAIL Java refuses {refused} queries, but has been asked for {len(reasons)}:", *sent_on(accepted), sep="\n    ")
-    sql(f"delete from userkeyjsonvalue where namespace = '{Q}'")
+    sql(f"delete from {TABLE} where namespace = '{Q}'")
     print(f"queries: {len(raws) - bad} of {len(raws)} equal, {len(raws) - refused} of them answered by Rust")
     return bad
 
 
 failed = 0
 only = sys.argv[5] if len(sys.argv) > 5 else ""
-chosen = [c for c in CASES if only in f"{c['method']} {c['path']}"]
-for c in chosen:
-    (a, _), (b, reasons) = run(c, java), run(c, gateway)
-    title = f"{c['method']} {c['path'][:80]} {(c['body'] or '')[:40]!r} {c.get('user', '')}"
-    wrong_server = bool(reasons) != (c["by"] == "java")
-    ok = a == b and not wrong_server
-    failed += not ok
-    print("PASS" if ok else "FAIL", title, reasons or "", flush=True)
-    if a != b:
-        text = [json.dumps(x, indent=1, ensure_ascii=False).splitlines() for x in (a, b)]
-        print("\n".join("    " + line for line in list(difflib.unified_diff(*text, "java", "gateway", "", "", 1))[:30]))
-sql(f"delete from userkeyjsonvalue where namespace like '{NS}%'")
-print(f"data store: {len(chosen) - failed} of {len(chosen)} equal")
-sys.exit(bool(failed + compare_queries()))
+for ROOT, (TABLE, KEY) in STORES.items():
+    chosen = [c for c in CASES if only in f"{c['method']} {c['path']}" and c.get("only", ROOT) == ROOT]
+    bad = 0
+    for c in chosen:
+        (a, _), (b, reasons) = run(c, java), run(c, gateway)
+        ok = a == b and bool(reasons) == (answered_by(c) == "java")
+        bad += not ok
+        print("PASS" if ok else "FAIL", ROOT, c["method"], c["path"][:80], repr((c["body"] or "")[:40]), c.get("user", ""), reasons or "", flush=True)
+        if a != b:
+            text = [json.dumps(x, indent=1, ensure_ascii=False).splitlines() for x in (a, b)]
+            print("\n".join("    " + line for line in list(difflib.unified_diff(*text, "java", "gateway", "", "", 1))[:30]))
+    sql(f"delete from {TABLE} where namespace like '{NS}%'")
+    print(f"{ROOT}: {len(chosen) - bad} of {len(chosen)} equal")
+    failed += bad + compare_queries()
+sys.exit(bool(failed))
