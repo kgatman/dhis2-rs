@@ -6,6 +6,7 @@
 #
 # Same environment variables as compare-java.sh, and E2E_SUBNET (e.g. 10.231.79): the first three
 # numbers of the stack's network, where the default one is taken. Its own compose project.
+# PART="writes 1/3" compares a third of the writes only, PART=other all but the writes.
 # KEEP_STACK=1 leaves everything running, and prints how to compare again and how to clean up.
 set -euo pipefail
 
@@ -91,8 +92,10 @@ if [[ -n "${KEEP_STACK:-}" ]]; then
   echo "clean up: docker rm -f $gw; docker compose -p $project down --volumes; rm -rf $config"
 fi
 python3 "$repo/ci/e2e/compare-writes.py" "$java" "$gateway" "$db" "$gw" "$config/logs/dhis-audit.log" | tee "$logs/compare-writes.log"
-python3 "$repo/ci/e2e/compare-datastore.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-datastore.log"
-python3 "$repo/ci/e2e/compare-settings.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-settings.log"
-python3 "$repo/ci/e2e/compare-http.py" "$java" "$gateway" | tee "$logs/compare-http.log"
-python3 "$repo/ci/e2e/compare-tracker.py" "$java" "$gateway" "$gw" | tee "$logs/compare-tracker.log"
-python3 "$repo/ci/e2e/compare-analytics.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-analytics.log"
+if [[ "${PART:-}" != writes* ]]; then
+  python3 "$repo/ci/e2e/compare-datastore.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-datastore.log"
+  python3 "$repo/ci/e2e/compare-settings.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-settings.log"
+  python3 "$repo/ci/e2e/compare-http.py" "$java" "$gateway" | tee "$logs/compare-http.log"
+  python3 "$repo/ci/e2e/compare-tracker.py" "$java" "$gateway" "$gw" | tee "$logs/compare-tracker.log"
+  python3 "$repo/ci/e2e/compare-analytics.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-analytics.log"
+fi

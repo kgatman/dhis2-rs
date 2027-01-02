@@ -7,6 +7,7 @@ removed at the end.
 
 A case can name why it may be left to Java. Any other request Rust has to answer itself. The
 order of rows, and of names in an object, is that of hash tables: it is counted, not required.
+Nor is that of the members of the answer, which Java changes when it starts.
 """
 import base64, http.client, itertools, json, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -173,11 +174,10 @@ def read(text):
     except (ValueError, KeyError, TypeError):
         return text, None, None
     names = list(metadata.get("items", ()))
-    shape = list(answer)
     rows_sorted = sorted(rows)
     if "dimensions" in metadata:
         metadata["dimensions"]["co"] = sorted(metadata["dimensions"]["co"])
-    return (shape, {**answer, "rows": rows_sorted}), names, rows
+    return {**answer, "rows": rows_sorted}, names, rows
 
 
 def fallbacks(since):
@@ -214,7 +214,7 @@ def judge(case, answers, left=()):
         print("FAIL", user, query, left and f"left to Java: {left}")
         if bad <= 12:
             for name, x, parts in (("java", a, said), ("gateway", b, answered)):
-                print(f"  {name:8}", x[0], x[2][:1500] if isinstance(parts, str) else json.dumps({k: v for k, v in parts[1].items() if k != "headers"}, ensure_ascii=False)[:1500])
+                print(f"  {name:8}", x[0], x[2][:1500] if isinstance(parts, str) else json.dumps({k: v for k, v in parts.items() if k != "headers"}, ensure_ascii=False)[:1500])
 
 
 def compare(user, query, may_be_java):

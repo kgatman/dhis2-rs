@@ -12,9 +12,12 @@ _Read this first at the start of every session; update it at the end._
   Slices 6–7 (`GET /api/{type}/{uid}` and the remaining `GET /api/{type}` lists for 15 types)
   are routed to Rust as well. All of them are `rust`.
 - **CI:** GitHub `kgatman/dhis2-rs`. `ci` and `e2e-through-gateway` run on pull requests and
-  `main`. After the e2e suite, `ci/e2e/compare-java.sh` replays the phase-2 corpus and the
+  `main`. Beside the e2e suite, `ci/e2e/compare-java.sh` replays the phase-2 corpus and the
   session-switching steps against Java, and fails when a route in `config/routes.toml` got no
-  answer from Rust: a green e2e suite alone does not show that Rust was used.
+  answer from Rust: a green e2e suite alone does not show that Rust was used. `compare-writes.sh`
+  does the writes, in three parts, and everything newer. Six jobs at the same time, each with its own server.
+  Java orders the members of its JSON objects differently from one start to the next, so a comparison must not
+  require their order.
 
 ## Ledger
 
