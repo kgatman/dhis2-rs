@@ -105,10 +105,11 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .only_empty(&["fieldMask", "valueTypeOptions", "aggregationLevels"])
     .style_not_audited()
     .never_deleted(),
-    WriteType::new("dataEntryForm", &["format"], &["code", "attributeValues"]).never_deleted(),
+    WriteType::new("dataEntryForm", &["format"], &["code", "attributeValues"])
+        .deleted_with_members(),
     WriteType::new(REPORT, &[], &["code"])
         .text_if_absent(&[("cacheStrategy", "RESPECT_SYSTEM_SETTING")])
-        .never_deleted(),
+        .deleted_with_members(),
     WriteType::new(PROGRAM_RULE, &[], &["code", "attributeValues"])
         .references_loaded()
         .never_deleted(),
@@ -174,7 +175,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
     )
     .text_if_absent(&[("featureType", "NONE")])
     .number_if_absent(&[("minAttributesRequiredToSearch", 1)])
-    .never_deleted(),
+    .deleted_with_members(),
     WriteType::new(
         RELATIONSHIP_TYPE,
         &["bidirectional", "referral"],
@@ -184,7 +185,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(DATA_SET_NOTIFICATION, &[], &["code"])
         .text_if_absent(&[("sendStrategy", "SINGLE_NOTIFICATION")])
         .number_if_absent(&[("relativeScheduledDays", 0)])
-        .never_deleted(),
+        .deleted_with_members(),
     WriteType::new(ORGANISATION_UNIT, &[], &["code", "attributeValues"])
         .only_empty(&["image"])
         .references_loaded()
@@ -192,7 +193,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(PROGRAM_RULE_ACTION, &[], &["code", "attributeValues"])
         .text_if_absent(&[(EVALUATION_TIME, "ALWAYS")])
         .references_loaded()
-        .never_deleted(),
+        .deleted_with_members(),
     WriteType::new(
         PROGRAM_RULE_VARIABLE,
         &["useCodeForOptionSet"],
@@ -200,13 +201,13 @@ pub const WRITE_TYPES: &[WriteType] = &[
     )
     .text_if_absent(&[("valueType", "TEXT")])
     .references_loaded()
-    .never_deleted(),
+    .deleted_with_members(),
     WriteType::new(DATA_APPROVAL_WORKFLOW, &[], &[])
         .owner_replaced()
         .never_deleted(),
     WriteType::new(DOCUMENT, &["external"], &["code", "attributeValues"])
         .false_if_absent(&["attachment"])
-        .never_deleted(),
+        .deleted_with_members(),
     WriteType::new(SQL_VIEW, &[], &["code", "attributeValues"])
         .text_if_absent(&[
             ("type", "VIEW"),
@@ -2991,6 +2992,8 @@ struct ObjectState {
     boundaries: Vec<String>,
     /// Of the collections, Java has loaded the members only.
     only_members: bool,
+    /// It is deleted: Java has not loaded its delivery channels, and names its constants.
+    deleted: bool,
     /// How many organisation unit levels, loaded with the members too.
     levels: usize,
     /// When only the sharing changes, Java has the period type's id to show.
@@ -3064,7 +3067,10 @@ impl ObjectState {
             let levels = vec!["{}"; self.levels].join(",");
             data.insert(LEVELS.into(), format!("[{levels}]"));
         }
-        if self.members.is_some() && target.schema.singular == DATA_SET_NOTIFICATION {
+        if self.members.is_some()
+            && target.schema.singular == DATA_SET_NOTIFICATION
+            && !self.deleted
+        {
             let channels = vec!["{}"; self.levels].join(",");
             data.insert(CHANNELS.into(), format!("[{channels}]"));
         }
@@ -3102,7 +3108,7 @@ impl ObjectState {
                 Some(Stored::Json(_)) if target.write_type.style_not_audited => continue,
                 // the serializer of the audits knows no property of a constant
                 Some(Stored::Json(Value::Array(v)))
-                    if matches!(f.kind, Column::Constants | Column::Operators) =>
+                    if matches!(f.kind, Column::Constants | Column::Operators) && !self.deleted =>
                 {
                     format!("[{}]", vec!["{}"; v.len()].join(","))
                 }
@@ -4216,6 +4222,7 @@ impl Writer<'_> {
         if self.audited {
             let state = ObjectState {
                 only_members: false,
+                deleted: false,
                 values: payload.values.clone(),
                 sharing: sharing.clone(),
                 translations: Vec::new(),
@@ -4386,6 +4393,7 @@ impl Writer<'_> {
             let mut before = self.state(persisted).await?;
             let after = ObjectState {
                 only_members: false,
+                deleted: false,
                 values: payload.values.clone(),
                 sharing: sharing.clone(),
                 translations: payload.translations.clone(),
@@ -5430,11 +5438,49 @@ impl Writer<'_> {
             // set on the object before it goes
             let user = Some(self.user.uid.to_string());
             let other_user = state.last_updated_by != user;
-            state.last_updated_by = user;
-            if other_user && self.target.collection.is_some() {
+            state.deleted = true;
+            // but not before `DocumentService` has deleted a document
+            if self.target.schema.singular != DOCUMENT {
+                state.last_updated_by = user;
+            }
+            let has_list = self.target.collection.is_some()
+                || self.target.schema.singular == TRACKED_ENTITY_TYPE;
+            if other_user && has_list {
                 self.audit(AuditType::Update, state.clone());
             }
             self.audit(AuditType::Delete, state);
+        }
+        // the parts go with it
+        let parts = match self.target.schema.singular.as_str() {
+            TRACKED_ENTITY_TYPE => {
+                "delete from trackedentitytypeattribute where trackedentitytypeid = $1 \
+                 returning trackedentitytypeattributeid"
+            }
+            DATA_SET_NOTIFICATION => {
+                "delete from datasetnotificationtemplate_deliverychannel \
+                 where datasetnotificationtemplateid = $1 returning datasetnotificationtemplateid"
+            }
+            _ => "",
+        };
+        if !parts.is_empty() {
+            let gone: Vec<i64> = sqlx::query_scalar(parts)
+                .bind(persisted.id)
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            if self.target.schema.singular == TRACKED_ENTITY_TYPE {
+                (self.boundaries).extend(gone.into_iter().map(|id| (Change::Delete, id)));
+            }
+        }
+        if self.target.schema.singular == PROGRAM_RULE_ACTION {
+            let rule: Option<i64> = sqlx::query_scalar(
+                "select programruleid from programruleaction where programruleactionid = $1",
+            )
+            .bind(persisted.id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            self.programs.extend(rule);
         }
         self.note_parent(persisted.id).await?;
         self.record_deletion(persisted.id).await?;
@@ -5613,6 +5659,7 @@ impl Writer<'_> {
         let boundaries = stored.part_uids();
         Ok(ObjectState {
             only_members: false,
+            deleted: false,
             boundaries,
             levels: stored.levels.len() + stored.channels.len(),
             period_type: None,

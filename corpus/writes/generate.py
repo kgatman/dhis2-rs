@@ -259,7 +259,8 @@ class Type:
         deletes = "java" if self.never_deleted else "rust"
         add("delete", "DELETE", None, code(), warm=True, by=deletes)
         add("delete as another user", "DELETE", user="corpussuper", by=deletes)
-        add("delete as corpusbasic", "DELETE", user="corpusbasic", by="java")
+        # a form has neither a sharing nor an authority for its deletion
+        add("delete as corpusbasic", "DELETE", user="corpusbasic", by="rust" if self.name == "dataEntryForms" else "java")
         if self.members:
             self.build_members()
         if self.attribute:
@@ -288,6 +289,8 @@ class Type:
             add("replace, no channels", "PUT", {}, channels)
             add("replace, first channels", "PUT", channels, {})
             add("set the translations, with channels", "PUT", {"translations": TRANSLATIONS}, channels, sub="/translations")
+            add("delete with channels", "DELETE", None, channels, warm=True)
+            add("delete with channels as another user", "DELETE", None, channels, user="corpussuper")
             add("create with a channel twice", "POST", {"deliveryChannels": ["SMS", "SMS"]})
             add("create with channels null", "POST", {"deliveryChannels": None}, by="java")
         if self.name == "relationshipTypes":
@@ -333,6 +336,7 @@ class Type:
                 add(f"create {kind} with {', '.join(v.values()) or 'nothing'}", "POST", of(kind, **v) | {"content": "-"}, by="java")
             rules = {"warm": True, "sets": ["programRuleActions"],
                      "inverse": [f"programRules/{u}?fields=id,programRuleActions[id]" for u in ("Crp0PRul001", "Crp0PRul002")]}
+            add("delete, seen from its rule", "DELETE", **rules)
             other = {"programRule": {"id": "Crp0PRul001"}}
             rules["by turns"] = "program rules"
             add("create, the rule's list", "POST", **rules)
@@ -371,6 +375,7 @@ class Type:
             add("patch a name", "PATCH", [put("name", f"Patched {self.uid()}")], stage, warm=True)
             # both programs' lists, which Java has read before
             programs = {"warm": True, "inverse": [f"programs/{p}?fields=id,programRuleVariables[id,name]" for p in ("Crp0Prog010", "Crp0Prog001")]}
+            add("delete, seen from its program", "DELETE", **programs)
             add("create, the program's list", "POST", **programs)
             add("patch the name, the program's list", "PATCH", [put("name", f"Patched {self.uid()}")], **programs)
             add("replace, another program", "PUT", {"program": {"id": "Crp0Prog001"}}, **programs)
@@ -600,7 +605,8 @@ class Type:
         add("set the translations, with attributes", "PUT", {"translations": TRANSLATIONS}, few, sub="/translations")
         add("access control, with attributes", "POST", {"object": {"publicAccess": "r-------"}}, few,
             path=f"/api/sharing?type=trackedEntityType&id={self.uid()}")
-        add("delete with attributes", "DELETE", None, few, by="java")
+        add("delete with attributes", "DELETE", None, few, warm=True)
+        add("delete with attributes as another user", "DELETE", None, few, user="corpussuper")
 
     def build_relationship_types(self):
         """Java writes both constraints anew with each update."""
@@ -1082,7 +1088,7 @@ TYPES = [
                   ("Crp0Ind0000", "Crp0Ind0001", "Crp0Ind0002"))),
     Type("dataEntryForms", "dataentryform", "CrpWrDEF", {"htmlCode": "<b>a</b>", "style": "COMPACT"},
          {"htmlCode": "<p title=\"é\">\n</p>", "style": "NONE", "format": 2}, zero=("style", "format", "htmlCode"),
-         invalid=(("style", "NOSUCH"), ("format", "x")), never_deleted=True, free=True),
+         invalid=(("style", "NOSUCH"), ("format", "x")), free=True),
     Type("programIndicators", "programindicator", "CrpWrPrI",
          {"program": {"id": "Crp0Prog001"}, "expression": "V{event_count}", "analyticsType": "EVENT", "aggregationType": "COUNT"},
          {"expression": "#{nosuch", "filter": "V{event_count} > 0", "analyticsType": "ENROLLMENT", "aggregationType": "AVERAGE",
@@ -1125,7 +1131,7 @@ TYPES = [
           "reportParams": {"reportingPeriod": True, "organisationUnit": False}, "relativePeriods": {"thisYear": True, "last3Months": True}},
          {"designContent": "<i>b</i>", "cacheStrategy": "CACHE_1_HOUR", "visualization": {"id": "Crp0Visu001"},
           "reportParams": {"organisationUnit": True}, "relativePeriods": {"last12Months": True, "thisDay": False}},
-         zero=("cacheStrategy", "designContent", "reportParams", "relativePeriods"), never_deleted=True, has=("sharing",),
+         zero=("cacheStrategy", "designContent", "reportParams", "relativePeriods"), has=("sharing",),
          invalid=(("type", "NOSUCH"), ("type", "JASPER_JDBC"), ("type", "-"), ("visualization", {"id": "Crp0Nosuch1"}),
                   ("relativePeriods", {"nosuch": True}), ("reportParams", {"parentOrganisationUnit": True}))),
     Type("organisationUnits", "organisationunit", "CrpWrOrU",
@@ -1139,7 +1145,7 @@ TYPES = [
          {"programRule": {"id": "Crp0PRul002"}, "programRuleActionType": "SHOWWARNING", "content": "Careful"},
          {"programRuleActionType": "HIDEFIELD", "dataElement": {"id": "Crp0DEl0000"}, "data": "1 + 1", "location": "feedback", "priority": 2,
           "programRuleActionEvaluationTime": "ON_COMPLETE", "programRuleActionEvaluationEnvironments": ["WEB"], "legendSet": {"id": "Crp0LSet001"}},
-         zero=("content", "programRuleActionEvaluationTime", "programRuleActionEvaluationEnvironments"), boxed=("programRuleActionEvaluationTime", "programRuleActionEvaluationEnvironments"), never_deleted=True,
+         zero=("content", "programRuleActionEvaluationTime", "programRuleActionEvaluationEnvironments"), boxed=("programRuleActionEvaluationTime", "programRuleActionEvaluationEnvironments"),
          invalid=(("programRule", None), ("programRule", {"id": "Crp0Nosuch1"}), ("programRuleActionType", None), ("programRuleActionType", "NOSUCH"),
                   ("programRuleActionType", "HIDEFIELD"), ("programRuleActionType", "HIDESECTION"), ("programRuleActionType", "SENDMESSAGE"),
                   ("programRuleActionEvaluationEnvironments", ["web"]), ("programRuleActionEvaluationTime", "NEVER"), ("dataElement", {"id": "Crp0Nosuch1"}))),
@@ -1173,14 +1179,14 @@ TYPES = [
          {"description": "about", "formName": "form", "trackedEntityTypesLabel": "many", "featureType": "POINT", "minAttributesRequiredToSearch": 3,
           "maxTeiCountToReturn": 4, "allowAuditLog": True, "enableChangeLog": True, "style": {"color": "#fff"}},
          zero=("minAttributesRequiredToSearch", "maxTeiCountToReturn", "featureType", "trackedEntityTypesLabel", "style", "allowAuditLog"),
-         free=True, never_deleted=True, has=("sharing", "attributes", "shortName"),
+         free=True, has=("sharing", "attributes", "shortName"),
          invalid=(("featureType", "NOSUCH"), ("trackedEntityTypesLabel", "x"), ("minAttributesRequiredToSearch", "x"), ("name", "Corpus entity type 1"),
                   ("shortName", "x" * 51))),
     Type("dataSetNotificationTemplates", "datasetnotificationtemplate", "CrpWrDSN", {"messageTemplate": "M"},
          {"subjectTemplate": "S", "relativeScheduledDays": 2, "dataSetNotificationTrigger": "SCHEDULED_DAYS", "notificationRecipient": "USER_GROUP",
           "recipientUserGroup": {"id": "Crp0Grp0001"}, "sendStrategy": "COLLECTIVE_SUMMARY", "notifyUsersInHierarchyOnly": True,
           "notifyParentOrganisationUnitOnly": False, "deliveryChannels": ["SMS", "EMAIL", "HTTP"]},
-         zero=("relativeScheduledDays", "sendStrategy", "deliveryChannels", "notifyUsersInHierarchyOnly", "recipientUserGroup"), never_deleted=True,
+         zero=("relativeScheduledDays", "sendStrategy", "deliveryChannels", "notifyUsersInHierarchyOnly", "recipientUserGroup"),
          boxed=("deliveryChannels",), free=True, invalid=(("messageTemplate", None), ("subjectTemplate", "x" * 101), ("sendStrategy", "NOSUCH"), ("deliveryChannels", ["NOSUCH"]),
                   ("recipientUserGroup", {"id": "Crp0Nosuch1"})),
          members=("dataSets", ["(select datasetnotificationtemplateid, datasetid::text as e from datasetnotification_datasets union all select datasetnotificationtemplateid, deliverychannel from datasetnotificationtemplate_deliverychannel) m", "datasetnotificationtemplateid", "e"],
@@ -1222,7 +1228,7 @@ TYPES = [
     Type("programRuleVariables", "programrulevariable", "CrpWrPRV",
          {"program": {"id": "Crp0Prog010"}, "programRuleVariableSourceType": "DATAELEMENT_CURRENT_EVENT", "dataElement": {"id": "Crp0DEl0000"}},
          {"programRuleVariableSourceType": "CALCULATED_VALUE", "dataElement": None, "valueType": "NUMBER", "useCodeForOptionSet": True},
-         zero=("useCodeForOptionSet", "valueType"), boxed=("valueType",), never_deleted=True,
+         zero=("useCodeForOptionSet", "valueType"), boxed=("valueType",),
          invalid=(("programRuleVariableSourceType", "NOSUCH"), ("programRuleVariableSourceType", None), ("program", None),
                   ("program", {"id": "Crp0Nosuch1"}), ("dataElement", None), ("dataElement", {"id": "Crp0Nosuch1"}),
                   ("name", "this or that"), ("name", "corpus_var_1"), ("useCodeForOptionSet", "x"))),
@@ -1234,7 +1240,7 @@ TYPES = [
                   ("Crp0DALv001", "Crp0DALv002", "Crp0DALv002"))),
     Type("documents", "document", "CrpWrDoc", {"url": "https://example.org/a?b=1", "external": True},
          {"url": "http://x", "attachment": True, "contentType": "text/html"}, zero=("attachment", "contentType"), boxed=("attachment",),
-         never_deleted=True, has=("sharing", "attributes"),
+         has=("sharing", "attributes"),
          invalid=(("url", None), ("url", "ftp://x/y"), ("url", "https://x/ y"), ("url", "https://x/y."), ("url", "https://"), ("external", False),
                   ("external", None), ("external", "x"))),
     Type("sqlViews", "sqlview", "CrpWrSQL", {"sqlQuery": "select 1", "type": "QUERY", "cacheStrategy": "NO_CACHE"},
