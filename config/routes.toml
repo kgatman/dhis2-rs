@@ -3687,6 +3687,30 @@ note = "UserRoleController#replaceTranslations"
 
 [[route]]
 methods = ["POST"]
+path = "/api/dashboards"
+backend = "rust"
+note = "DashboardController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/dashboards/{uid}"
+backend = "rust"
+note = "DashboardController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dashboards/{uid}/sharing"
+backend = "rust"
+note = "DashboardController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dashboards/{uid}/translations"
+backend = "rust"
+note = "DashboardController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
 path = "/api/dataSets"
 backend = "rust"
 note = "DataSetController#postJsonObject"

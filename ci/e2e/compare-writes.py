@@ -276,6 +276,7 @@ def seen_by_java(s, uid, made_up=None, written_by_java=True):
                 if s.get("random ids"):
                     made_up.extend(v["id"] for v in stage_elements if "id" in v and v["id"] not in made_up)
             if s.get("random ids"):
+                made_up.extend(v["id"] for v in body.get("dashboardItems", []) if "id" in v and v["id"] not in made_up)
                 made_up.extend(v["id"] for v in body.get("programTrackedEntityAttributes", []) if "id" in v and v["id"] not in made_up)
                 made_up.extend(v["id"] for v in body.get("trackedEntityTypeAttributes", []) if "id" in v and v["id"] not in made_up)
             # Java makes up their ids; row() has their names

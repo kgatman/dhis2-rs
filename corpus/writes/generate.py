@@ -2,7 +2,7 @@
 """Writes the scenarios of ci/e2e/compare-writes.py that are alike for many types: one file per type
 in TYPES. (constants.json, the first type, is kept by hand and has the cases of the request itself.)
 """
-import json, os
+import json, os, re
 
 A = "Crp0User001"
 GROUP = "Crp0Grp0001"
@@ -116,6 +116,8 @@ class Type:
             s["body"] = body
         if method == "PATCH":
             s["headers"] = PATCH
+        if self.name == "dashboards" and method == "PATCH":
+            by = "java"
         if by != "rust":
             s["by"] = by
         if self.members:
@@ -172,7 +174,7 @@ class Type:
         add("the same", {"publicAccess": "r-------", "userAccesses": [user("rw------")]}, shared)
         add("data access", {"publicAccess": "rwrw----", "userAccesses": [user("rwr-----")]})
         add("as another user", everything, user="corpussuper")
-        closed = self.name == "userRoles" or self.name in ("expressionDimensionItems", "eventFilters", "trackedEntityInstanceFilters", "programStageWorkingLists")  # private from the start; or with authorities the editor lacks
+        closed = self.name in ("userRoles", "dashboards") or self.name in ("expressionDimensionItems", "eventFilters", "trackedEntityInstanceFilters", "programStageWorkingLists")  # private from the start; or with authorities the editor lacks
         add("as the editor", everything, user="corpuseditor", **({"by": "java"} if closed else {}))
         add("as corpusbasic", everything, user="corpusbasic", by="java")
         if self.name != "constants":  # the same for all
@@ -320,6 +322,8 @@ class Type:
             self.build_filters()
         if self.name == "userRoles":
             self.build_user_roles()
+        if self.name == "dashboards":
+            self.build_dashboards()
         if self.name == "reports":
             add("create without a design, for Jasper", "POST", {"type": "JASPER_JDBC", "designContent": "-"})
             add("create with the name only", "POST", {p: "-" for p in self.values})
@@ -630,6 +634,100 @@ class Type:
             path=f"/api/sharing?type=trackedEntityType&id={self.uid()}")
         add("delete with attributes", "DELETE", None, few, warm=True)
         add("delete with attributes as another user", "DELETE", None, few, user="corpussuper")
+
+    def build_dashboards(self):
+        """Their items, which Java writes anew with each update, and what is stored as JSON. Java cannot
+        write a dashboard as the JSON it would apply a patch to: each patch is an error."""
+        def add(name, method, body=None, given=None, sub="", **more):
+            if "generated" in name:
+                more["random ids"] = True
+            own = {}  # ids for this scenario alone
+
+            def renamed(v):
+                def new(m):
+                    if m[0] not in own:
+                        n[0] += 1
+                        own[m[0]] = f"CrpWrDI{n[0]:04d}"
+                    return own[m[0]]
+                return json.loads(re.sub(r"CrpWrDIt\d{3}", new, json.dumps(v)))
+
+            self.add(name, method, renamed(body), renamed(given), sub=sub, **more)
+
+        n = [0]
+
+        def items(*contents, ids=True):
+            """Each with an id of its own."""
+            out = []
+            for c in contents:
+                n[0] += 1
+                out.append(({"id": f"CrpWrDIt{n[0]:03d}"} if ids else {}) | c)
+            return {"dashboardItems": out}
+
+        ref = lambda uid: {"id": uid}
+        kinds = {"a visualization": {"visualization": ref("Crp0Visu001")}, "an event visualization": {"eventVisualization": ref("Crp0EVis001")},
+                 "a map": {"map": ref("Crp0Map0001") | {"name": "x"}}, "an event chart": {"eventChart": ref("Crp0EVis001")}, "an event report": {"eventReport": ref("Crp0EVis001")},
+                 "a text": {"text": "Hello \"ä\""}, "users": {"users": [ref("Crp0User002"), ref(A)]}, "reports": {"reports": [ref("Crp0Rept002"), ref("Crp0Rept001")]},
+                 "documents": {"resources": [ref("Crp0Docm002"), ref("Crp0Docm001")]}, "messages": {"messages": True}, "no messages": {"messages": False},
+                 "an app": {"appKey": "app"}, "several contents": {"text": "x", "messages": True, "appKey": "y", "users": [ref(A)], "map": ref("Crp0Map0001")},
+                 "a place": {"text": "x", "x": 1, "y": 2, "height": 3, "width": 4, "shape": "FULL_WIDTH"},
+                 "nulls": {"text": "x", "x": None, "shape": None, "map": None, "messages": None, "appKey": None, "code": None},
+                 "a creation": {"text": "x", "created": "2020-01-02T03:04:05.678", "lastUpdated": "2020-01-02T03:04:05.678"},
+                 "translations": {"text": "x", "translations": [{"locale": "fr", "property": "TEXT", "value": "y"}]},
+                 "what the API shows": {"text": "x", "displayText": "x", "type": "TEXT", "contentCount": 1, "interpretationCount": 0, "interpretationLikeCount": 0,
+                                        "href": "/dashboardItems/x", "access": {"read": True}, "users": [], "reports": [], "resources": []}}
+        every = [k for name, k in kinds.items() if name != "nulls"]
+        for what, k in kinds.items():
+            add("create with an item: " + what, "POST", items(k))
+        add("create with an item with a code", "POST", items({"text": "x", "code": "CrpWrDashIt1"}))
+        add("create with every item", "POST", items(*every))
+        add("create with items and generated ids", "POST", items({"text": "a"}, {"text": "b"}, {"text": "c"}, ids=False))
+        for what, k in {"nothing": {}, "an empty text": {"text": ""}, "no links": {"users": []}, "an unknown map": {"map": ref("Crp0Nosuch1")}, "a user twice": {"users": [ref(A), ref(A)]},
+                        "an unknown user": {"users": [ref("Crp0Nosuch1")]}, "an unknown shape": {"text": "x", "shape": "NOSUCH"}, "a text for a number": {"text": "x", "x": "1"}}.items():
+            add("create with an item without a type: " + what if not k else "create with a wrong item: " + what, "POST", items(k), by="java")
+        taken = items({"text": "x"})["dashboardItems"][0]
+        add("create with an item twice", "POST", {"dashboardItems": [taken, taken]}, by="java")
+        add("create with null for the items", "POST", {"dashboardItems": None}, by="java")
+        given = items({"text": "a"}, {"map": ref("Crp0Map0001")}, {"users": [ref(A), ref("Crp0User002")]})
+        one, two, three = given["dashboardItems"]
+        name = [put("description", "patched")]
+        for what, new in {"the same": [one, two, three], "another order": [three, one, two], "one fewer": [one, three], "none": [], "other contents": [one | {"text": "z"}, two | {"x": 5}, three | {"users": [ref("Crp0User002")]}]}.items():
+            add("replace the items: " + what, "PUT", {"dashboardItems": new}, given, warm=True)
+        add("replace the items, one more", "PUT", {"dashboardItems": [one, two]}, {"dashboardItems": [one]}, warm=True)
+        add("replace the items, first ones", "PUT", given, warm=True)
+        add("replace without the items", "PUT", {}, given, warm=True)
+        add("patch something else, with items", "PATCH", name, given)
+        for who in ("admin", "corpussuper"):
+            more = {} if who == "admin" else {"user": who}
+            add(f"replace with everything Java shows, with items, as {who}", "PUT", {}, items(*every), echo=True, **more)
+            add(f"set the sharing, with items, as {who}", "PUT", {"public": "r-------"}, given, sub="/sharing", **more)
+            add(f"set the translations, with items, as {who}", "PUT", {"translations": TRANSLATIONS}, given, sub="/translations", **more)
+            add(f"delete with items, as {who}", "DELETE", None, given, warm=True, **more)
+        add("delete with every item", "DELETE", None, items(*every), warm=True)
+        layout = lambda n: {"layout": {"spacing": {"column": 5, "row": 6}, "columns": [{"index": i, "span": 2} for i in range(n)]}}
+        values = {"a layout": layout(2), "sixty columns": layout(60), "an empty layout": {"layout": {}}, "no layout": {"layout": None}, "a column without a span": {"layout": {"columns": [{"index": 1}]}},
+                  "item settings": {"itemConfig": {"insertHeight": 3, "insertPosition": "END"}}, "empty item settings": {"itemConfig": {}}, "no item settings": {"itemConfig": None},
+                  "an embedded dashboard": {"embedded": {"provider": "SUPERSET", "id": "abc", "options": {"hideTab": True, "filters": {"visible": True}}, "security": {"restrictOrgUnitHierarchy": True}}},
+                  "an empty embedded dashboard": {"embedded": {}}, "no embedded dashboard": {"embedded": None},
+                  "filters": {"restrictFilters": True, "allowedFilters": ["pe", "ou", "b", "pe"]}, "favorites": {"favorites": ["Crp0User003", A, "Crp0User002", "x", A]}}
+        full = layout(1) | values["item settings"] | values["an embedded dashboard"] | values["filters"] | values["favorites"]
+        for what, v in values.items():
+            add("create with " + what, "POST", v)
+            add("replace with " + what, "PUT", v, full)
+        add("replace without them", "PUT", {}, full, warm=True)
+        add("patch something else, with all of them", "PATCH", name, full, warm=True)
+        for what, v in {"61 columns": layout(61), "an unknown position": {"itemConfig": {"insertPosition": "NOSUCH"}}, "an unknown provider": {"embedded": {"provider": "NOSUCH"}},
+                        "null for the filters": {"allowedFilters": None}, "null for the favorites": {"favorites": None}, "a text for the filters": {"allowedFilters": "x"}}.items():
+            add("create with " + what, "POST", v, by="java")
+        # everyone may have dashboards of their own
+        mine = items({"text": "x"}, {"visualization": ref("Crp0Visu001")}, {"resources": [ref("Crp0Docm001")]})
+        add("create as corpusbasic", "POST", mine, user="corpusbasic")
+        add("create as corpuseditor", "POST", items({"text": "x"}, {"visualization": ref("Crp0Visu001")}), user="corpuseditor")
+        add("create as corpusbasic, with a hidden report", "POST", items({"reports": [ref("Crp0Rept002")]}), user="corpusbasic", by="java")
+        add("create as corpusbasic, with a hidden event visualization", "POST", items({"eventVisualization": ref("Crp0EVis001")}), user="corpusbasic", by="java")
+        add("create as corpusbasic, for all", "POST", {"sharing": {"public": "r-------"}}, user="corpusbasic", by="java")
+        open_ = {"sharing": {"public": "rw------"}}
+        add("replace as corpuseditor", "PUT", items({"text": "y"}), items({"text": "x"}) | open_, user="corpuseditor")
+        add("delete as corpuseditor", "DELETE", None, items({"text": "x"}) | open_, user="corpuseditor")
 
     def build_user_roles(self):
         """Authorities, which nobody can give who does not have them, and restrictions."""
@@ -1664,6 +1762,9 @@ TYPES = [
                   ("indicators", [{"id": "Crp0Nosuch1"}]), ("greyedFields", [{"dataElement": {"id": "Crp0DEl0000"}}])),
          members=("dataElements", ["(select sectionid, dataelementid as e, sort_order from sectiondataelements union all select sectionid, indicatorid, sort_order + 1000 from sectionindicators) m", "sectionid", "e", "sort_order"], "dataElements",
                   ("Crp0DEl0000", "Crp0DEl0001", "Crp0DEl0002"))),
+    Type("dashboards", "dashboard", "CrpWrDsh", {"description": "about"}, {"description": "else", "restrictFilters": True, "allowedFilters": ["ou"]},
+         zero=("description", "restrictFilters", "allowedFilters"), boxed=("allowedFilters",), invalid=(("restrictFilters", "x"), ("allowedFilters", [None])),
+         free=True, has=("sharing",)),
     Type("userRoles", "userrole", "CrpWrURo", {"authorities": ["F_CONSTANT_ADD"]},
          {"description": "about", "authorities": ["F_CONSTANT_DELETE", "M_z"], "restrictions": ["F_x"]},
          zero=("description", "authorities", "restrictions"), boxed=("authorities", "restrictions"),
