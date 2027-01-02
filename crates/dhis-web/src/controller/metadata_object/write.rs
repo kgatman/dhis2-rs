@@ -255,6 +255,27 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .only_empty(&["dataInputPeriods", "compulsoryDataElementOperand"])
     .style_not_audited()
     .never_deleted(),
+    // a deletion also changes what shows its events
+    WriteType::new(
+        PROGRAM_STAGE,
+        &["minDaysFromStart", "repeatable", "referral"],
+        &["code", "attributeValues"],
+    )
+    .flag_if_absent(&[
+        ("autoGenerateEvent", true),
+        ("displayGenerateEventBox", true),
+        ("blockEntryForm", false),
+        ("preGenerateUID", false),
+        ("remindCompleted", false),
+        ("generatedByEnrollmentDate", false),
+        ("allowGenerateNextVisit", false),
+        ("openAfterEnrollment", false),
+        ("hideDueDate", false),
+        ("enableUserAssignment", false),
+    ])
+    .text_if_absent(&[("validationStrategy", "ON_COMPLETE")])
+    .references_loaded()
+    .never_deleted(),
     WriteType::new(OPTION_SET, &["version"], &["attributeValues"])
         .positions_from(0)
         .never_deleted(),
@@ -271,10 +292,11 @@ const PARENT_LISTS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "programStageSection",
-        "programStage",
-        "org.hisp.dhis.program.ProgramStage",
+        PROGRAM_STAGE,
+        PROGRAM_STAGE_CLASS,
         "programStageSections",
     ),
+    (PROGRAM_STAGE, "program", PROGRAM_CLASS, "programStages"),
     (
         "programSection",
         "program",
@@ -294,6 +316,12 @@ const DATA_SET: &str = "dataSet";
 const SET_ELEMENTS: &str = "dataSetElements";
 const SET_ELEMENT_CLASS: &str = "org.hisp.dhis.dataset.DataSetElement";
 const DATA_ELEMENT_CLASS: &str = "org.hisp.dhis.dataelement.DataElement";
+
+const PROGRAM_STAGE: &str = "programStage";
+const PROGRAM_STAGE_CLASS: &str = "org.hisp.dhis.program.ProgramStage";
+/// Of a program stage, written with it: see [`StageElement`].
+const STAGE_ELEMENTS: &str = "programStageDataElements";
+const STAGE_ELEMENT_CLASS: &str = "org.hisp.dhis.program.ProgramStageDataElement";
 
 /// Of a data set. It does not extend `BaseIdentifiableObject`.
 const SECTION: &str = "section";
@@ -371,6 +399,8 @@ pub struct WriteType {
     true_if_absent: &'static [&'static str],
     /// `Boolean`s that start as `false`. `null` is stored, but read as `false`: Java's to handle.
     false_if_absent: &'static [&'static str],
+    /// `Boolean`s that start with a value, and can be `null`.
+    flag_if_absent: &'static [(&'static str, bool)],
     /// Constants the class starts with, unless the payload names the property.
     text_if_absent: &'static [(&'static str, &'static str)],
     number_if_absent: &'static [(&'static str, i32)],
@@ -414,6 +444,7 @@ impl WriteType {
             primitives,
             true_if_absent: &[],
             false_if_absent: &[],
+            flag_if_absent: &[],
             text_if_absent: &[],
             number_if_absent: &[],
             first_position: None,
@@ -443,6 +474,11 @@ impl WriteType {
 
     const fn false_if_absent(mut self, properties: &'static [&'static str]) -> Self {
         self.false_if_absent = properties;
+        self
+    }
+
+    const fn flag_if_absent(mut self, properties: &'static [(&'static str, bool)]) -> Self {
+        self.flag_if_absent = properties;
         self
     }
 
@@ -944,7 +980,7 @@ impl Collection {
                     let order = order.split([' ', ',']).next()?;
                     Some(element.entity.properties.get(order)?.column.as_deref()?)
                 }
-                None if schema.singular == PROGRAM_RULE => None,
+                None if [PROGRAM_RULE, PROGRAM_STAGE].contains(&&*schema.singular) => None,
                 None => return None,
             };
             return Some(Self {
@@ -1026,6 +1062,7 @@ impl Target {
             if field_name == BOUNDARIES
                 || field_name == TYPE_ATTRIBUTES
                 || field_name == SET_ELEMENTS && schema.singular == DATA_SET
+                || field_name == STAGE_ELEMENTS
                 || field_name == LEVELS && schema.singular == VALIDATION_RULE
                 || field_name == CHANNELS && schema.singular == DATA_SET_NOTIFICATION
             {
@@ -1050,7 +1087,10 @@ impl Target {
                         collection = Some(c.ok_or(NotPorted("collection mapping"))?);
                     }
                     m if p.owner && p.min.is_none_or(|min| min <= 0.0) => {
-                        let joined = |c: &Collection| !c.by_reference && !c.embedded;
+                        // those of a stage have to stay as they are
+                        let joined = |c: &Collection| {
+                            !c.embedded && (!c.by_reference || schema.singular == PROGRAM_STAGE)
+                        };
                         let c = Collection::of(schema, p, m)
                             .filter(|c| joined(c) && collection.as_ref().is_some_and(joined));
                         more_collections.push(c.ok_or(NotPorted("collection mapping"))?);
@@ -1253,6 +1293,7 @@ struct Payload {
     boundaries: Vec<Boundary>,
     type_attributes: Vec<TypeAttribute>,
     set_elements: Vec<SetElement>,
+    stage_elements: Vec<StageElement>,
     levels: std::collections::BTreeSet<i32>,
     channels: std::collections::BTreeSet<String>,
     attribute_values: AttributeValues,
@@ -1261,12 +1302,14 @@ struct Payload {
 }
 
 impl Payload {
-    /// Of the period boundaries or the attributes of a type: no type has both. The elements of a
+    /// Of the period boundaries, the attributes of a type or the elements of a stage: no type has
+    /// two of them. The elements of a
     /// data set have no uids: how Java audits them.
     fn part_uids(&self) -> Vec<String> {
         let attributes = self.type_attributes.iter().map(|a| &a.uid);
         (self.boundaries.iter().map(|b| &b.uid))
             .chain(attributes)
+            .chain(self.stage_elements.iter().map(|e| &e.uid))
             .cloned()
             .chain(self.set_elements.iter().map(SetElement::audit_data))
             .collect()
@@ -1311,6 +1354,95 @@ impl SetElement {
         data.extend(self.category_combo.as_ref().map(|c| ("categoryCombo", c)));
         data.extend(self.of.as_ref().map(|set| ("dataSet", set)));
         serde_json::json!(data).to_string()
+    }
+}
+
+/// A data element of a program stage, in a row of its own. Java deletes all of them and writes new
+/// ones with every update.
+#[derive(Debug, Default, PartialEq)]
+struct StageElement {
+    uid: String,
+    created: Option<i64>,
+    code: Option<String>,
+    data_element: String,
+    /// The stage it names, if it does.
+    of: Option<String>,
+    compulsory: bool,
+    sort_order: Option<i32>,
+    render_type: Option<Value>,
+    /// By the names of [`STAGE_ELEMENT_FLAGS`].
+    flags: BTreeMap<&'static str, Option<bool>>,
+}
+
+/// `Boolean`s that start as `false`, and their columns.
+const STAGE_ELEMENT_FLAGS: [(&str, &str); 6] = [
+    ("allowProvidedElsewhere", "allowprovidedelsewhere"),
+    ("displayInReports", "displayinreports"),
+    ("allowFutureDate", "allowfuturedate"),
+    ("renderOptionsAsRadio", "renderoptionsasradio"),
+    ("skipSynchronization", "skipsynchronization"),
+    ("skipAnalytics", "skipanalytics"),
+];
+
+impl StageElement {
+    fn read(raw: &RawValue) -> Result<Self, NotPorted> {
+        let bad = NotPorted("payload: element of a stage");
+        let Members(members) = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        let mut out = Self {
+            flags: (STAGE_ELEMENT_FLAGS.iter())
+                .map(|(name, _)| (*name, Some(false)))
+                .collect(),
+            ..Self::default()
+        };
+        for (name, raw) in &members {
+            if let Some((name, _)) = STAGE_ELEMENT_FLAGS.iter().find(|(n, _)| n == name) {
+                let flag = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+                out.flags.insert(name, flag);
+                continue;
+            }
+            match name.as_str() {
+                "id" => out.uid = string(raw)?.unwrap_or_default(),
+                "created" => out.created = date(raw)?,
+                "code" => {
+                    out.code = string(raw)?;
+                    if (out.code.as_ref()).is_some_and(|c| c.encode_utf16().count() > 50) {
+                        return Err(bad);
+                    }
+                }
+                "dataElement" => out.data_element = reference(raw)?,
+                PROGRAM_STAGE => out.of = Some(reference(raw)?),
+                "compulsory" => {
+                    out.compulsory = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+                }
+                "sortOrder" => {
+                    out.sort_order = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+                }
+                "renderType" if raw.get() == "null" => out.render_type = None,
+                "renderType" => out.render_type = Some(value_render_types(raw)?),
+                "lastUpdated" => {
+                    date(raw)?;
+                }
+                // what the API shows with it
+                "name" | "displayName" | "href" => {
+                    string(raw)?;
+                }
+                "attributeValues" | "translations" | "favorites" if raw.get() == "[]" => {}
+                "access" | "sharing" if raw.get().starts_with('{') => {}
+                _ => return Err(bad),
+            }
+        }
+        if out.uid.is_empty() {
+            out.uid = generate_uid();
+        }
+        (is_valid_uid(&out.uid) && !out.data_element.is_empty())
+            .then_some(out)
+            .ok_or(bad)
+    }
+
+    fn read_all(raw: &RawValue) -> Result<Vec<Self>, NotPorted> {
+        let bad = NotPorted("payload: element of a stage");
+        let items: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        items.iter().map(|item| Self::read(item)).collect()
     }
 }
 
@@ -1721,13 +1853,45 @@ fn operators(raw: &RawValue) -> Result<Value, NotPorted> {
 
 /// `DeviceRenderTypeMap<SectionRenderingObject>`
 fn render_types(raw: &RawValue) -> Result<Value, NotPorted> {
+    device_types(raw, &["LISTING", "SEQUENTIAL", "MATRIX"])
+}
+
+/// `DeviceRenderTypeMap<ValueTypeRenderingObject>`, without the numbers it can have: the API does
+/// not show them.
+fn value_render_types(raw: &RawValue) -> Result<Value, NotPorted> {
+    device_types(
+        raw,
+        &[
+            "DEFAULT",
+            "DROPDOWN",
+            "VERTICAL_RADIOBUTTONS",
+            "HORIZONTAL_RADIOBUTTONS",
+            "VERTICAL_CHECKBOXES",
+            "HORIZONTAL_CHECKBOXES",
+            "SHARED_HEADER_RADIOBUTTONS",
+            "ICONS_AS_BUTTONS",
+            "SPINNER",
+            "ICON",
+            "TOGGLE",
+            "VALUE",
+            "SLIDER",
+            "LINEAR_SCALE",
+            "AUTOCOMPLETE",
+            "QR_CODE",
+            "BAR_CODE",
+            "GS1_DATAMATRIX",
+            "CANVAS",
+        ],
+    )
+}
+
+fn device_types(raw: &RawValue, types: &[&str]) -> Result<Value, NotPorted> {
     let bad = NotPorted("payload: render type");
     let v: Value = serde_json::from_str(raw.get()).map_err(|_| bad)?;
     let known = |(device, o): (&String, &Value)| {
         ["DESKTOP", "MOBILE"].contains(&device.as_str())
             && o.as_object().is_some_and(|o| o.len() == 1)
-            && (o["type"].as_str())
-                .is_some_and(|t| ["LISTING", "SEQUENTIAL", "MATRIX"].contains(&t))
+            && o["type"].as_str().is_some_and(|t| types.contains(&t))
     };
     let devices = v.as_object().ok_or(bad)?;
     (!devices.is_empty() && devices.iter().all(known))
@@ -2044,6 +2208,11 @@ fn patch_collection(
 fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members, NotPorted> {
     let operations: Vec<PatchOperation> =
         serde_json::from_slice(body).map_err(|_| NotPorted("patch: not understood"))?;
+    // Java patches an object that is written without what is null
+    let flags = target.write_type.flag_if_absent;
+    (object.0).retain(|(name, value)| {
+        value.get() != "null" || !flags.iter().any(|(flag, _)| flag == name)
+    });
     for o in operations {
         let path = o.path.clone();
         let path = path.strip_prefix('/').ok_or(NotPorted("patch: path"))?;
@@ -2063,6 +2232,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
                     || *n == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR
                     || *n == TYPE_ATTRIBUTES && target.schema.singular == TRACKED_ENTITY_TYPE
                     || *n == SET_ELEMENTS && target.schema.singular == DATA_SET
+                    || *n == STAGE_ELEMENTS && target.schema.singular == PROGRAM_STAGE
                     || *n == LEVELS && target.schema.singular == VALIDATION_RULE
                     || *n == CHANNELS && target.schema.singular == DATA_SET_NOTIFICATION
                     || *n == "attributeValues" && target.has(n)
@@ -2180,6 +2350,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         }
         if name == SET_ELEMENTS && target.schema.singular == DATA_SET {
             out.set_elements = SetElement::read_all(raw)?;
+            continue;
+        }
+        if name == STAGE_ELEMENTS && target.schema.singular == PROGRAM_STAGE {
+            out.stage_elements = StageElement::read_all(raw)?;
             continue;
         }
         if name == CHANNELS && target.schema.singular == DATA_SET_NOTIFICATION {
@@ -2358,6 +2532,11 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             None if matches!(f.kind, Column::EmptySet | Column::Operators) => {
                 let none = Stored::Json(Value::Array(Vec::new()));
                 out.values.insert(f.name, none);
+            }
+            None if let Some((_, flag)) =
+                (target.write_type.flag_if_absent.iter()).find(|(name, _)| *name == f.name) =>
+            {
+                out.values.insert(f.name, Stored::Bool(*flag));
             }
             None if target.write_type.false_if_absent.contains(&f.name) => {
                 out.values.insert(f.name, Stored::Bool(false));
@@ -2884,6 +3063,12 @@ async fn write(
         }
         (invalidation.publish_collection(PROGRAM_CLASS, "programIndicators", &programs)).await;
     }
+    if schema.singular == PROGRAM_STAGE && !boundaries.is_empty() {
+        (invalidation.publish_collection(&schema.klass, STAGE_ELEMENTS, &[id])).await;
+        for (change, id) in &boundaries {
+            (invalidation.publish(*change, STAGE_ELEMENT_CLASS, *id)).await;
+        }
+    }
     if schema.singular == TRACKED_ENTITY_TYPE && !boundaries.is_empty() {
         (invalidation.publish_collection(&schema.klass, TYPE_ATTRIBUTES, &[id])).await;
         for (change, id) in &boundaries {
@@ -3175,6 +3360,10 @@ impl ObjectState {
         if self.members.is_some() && target.schema.singular == TRACKED_ENTITY_TYPE {
             let uids = serde_json::json!(self.boundaries);
             data.insert(TYPE_ATTRIBUTES.into(), uids.to_string());
+        }
+        if self.members.is_some() && target.schema.singular == PROGRAM_STAGE {
+            let uids = serde_json::json!(self.boundaries);
+            data.insert(STAGE_ELEMENTS.into(), uids.to_string());
         }
         if self.members.is_some() && target.schema.singular == DATA_SET {
             data.insert(
@@ -4067,6 +4256,24 @@ impl Writer<'_> {
         self.check_version(payload, persisted).await
     }
 
+    /// `ProgramStageObjectBundleHook`
+    fn check_program_stage(&self, payload: &Payload) -> Result<(), NotPorted> {
+        if self.target.schema.singular != PROGRAM_STAGE {
+            return Ok(());
+        }
+        if !matches!(
+            payload.values.get("program"),
+            Some(Stored::Reference(Some(_)))
+        ) {
+            return Err(NotPorted("payload: no program"));
+        }
+        // has to be a date among the elements
+        match payload.values.get("nextScheduleDate") {
+            None | Some(Stored::Reference(None)) => Ok(()),
+            _ => Err(NotPorted("payload: next schedule date")),
+        }
+    }
+
     async fn check_version(
         &mut self,
         payload: &mut Payload,
@@ -4368,6 +4575,7 @@ impl Writer<'_> {
         self.check_tracked_entity_attribute(&payload, None).await?;
         self.check_option_set(&mut payload, None).await?;
         self.check_data_set(&mut payload, None).await?;
+        self.check_program_stage(&payload)?;
         // Java takes out the references to what is not saved yet
         for element in &mut payload.set_elements {
             if element.of.as_ref() == Some(&uid) {
@@ -4529,6 +4737,7 @@ impl Writer<'_> {
         self.check_sql_view(uid).await?;
         self.check_option_set(&mut payload, Some(persisted)).await?;
         self.check_data_set(&mut payload, Some(persisted)).await?;
+        self.check_program_stage(&payload)?;
         let option_set = self
             .check_option(&mut payload, uid, Some(persisted))
             .await?;
@@ -4589,7 +4798,8 @@ impl Writer<'_> {
             };
             // a list of new objects; the boundaries of a program indicator do not count
             let has_attributes = |state: &ObjectState| {
-                schema.singular == TRACKED_ENTITY_TYPE && !state.boundaries.is_empty()
+                [TRACKED_ENTITY_TYPE, PROGRAM_STAGE].contains(&&*schema.singular)
+                    && !state.boundaries.is_empty()
                     || schema.singular == DATA_SET_NOTIFICATION && state.levels > 0
             };
             let has_members = [&before, &after]
@@ -4618,6 +4828,17 @@ impl Writer<'_> {
                             .await?
                     {
                         (before.values).insert(f.name, after.values[f.name].clone());
+                    }
+                }
+            } else if schema.singular == PROGRAM_STAGE {
+                // without its style, which a PUT has saved after it has replaced the references
+                if !styles.is_empty() && !patch {
+                    for f in self.target.fields.iter().filter(|f| f.reference.is_some()) {
+                        if let Some(value @ Stored::Reference(Some(_))) =
+                            before.values.get_mut(f.name)
+                        {
+                            value.clone_from(&after.values[f.name]);
+                        }
                     }
                 }
             } else if !styles.is_empty()
@@ -5293,6 +5514,9 @@ impl Writer<'_> {
         if self.target.schema.singular == TRACKED_ENTITY_TYPE {
             self.store_type_attributes(id, payload, now).await?;
         }
+        if self.target.schema.singular == PROGRAM_STAGE {
+            self.store_stage_elements(id, payload, now).await?;
+        }
         if self.target.schema.singular == DATA_SET {
             self.store_set_elements(id, payload).await?;
         }
@@ -5398,6 +5622,64 @@ impl Writer<'_> {
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db)?;
+            self.boundaries.push((Change::Insert, new));
+        }
+        Ok(())
+    }
+
+    async fn store_stage_elements(
+        &mut self,
+        id: i64,
+        payload: &Payload,
+        now: i64,
+    ) -> Result<(), NotPorted> {
+        let uid: String =
+            sqlx::query_scalar("select uid from programstage where programstageid = $1")
+                .bind(id)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+        let elements = &payload.stage_elements;
+        let others = |e: &StageElement| e.of.as_ref().is_some_and(|of| *of != uid);
+        let named: Vec<String> = elements.iter().map(|e| e.data_element.clone()).collect();
+        let distinct: std::collections::BTreeSet<_> = named.iter().collect();
+        if distinct.len() < named.len() || elements.iter().any(others) {
+            return Err(NotPorted("payload: element of a stage"));
+        }
+        let to = Referenced::of(DATA_ELEMENT_CLASS).ok_or(NotPorted("property mapping"))?;
+        let data_elements = self.resolve(to, &named).await?;
+        let gone: Vec<i64> = sqlx::query_scalar(
+            "delete from programstagedataelement where programstageid = $1 \
+             returning programstagedataelementid",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        (self.boundaries).extend(gone.into_iter().map(|id| (Change::Delete, id)));
+        let flags = STAGE_ELEMENT_FLAGS.map(|(_, column)| column).join(", ");
+        let sql = format!(
+            "insert into programstagedataelement (programstagedataelementid, uid, created, \
+             lastupdated, code, programstageid, dataelementid, compulsory, sort_order, rendertype, \
+             {flags}) values (nextval('hibernate_sequence'), $1, $2::timestamp, $3::timestamp, $4, \
+             $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15) \
+             returning programstagedataelementid"
+        );
+        for (e, data_element) in elements.iter().zip(data_elements) {
+            let mut insert = sqlx::query_scalar(AssertSqlSafe(sql.clone()))
+                .bind(&e.uid)
+                .bind(time::format_iso_millis(e.created.unwrap_or(now)))
+                .bind(time::format_iso_millis(now))
+                .bind(&e.code)
+                .bind(id)
+                .bind(data_element)
+                .bind(e.compulsory)
+                .bind(e.sort_order)
+                .bind(e.render_type.as_ref().map(Value::to_string));
+            for (name, _) in STAGE_ELEMENT_FLAGS {
+                insert = insert.bind(e.flags.get(name).copied().flatten());
+            }
+            let new: i64 = insert.fetch_one(&mut *self.tx).await.map_err(db)?;
             self.boundaries.push((Change::Insert, new));
         }
         Ok(())
@@ -6132,6 +6414,20 @@ impl Writer<'_> {
                  where c.categorycomboid = s.categorycomboid))) order by d.uid), '[]') \
                  from datasetelement s join dataelement d using (dataelementid) \
                  where s.datasetid = e.{})",
+                self.target.id_column
+            ));
+        }
+        if self.target.schema.singular == PROGRAM_STAGE {
+            let flags = STAGE_ELEMENT_FLAGS.map(|(name, column)| format!("'{name}', s.{column}"));
+            object.push_str(&format!(
+                ", '{STAGE_ELEMENTS}', (select coalesce(json_agg(json_strip_nulls(json_build_object(\
+                 'id', s.uid, 'created', to_char(s.created, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS'), \
+                 'code', s.code, 'dataElement', json_build_object('id', d.uid), \
+                 'compulsory', s.compulsory, 'sortOrder', s.sort_order, \
+                 'renderType', s.rendertype, {}, 'lastUpdatedBy', s.lastupdatedby)) \
+                 order by s.sort_order, d.uid), '[]') from programstagedataelement s \
+                 join dataelement d using (dataelementid) where s.programstageid = e.{})",
+                flags.join(", "),
                 self.target.id_column
             ));
         }
