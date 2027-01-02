@@ -733,7 +733,7 @@ class Type:
         """Authorities, which nobody can give who does not have them, and restrictions."""
         add = self.add
         name = [put("description", "patched")]
-        some, other = {"authorities": ["F_CONSTANT_ADD", "M_x"], "restrictions": ["R1", "R2"]}, {"authorities": ["F_CONSTANT_ADD", "F_y", ""]}
+        some, other = {"authorities": ["F_METADATA_IMPORT", "M_x"], "restrictions": ["R1", "R2"]}, {"authorities": ["F_METADATA_IMPORT", "F_y", ""]}
         everything = {"authorities": ["ALL"]}
         add("create with an authority twice", "POST", {"authorities": ["b", "a", "b"]})
         for what, given in (("no authorities", {"authorities": []}), ("authorities", some), ("all authorities", everything)):
@@ -1765,7 +1765,7 @@ TYPES = [
     Type("dashboards", "dashboard", "CrpWrDsh", {"description": "about"}, {"description": "else", "restrictFilters": True, "allowedFilters": ["ou"]},
          zero=("description", "restrictFilters", "allowedFilters"), boxed=("allowedFilters",), invalid=(("restrictFilters", "x"), ("allowedFilters", [None])),
          free=True, has=("sharing",)),
-    Type("userRoles", "userrole", "CrpWrURo", {"authorities": ["F_CONSTANT_ADD"]},
+    Type("userRoles", "userrole", "CrpWrURo", {"authorities": ["F_METADATA_IMPORT"]},
          {"description": "about", "authorities": ["F_CONSTANT_DELETE", "M_z"], "restrictions": ["F_x"]},
          zero=("description", "authorities", "restrictions"), boxed=("authorities", "restrictions"),
          invalid=(("description", "x"), ("description", "x" * 256), ("name", "Superuser"), ("authorities", ["x" * 256])), has=("sharing",)),
