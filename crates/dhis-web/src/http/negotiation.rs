@@ -14,6 +14,7 @@ pub enum Representation {
     Json,
     /// `application/csv` (the `produces` of the CSV variants of several endpoints).
     ApplicationCsv,
+    TextCsv,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +68,7 @@ fn matches(a: &Accepted, rep: Representation) -> bool {
     let (ty, sub) = match rep {
         Representation::Json => ("application", "json"),
         Representation::ApplicationCsv => ("application", "csv"),
+        Representation::TextCsv => ("text", "csv"),
     };
     (a.ty == "*" || a.ty == ty) && (a.sub == "*" || a.sub == sub)
 }
@@ -82,12 +84,21 @@ pub fn choose(
         // The suffix forces the media type.
         return match ext {
             "json" if offered.contains(&Representation::Json) => Some(Representation::Json),
+            "csv" if offered.contains(&Representation::TextCsv) => Some(Representation::TextCsv),
             _ => None,
         };
     }
     let accepted = parse_accept(headers)?;
     // Java picks among all handlers of the path, CSV ones too, in ways of its own.
     if accepted.iter().any(|a| a.specificity() == 1) {
+        return None;
+    }
+    // nor can it be told from the order of several types which one it is
+    if accepted.len() > 1
+        && accepted
+            .iter()
+            .any(|a| matches(a, Representation::TextCsv) && a.specificity() == 2)
+    {
         return None;
     }
     let first = accepted.first()?;

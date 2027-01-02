@@ -320,9 +320,21 @@ note = "ConstantController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/constants/{uid}/{property}"
+backend = "rust"
+note = "ConstantController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/dataElements/{uid}"
 backend = "rust"
 note = "DataElementController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataElements/{uid}/{property}"
+backend = "rust"
+note = "DataElementController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -332,9 +344,21 @@ note = "DataElementGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/dataElementGroups/{uid}/{property}"
+backend = "rust"
+note = "DataElementGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/options/{uid}"
 backend = "rust"
 note = "OptionController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/options/{uid}/{property}"
+backend = "rust"
+note = "OptionController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -344,9 +368,21 @@ note = "OptionSetController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/optionSets/{uid}/{property}"
+backend = "rust"
+note = "OptionSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/legendSets/{uid}"
 backend = "rust"
 note = "LegendSetController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/legendSets/{uid}/{property}"
+backend = "rust"
+note = "LegendSetController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -356,9 +392,21 @@ note = "CategoryOptionController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/categoryOptions/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/categories/{uid}"
 backend = "rust"
 note = "CategoryController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categories/{uid}/{property}"
+backend = "rust"
+note = "CategoryController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -368,9 +416,21 @@ note = "CategoryComboController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/categoryCombos/{uid}/{property}"
+backend = "rust"
+note = "CategoryComboController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/indicators/{uid}"
 backend = "rust"
 note = "IndicatorController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/indicators/{uid}/{property}"
+backend = "rust"
+note = "IndicatorController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -380,9 +440,21 @@ note = "IndicatorTypeController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/indicatorTypes/{uid}/{property}"
+backend = "rust"
+note = "IndicatorTypeController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/organisationUnits/{uid}"
 backend = "rust"
 note = "OrganisationUnitController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/organisationUnits/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -392,15 +464,33 @@ note = "OrganisationUnitGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/organisationUnitGroups/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/userGroups/{uid}"
 backend = "rust"
 note = "UserGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/userGroups/{uid}/{property}"
+backend = "rust"
+note = "UserGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/userRoles/{uid}"
 backend = "rust"
 note = "UserRoleController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/userRoles/{uid}/{property}"
+backend = "rust"
+note = "UserRoleController#getObjectProperty"
 
 # AbstractGistReadOnlyController#getObjectGist and #getObjectPropertyGist for the same types.
 # diffcheck corpus/phase2/gist-objects.jsonl.
@@ -607,6 +697,12 @@ note = "CategoryOptionComboController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/categoryOptionCombos/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionComboController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/categoryOptionCombos/{uid}/gist"
 backend = "rust"
 note = "CategoryOptionComboController#getObjectGist"
@@ -634,6 +730,12 @@ methods = ["GET", "HEAD"]
 path = "/api/categoryOptionGroups/{uid}"
 backend = "rust"
 note = "CategoryOptionGroupController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categoryOptionGroups/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionGroupController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -667,6 +769,12 @@ note = "CategoryOptionGroupSetController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/categoryOptionGroupSets/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionGroupSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/categoryOptionGroupSets/{uid}/gist"
 backend = "rust"
 note = "CategoryOptionGroupSetController#getObjectGist"
@@ -694,6 +802,12 @@ methods = ["GET", "HEAD"]
 path = "/api/dataElementGroupSets/{uid}"
 backend = "rust"
 note = "DataElementGroupSetController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataElementGroupSets/{uid}/{property}"
+backend = "rust"
+note = "DataElementGroupSetController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -727,6 +841,12 @@ note = "IndicatorGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/indicatorGroups/{uid}/{property}"
+backend = "rust"
+note = "IndicatorGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/indicatorGroups/{uid}/gist"
 backend = "rust"
 note = "IndicatorGroupController#getObjectGist"
@@ -754,6 +874,12 @@ methods = ["GET", "HEAD"]
 path = "/api/indicatorGroupSets/{uid}"
 backend = "rust"
 note = "IndicatorGroupSetController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/indicatorGroupSets/{uid}/{property}"
+backend = "rust"
+note = "IndicatorGroupSetController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -787,6 +913,12 @@ note = "OptionGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/optionGroups/{uid}/{property}"
+backend = "rust"
+note = "OptionGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/optionGroups/{uid}/gist"
 backend = "rust"
 note = "OptionGroupController#getObjectGist"
@@ -814,6 +946,12 @@ methods = ["GET", "HEAD"]
 path = "/api/optionGroupSets/{uid}"
 backend = "rust"
 note = "OptionGroupSetController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/optionGroupSets/{uid}/{property}"
+backend = "rust"
+note = "OptionGroupSetController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -847,6 +985,12 @@ note = "OrganisationUnitGroupSetController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/organisationUnitGroupSets/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/organisationUnitGroupSets/{uid}/gist"
 backend = "rust"
 note = "OrganisationUnitGroupSetController#getObjectGist"
@@ -874,6 +1018,12 @@ methods = ["GET", "HEAD"]
 path = "/api/organisationUnitLevels/{uid}"
 backend = "rust"
 note = "OrganisationUnitLevelController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/organisationUnitLevels/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitLevelController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -907,6 +1057,12 @@ note = "AttributeController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/attributes/{uid}/{property}"
+backend = "rust"
+note = "AttributeController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/attributes/{uid}/gist"
 backend = "rust"
 note = "AttributeController#getObjectGist"
@@ -934,6 +1090,12 @@ methods = ["GET", "HEAD"]
 path = "/api/dataSets/{uid}"
 backend = "rust"
 note = "DataSetController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSets/{uid}/{property}"
+backend = "rust"
+note = "DataSetController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -967,6 +1129,12 @@ note = "SectionController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/sections/{uid}/{property}"
+backend = "rust"
+note = "SectionController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/sections/{uid}/gist"
 backend = "rust"
 note = "SectionController#getObjectGist"
@@ -994,6 +1162,12 @@ methods = ["GET", "HEAD"]
 path = "/api/programStages/{uid}"
 backend = "rust"
 note = "ProgramStageController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStages/{uid}/{property}"
+backend = "rust"
+note = "ProgramStageController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1027,6 +1201,12 @@ note = "ProgramStageSectionController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/programStageSections/{uid}/{property}"
+backend = "rust"
+note = "ProgramStageSectionController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/programStageSections/{uid}/gist"
 backend = "rust"
 note = "ProgramStageSectionController#getObjectGist"
@@ -1054,6 +1234,12 @@ methods = ["GET", "HEAD"]
 path = "/api/programSections/{uid}"
 backend = "rust"
 note = "ProgramSectionController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programSections/{uid}/{property}"
+backend = "rust"
+note = "ProgramSectionController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1087,6 +1273,12 @@ note = "ProgramRuleController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/programRules/{uid}/{property}"
+backend = "rust"
+note = "ProgramRuleController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/programRules/{uid}/gist"
 backend = "rust"
 note = "ProgramRuleController#getObjectGist"
@@ -1114,6 +1306,12 @@ methods = ["GET", "HEAD"]
 path = "/api/programRuleVariables/{uid}"
 backend = "rust"
 note = "ProgramRuleVariableController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleVariables/{uid}/{property}"
+backend = "rust"
+note = "ProgramRuleVariableController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1147,6 +1345,12 @@ note = "ProgramRuleActionController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/programRuleActions/{uid}/{property}"
+backend = "rust"
+note = "ProgramRuleActionController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/programRuleActions/{uid}/gist"
 backend = "rust"
 note = "ProgramRuleActionController#getObjectGist"
@@ -1174,6 +1378,12 @@ methods = ["GET", "HEAD"]
 path = "/api/programIndicators/{uid}"
 backend = "rust"
 note = "ProgramIndicatorController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicators/{uid}/{property}"
+backend = "rust"
+note = "ProgramIndicatorController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1207,6 +1417,12 @@ note = "ProgramIndicatorGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/programIndicatorGroups/{uid}/{property}"
+backend = "rust"
+note = "ProgramIndicatorGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/programIndicatorGroups/{uid}/gist"
 backend = "rust"
 note = "ProgramIndicatorGroupController#getObjectGist"
@@ -1234,6 +1450,12 @@ methods = ["GET", "HEAD"]
 path = "/api/trackedEntityTypes/{uid}"
 backend = "rust"
 note = "TrackedEntityTypeController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityTypes/{uid}/{property}"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1267,6 +1489,12 @@ note = "RelationshipTypeController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/relationshipTypes/{uid}/{property}"
+backend = "rust"
+note = "RelationshipTypeController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/relationshipTypes/{uid}/gist"
 backend = "rust"
 note = "RelationshipTypeController#getObjectGist"
@@ -1294,6 +1522,12 @@ methods = ["GET", "HEAD"]
 path = "/api/programs/{uid}"
 backend = "rust"
 note = "TrackedEntityTypeController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programs/{uid}/{property}"
+backend = "rust"
+note = "ProgramController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1327,6 +1561,12 @@ note = "TrackedEntityTypeController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/trackedEntityAttributes/{uid}/{property}"
+backend = "rust"
+note = "TrackedEntityAttributeController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/trackedEntityAttributes/{uid}/gist"
 backend = "rust"
 note = "TrackedEntityTypeController#getObjectGist"
@@ -1354,6 +1594,12 @@ methods = ["GET", "HEAD"]
 path = "/api/predictors/{uid}"
 backend = "rust"
 note = "PredictorController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictors/{uid}/{property}"
+backend = "rust"
+note = "PredictorController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1387,6 +1633,12 @@ note = "PredictorGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/predictorGroups/{uid}/{property}"
+backend = "rust"
+note = "PredictorGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/predictorGroups/{uid}/gist"
 backend = "rust"
 note = "PredictorGroupController#getObjectGist"
@@ -1414,6 +1666,12 @@ methods = ["GET", "HEAD"]
 path = "/api/dataEntryForms/{uid}"
 backend = "rust"
 note = "DataEntryFormController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataEntryForms/{uid}/{property}"
+backend = "rust"
+note = "DataEntryFormController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1447,6 +1705,12 @@ note = "DataApprovalLevelController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/dataApprovalLevels/{uid}/{property}"
+backend = "rust"
+note = "DataApprovalLevelController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/dataApprovalLevels/{uid}/gist"
 backend = "rust"
 note = "DataApprovalLevelController#getObjectGist"
@@ -1474,6 +1738,12 @@ methods = ["GET", "HEAD"]
 path = "/api/dataApprovalWorkflows/{uid}"
 backend = "rust"
 note = "DataApprovalWorkflowController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalWorkflows/{uid}/{property}"
+backend = "rust"
+note = "DataApprovalWorkflowController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1507,6 +1777,12 @@ note = "DataSetNotificationTemplateController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/dataSetNotificationTemplates/{uid}/{property}"
+backend = "rust"
+note = "DataSetNotificationTemplateController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/dataSetNotificationTemplates/{uid}/gist"
 backend = "rust"
 note = "DataSetNotificationTemplateController#getObjectGist"
@@ -1534,6 +1810,12 @@ methods = ["GET", "HEAD"]
 path = "/api/programNotificationTemplates/{uid}"
 backend = "rust"
 note = "ProgramNotificationTemplateController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programNotificationTemplates/{uid}/{property}"
+backend = "rust"
+note = "ProgramNotificationTemplateController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1567,6 +1849,12 @@ note = "ExternalMapLayerController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/externalMapLayers/{uid}/{property}"
+backend = "rust"
+note = "ExternalMapLayerController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/externalMapLayers/{uid}/gist"
 backend = "rust"
 note = "ExternalMapLayerController#getObjectGist"
@@ -1594,6 +1882,12 @@ methods = ["GET", "HEAD"]
 path = "/api/validationRuleGroups/{uid}"
 backend = "rust"
 note = "ValidationRuleGroupController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRuleGroups/{uid}/{property}"
+backend = "rust"
+note = "ValidationRuleGroupController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1627,6 +1921,12 @@ note = "ValidationRuleController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/validationRules/{uid}/{property}"
+backend = "rust"
+note = "ValidationRuleController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/validationRules/{uid}/gist"
 backend = "rust"
 note = "ValidationRuleController#getObjectGist"
@@ -1654,6 +1954,12 @@ methods = ["GET", "HEAD"]
 path = "/api/sqlViews/{uid}"
 backend = "rust"
 note = "SqlViewController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sqlViews/{uid}/{property}"
+backend = "rust"
+note = "SqlViewController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1687,6 +1993,12 @@ note = "DocumentController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/documents/{uid}/{property}"
+backend = "rust"
+note = "DocumentController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/documents/{uid}/gist"
 backend = "rust"
 note = "DocumentController#getObjectGist"
@@ -1714,6 +2026,12 @@ methods = ["GET", "HEAD"]
 path = "/api/expressionDimensionItems/{uid}"
 backend = "rust"
 note = "ExpressionDimensionItemController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/expressionDimensionItems/{uid}/{property}"
+backend = "rust"
+note = "ExpressionDimensionItemController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1747,6 +2065,12 @@ note = "UserController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/users/{uid}/{property}"
+backend = "rust"
+note = "UserController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/users/{uid}/gist"
 backend = "rust"
 note = "UserController#getObjectGist"
@@ -1774,6 +2098,12 @@ methods = ["GET", "HEAD"]
 path = "/api/reports/{uid}"
 backend = "rust"
 note = "ReportController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/reports/{uid}/{property}"
+backend = "rust"
+note = "ReportController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1807,6 +2137,12 @@ note = "EventFilterController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/eventFilters/{uid}/{property}"
+backend = "rust"
+note = "EventFilterController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/eventFilters/{uid}/gist"
 backend = "rust"
 note = "EventFilterController#getObjectGist"
@@ -1834,6 +2170,12 @@ methods = ["GET", "HEAD"]
 path = "/api/trackedEntityInstanceFilters/{uid}"
 backend = "rust"
 note = "TrackedEntityFilterController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityInstanceFilters/{uid}/{property}"
+backend = "rust"
+note = "TrackedEntityFilterController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1867,6 +2209,12 @@ note = "ProgramStageWorkingListController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/programStageWorkingLists/{uid}/{property}"
+backend = "rust"
+note = "ProgramStageWorkingListController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/programStageWorkingLists/{uid}/gist"
 backend = "rust"
 note = "ProgramStageWorkingListController#getObjectGist"
@@ -1897,6 +2245,12 @@ note = "DashboardController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
+path = "/api/dashboards/{uid}/{property}"
+backend = "rust"
+note = "DashboardController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
 path = "/api/dashboards/{uid}/gist"
 backend = "rust"
 note = "DashboardController#getObjectGist"
@@ -1924,6 +2278,12 @@ methods = ["GET", "HEAD"]
 path = "/api/dashboardItems/{uid}"
 backend = "rust"
 note = "DashboardItemController#getObject"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboardItems/{uid}/{property}"
+backend = "rust"
+note = "DashboardItemController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]

@@ -43,6 +43,7 @@ use crate::http::{RequestContext, fallback, json_response};
 use crate::params::Params;
 use crate::{AppState, Authenticated};
 
+pub(crate) mod csv;
 pub(crate) mod list;
 pub(crate) mod me;
 mod nested;
@@ -66,6 +67,17 @@ pub fn routes() -> Router<Arc<AppState>> {
                       req: Request| { get_object(state, user, uid, req, schema) },
             ),
         );
+        // the last two have a route of their own for other methods
+        for property in ["{property}", "sharing", "translations"] {
+            r = r.route(
+                &format!("/api{endpoint}/{{uid}}/{property}"),
+                get(
+                    move |state: State<Arc<AppState>>, user: Authenticated, req: Request| {
+                        get_object_property(state, user, req, schema)
+                    },
+                ),
+            );
+        }
     }
     r
 }
@@ -84,6 +96,13 @@ pub fn is_object_path(normalized_path: &str) -> bool {
                     .is_some_and(is_uid_segment)
             })
     })
+}
+
+/// `/api/{type}/{uid}/{property}`.
+pub fn is_property_path(normalized_path: &str) -> bool {
+    normalized_path
+        .rsplit_once('/')
+        .is_some_and(|(object, _)| is_object_path(object))
 }
 
 /// The mapping's pattern `{uid:[a-zA-Z0-9]{11}}`.
@@ -2338,7 +2357,55 @@ async fn get_object(
     }
     let parts = RequestParts::of(&req);
     drop(req);
-    match object(&state, &user, &uid, &parts, schema).await {
+    match object(&state, &user, &uid, &parts, schema, None).await {
+        Ok(r) => r,
+        Err(NotPorted(reason)) => fallback(reason),
+    }
+}
+
+/// Paths below an object that have a handler of their own, where Java has a property too or might
+/// get one.
+const NOT_PROPERTIES: [&str; 14] = [
+    "gist",
+    "metadata",
+    "version",
+    "form",
+    "categoryCombos",
+    "dataValueSet",
+    "operands",
+    "design",
+    "data",
+    "ancestors",
+    "children",
+    "descendants",
+    "parents",
+    "errors",
+];
+
+/// `getObjectProperty`: the object with this property alone.
+async fn get_object_property(
+    State(state): State<Arc<AppState>>,
+    Authenticated(user): Authenticated,
+    req: Request,
+    schema: &'static RegisteredSchema,
+) -> Response {
+    let (uid, property) = {
+        let mut segments = req.uri().path().trim_end_matches('/').rsplit('/');
+        let property = segments.next().unwrap_or_default().to_string();
+        (segments.next().unwrap_or_default().to_string(), property)
+    };
+    if !is_uid_segment(&uid) {
+        return fallback("not an object id");
+    }
+    if !json_requested(&req) {
+        return fallback("content negotiation");
+    }
+    if NOT_PROPERTIES.contains(&property.as_str()) || schema.property(&property).is_none() {
+        return fallback("not a property");
+    }
+    let parts = RequestParts::of(&req);
+    drop(req);
+    match object(&state, &user, &uid, &parts, schema, Some(&property)).await {
         Ok(r) => r,
         Err(NotPorted(reason)) => fallback(reason),
     }
@@ -2423,6 +2490,13 @@ fn prepare<'u>(
     let locale = Locale::parse(&locale_text).map_err(|_| NotPorted("locale"))?;
 
     let paths = dhis_query::fields::parse(fields).map_err(|_| NotPorted("fields"))?;
+    // the items of a dimension have no schema here, so a preset would select nothing of them
+    if paths.iter().any(|p| {
+        let segments = p.path.segments();
+        segments.len() > 1 && segments[0] == "items" && segments[1].starts_with([':', '*'])
+    }) {
+        return Err(NotPorted("item fields"));
+    }
     let selection = select(&paths, &schema.klass).map_err(|_| NotPorted("transformers"))?;
 
     let attributes = nested::AttributeFields::plan(schema, &selection.includes, &paths, || {
@@ -2606,10 +2680,13 @@ async fn object(
     uid: &str,
     req: &RequestParts,
     schema: &'static RegisteredSchema,
+    property: Option<&str>,
 ) -> Result<Response, NotPorted> {
     let db = state.db.as_ref().ok_or(NotPorted("no database"))?;
     let params = Params::parse(req.query.as_deref());
     let defaults = match params.all("defaults").as_slice() {
+        // getObjectProperty does not read it
+        _ if property.is_some() => None,
         [] | ["INCLUDE"] => None,
         ["EXCLUDE"] => Some(default_objects(db).await?),
         _ => return Err(NotPorted("defaults parameter")),
@@ -2617,14 +2694,18 @@ async fn object(
     // getFieldsObject(): `*` unless given
     let fields = {
         let all = params.all("fields");
-        if all.is_empty() || all.iter().all(|f| f.is_empty()) {
+        let none = all.is_empty() || all.iter().all(|f| f.is_empty());
+        if let Some(property) = property {
+            let of_it = if none { ":all".into() } else { all.join(",") };
+            format!("{property}[{of_it}]")
+        } else if none {
             "*".to_string()
         } else {
             all.join(",")
         }
     };
     // getFieldsJsonList(): the default of lists, also where Java uses it for an object
-    let list_fields = if params.all("fields").iter().all(|f| f.is_empty()) {
+    let list_fields = if property.is_none() && params.all("fields").iter().all(|f| f.is_empty()) {
         "id,displayName"
     } else {
         &fields

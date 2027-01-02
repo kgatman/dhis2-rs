@@ -35,6 +35,8 @@ pub(crate) struct ListRequest {
     pub users: super::users::UserFilter,
     /// `defaults=EXCLUDE`.
     pub exclude_defaults: bool,
+    /// The list as CSV; `fields` are those of its columns.
+    pub csv: Option<super::csv::Csv>,
 }
 
 /// `Pager.DEFAULT_PAGE_SIZE`.
@@ -214,7 +216,7 @@ pub(crate) async fn object_list(
             tracing::warn!(error = %e, "metadata list query failed");
             NotPorted("query failed")
         })?;
-    let total = if paging.is_none() {
+    let total = if paging.is_none() || list.csv.is_some() {
         None
     } else if matches.is_some() {
         matches
@@ -251,6 +253,15 @@ pub(crate) async fn object_list(
     let items = prep
         .rows_json(db, &page, &api, defaults.as_ref(), false)
         .await?;
+
+    if let Some(csv) = &list.csv {
+        let mut r = crate::http::json_text_response(csv.write(&items)?);
+        r.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/csv;charset=UTF-8"),
+        );
+        return Ok(r);
+    }
 
     let mut out = String::from("{");
     if let Some(total) = total {

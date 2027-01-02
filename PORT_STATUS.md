@@ -23,7 +23,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2486 | 0 | 617 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2007 | 0 | 1096 |
 | — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -363,6 +363,22 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
    are lost on a gateway restart (those sessions fall back until their users log in again, G8).
    Token (PAT/OAuth2 bearer) requests always fall back on identity routes; supporting them needs
    the token's user (Java resolves it per request: a database lookup like basic auth).
+
+## CSV and single properties
+
+- For the 60 types whose lists are in Rust: the three Gist handlers as CSV (`/gist.csv` or `Accept:
+  text/csv`), lists as CSV (`getObjectListCsv`) and `GET /{type}/{uid}/{property}`.
+- The two kinds of CSV are written differently. Gist (`CsvBuilder`) trims, quotes only where it has to,
+  writes the number of items for lists of several, and dates with the zone's offset. Lists (Jackson)
+  quote every text longer than 24 characters or with a character up to the separator, leave fields out
+  that are neither simple nor collections of objects, and are empty without rows, even of a header.
+- A list as CSV never goes through the Gist bridge. Java orders the columns of a preset (`fields=*`)
+  anew when it starts.
+- Goes to Java: values that Java prints with their identity (`sharing`, `translations`), presets and
+  attributes as columns of a list, every error (a page of HTML for a `.csv` path), several types in
+  `Accept` with CSV among them, and presets for the `items` of a dimension, which Rust left empty
+  before.
+- `ci/e2e/compare-csv.py`: 11,098 of 11,098 equal, 9,136 answered by Rust, in 18 seconds.
 
 ## Gist extras (session 3)
 

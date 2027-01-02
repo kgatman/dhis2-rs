@@ -7,7 +7,9 @@
 
 use dhis_core_model::java::json::double_to_string;
 
-use super::plan::{ListPlan, OutputType, Slot};
+use dhis_core_model::java::time::{SYSTEM_TZ, parse_local_date_time, zone_offset};
+
+use super::plan::{ColumnType, JsonKind, ListPlan, OutputType, Slot};
 use super::{Result, Unsupported};
 
 /// A value of a fetched row.
@@ -436,6 +438,165 @@ pub fn render_list(
     out.push_str(&elements);
     out.push('}');
     Ok(out)
+}
+
+/// Renders rows as CSV (`GistOutput.toCsv`, `CsvBuilder`).
+pub fn render_csv(plan: &ListPlan, mut rows: Vec<Vec<Cell>>, headless: bool) -> Result<String> {
+    let mut out = String::new();
+    if !headless {
+        for (i, p) in plan.output.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            csv_text(&mut out, &p.path, i == 0);
+        }
+        out.push('\n');
+    }
+    for row in rows.iter_mut() {
+        if row.len() != plan.slots.len() {
+            return Err(Unsupported("row width"));
+        }
+        if row.len() == 1 && row[0] == Cell::Null {
+            return Err(Unsupported("null single-column row"));
+        }
+        transform(plan, row);
+        for (i, p) in plan.output.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            csv_value(&mut out, p.ty, &plan.slots[i], &row[i], i == 0)?;
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// `CsvBuilder#writeCharSequence`: trimmed, quoted only when it has to be; an empty first column
+/// is written as `""`.
+fn csv_text(out: &mut String, s: &str, first: bool) {
+    let s = s.trim_matches(|c| c <= ' ');
+    if s.is_empty() {
+        if first {
+            out.push_str("\"\"");
+        }
+    } else if s.contains([',', '"', '\r', '\n']) {
+        out.push('"');
+        out.push_str(&s.replace('"', "\"\""));
+        out.push('"');
+    } else {
+        out.push_str(s);
+    }
+}
+
+/// `CsvBuilder#writeField`: of arrays and collections with several items only their number.
+fn csv_value(
+    out: &mut String,
+    ty: OutputType,
+    slot: &Slot,
+    cell: &Cell,
+    first: bool,
+) -> Result<()> {
+    let text = match (ty, cell) {
+        (_, Cell::Null) => String::new(),
+        (_, Cell::Array(items)) if items.is_empty() => String::new(),
+        (_, Cell::Array(items)) if items.len() > 1 => format!("({} elements)", items.len()),
+        (OutputType::StringArray, Cell::Array(items)) => items[0].clone().unwrap_or_default(),
+        // `IdObject` prints its identity hash
+        (_, Cell::Array(_)) => return Err(Unsupported("CSV of an object")),
+        // toIso8601: with the offset of the server's zone
+        (OutputType::Date, Cell::Text(s)) => parse_local_date_time(s, &SYSTEM_TZ)
+            .and_then(|at| zone_offset(at, &SYSTEM_TZ))
+            .map(|offset| format!("{s}{offset}"))
+            .ok_or(Unsupported("date"))?,
+        (OutputType::String, Cell::Text(s)) => s.clone(),
+        (OutputType::Double, Cell::Double(d)) => double_to_string(*d),
+        (OutputType::Integer, Cell::Int(i)) => i.to_string(),
+        (OutputType::Boolean, Cell::Bool(b)) => b.to_string(),
+        // Map#toString
+        (OutputType::StringMap, Cell::Map(m)) => {
+            let entries: Vec<String> = m.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            format!("{{{}}}", entries.join(", "))
+        }
+        (OutputType::Raw, Cell::Raw(json)) => csv_object(slot, json)?,
+        _ => return Err(Unsupported("value of unexpected type")),
+    };
+    csv_text(out, &text, first);
+    Ok(())
+}
+
+/// The members of an object of strings, in their order.
+struct AttributeTexts(Vec<(String, String)>);
+
+impl<'de> serde::Deserialize<'de> for AttributeTexts {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = AttributeTexts;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an object of strings")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<AttributeTexts, A::Error> {
+                let mut out = Vec::new();
+                while let Some(member) = map.next_entry()? {
+                    out.push(member);
+                }
+                Ok(AttributeTexts(out))
+            }
+        }
+        d.deserialize_map(Visitor)
+    }
+}
+
+/// What `toString` of a value gives that JSON writes as an object or array.
+fn csv_object(slot: &Slot, json: &str) -> Result<String> {
+    let unsupported = Unsupported("CSV of an object");
+    match slot {
+        // LazyAttributeValues#toObjectJson: `{"<id>":{"value":"<text>"}}`
+        Slot::Sql(ColumnType::Json(JsonKind::AttributeValues)) => {
+            let values: AttributeTexts = serde_json::from_str(json).map_err(|_| unsupported)?;
+            let mut out = String::from("{");
+            for (i, (id, text)) in values.0.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_string(&mut out, id);
+                out.push_str(":{\"value\":");
+                write_string(&mut out, text);
+                out.push('}');
+            }
+            out.push('}');
+            Ok(out)
+        }
+        Slot::Sql(ColumnType::Json(
+            JsonKind::StringList | JsonKind::StringSet | JsonKind::Environments,
+        )) => {
+            let mut items: Vec<String> = serde_json::from_str(json).map_err(|_| unsupported)?;
+            Ok(match items.len() {
+                0 => String::new(),
+                1 => items.remove(0),
+                n => format!("({n} elements)"),
+            })
+        }
+        Slot::Access { .. } => {
+            let access: serde_json::Value = serde_json::from_str(json).map_err(|_| unsupported)?;
+            if access.get("data").is_some() {
+                return Err(unsupported);
+            }
+            let flag = |name: &str| access[name].as_bool().ok_or(unsupported);
+            Ok(format!(
+                "Access{{manage={}, write={}, read={}, update={}, delete={}, data=null}}",
+                flag("manage")?,
+                flag("write")?,
+                flag("read")?,
+                flag("update")?,
+                flag("delete")?
+            ))
+        }
+        _ => Err(unsupported),
+    }
 }
 
 /// The request URL as `ContextUtils#getRequestURL` builds it (Tomcat's scheme, server name and

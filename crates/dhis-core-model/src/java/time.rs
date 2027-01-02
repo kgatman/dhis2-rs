@@ -134,6 +134,15 @@ pub fn format_iso_millis_in(epoch_millis: i64, tz: &TimeZone) -> String {
     }
 }
 
+/// Joda's `Z` pattern: the zone's offset at that time (`+0200`).
+pub fn zone_offset(epoch_millis: i64, tz: &TimeZone) -> Option<String> {
+    let at = jiff::Timestamp::from_millisecond(epoch_millis).ok()?;
+    let minutes = tz.to_offset(at).seconds() / 60;
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let minutes = minutes.abs();
+    Some(format!("{sign}{:02}{:02}", minutes / 60, minutes % 60))
+}
+
 /// `LocalDateTime.parse(raw)` interpreted in `tz` (`ISO_LOCAL_DATE_TIME`: seconds and fraction
 /// optional).
 pub fn parse_local_date_time(raw: &str, tz: &TimeZone) -> Option<i64> {
