@@ -3561,6 +3561,30 @@ note = "DataSetNotificationTemplateController#replaceTranslations"
 
 [[route]]
 methods = ["POST"]
+path = "/api/relationshipTypes"
+backend = "rust"
+note = "RelationshipTypeController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/relationshipTypes/{uid}"
+backend = "rust"
+note = "RelationshipTypeController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/relationshipTypes/{uid}/sharing"
+backend = "rust"
+note = "RelationshipTypeController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/relationshipTypes/{uid}/translations"
+backend = "rust"
+note = "RelationshipTypeController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
 path = "/api/trackedEntityAttributes"
 backend = "rust"
 note = "TrackedEntityAttributeController#postJsonObject"

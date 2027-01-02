@@ -175,6 +175,12 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .text_if_absent(&[("featureType", "NONE")])
     .number_if_absent(&[("minAttributesRequiredToSearch", 1)])
     .never_deleted(),
+    WriteType::new(
+        RELATIONSHIP_TYPE,
+        &["bidirectional", "referral"],
+        &["code", "attributeValues"],
+    )
+    .never_deleted(),
     WriteType::new(DATA_SET_NOTIFICATION, &[], &["code"])
         .text_if_absent(&[("sendStrategy", "SINGLE_NOTIFICATION")])
         .number_if_absent(&[("relativeScheduledDays", 0)])
@@ -264,6 +270,8 @@ const TRACKED_ENTITY_TYPE: &str = "trackedEntityType";
 /// Of a tracked entity type, written with it: see [`TypeAttribute`].
 const TYPE_ATTRIBUTES: &str = "trackedEntityTypeAttributes";
 const TYPE_ATTRIBUTE_CLASS: &str = "org.hisp.dhis.trackedentity.TrackedEntityTypeAttribute";
+const RELATIONSHIP_TYPE: &str = "relationshipType";
+const CONSTRAINT_CLASS: &str = "org.hisp.dhis.relationship.RelationshipConstraint";
 const DATA_SET_NOTIFICATION: &str = "dataSetNotificationTemplate";
 /// Of a notification template, in a table of their own.
 const CHANNELS: &str = "deliveryChannels";
@@ -742,6 +750,8 @@ enum Column {
     Constants,
     /// A row of `expression` that belongs to the object. Each update writes a new one.
     Expression,
+    /// A `RelationshipConstraint` in a row of its own, as an expression.
+    Constraint,
     /// By name in the payload and by id in the column.
     PeriodType,
     /// `DeviceRenderTypeMap`: how each device shows a section.
@@ -765,6 +775,7 @@ impl Column {
             | Column::EmptySet
             | Column::Constants
             | Column::Expression
+            | Column::Constraint
             | Column::PeriodType
             | Column::RenderTypes
             | Column::Operators
@@ -789,6 +800,13 @@ struct Field {
     primitive: bool,
     /// For a [`Column::Reference`].
     reference: Option<Referenced>,
+}
+
+impl Field {
+    /// A part of the object that is written anew with every update.
+    fn has_own_row(&self) -> bool {
+        matches!(self.kind, Column::Expression | Column::Constraint)
+    }
 }
 
 /// The persisted properties every type has, written by rule rather than from the payload alone.
@@ -1007,6 +1025,7 @@ impl Target {
             let mut reference = None;
             let kind = match p.klass.as_deref() {
                 Some(EXPRESSION_CLASS) => Column::Expression,
+                Some(CONSTRAINT_CLASS) => Column::Constraint,
                 Some(PERIOD_TYPE_CLASS) => Column::PeriodType,
                 Some(klass) if mapped.kind == "many-to-one" => {
                     let other = Referenced::of(klass).ok_or(NotPorted("reference mapping"))?;
@@ -1074,6 +1093,7 @@ impl Target {
                         | Column::RenderTypes
                         | Column::Operators
                         | Column::Expression
+                        | Column::Constraint
                         | Column::PeriodType
                 );
             let (Some(column), true, true) =
@@ -1429,6 +1449,38 @@ impl Boundary {
         }
         Ok(out)
     }
+}
+
+/// A `RelationshipConstraint`: the references by uid.
+fn constraint(raw: &RawValue) -> Result<Value, NotPorted> {
+    let bad = NotPorted("payload: constraint");
+    let Members(members) = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    let mut out = serde_json::Map::new();
+    for (name, raw) in &members {
+        let value = match name.as_str() {
+            _ if raw.get() == "null" => Value::Null,
+            "relationshipEntity" => string(raw)?.into(),
+            "trackedEntityType" | "program" | "programStage" => reference(raw)?.into(),
+            "trackerDataView" => {
+                let Members(lists) = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+                let mut view = serde_json::Map::new();
+                for (name, raw) in &lists {
+                    let uids: Vec<String> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+                    let distinct: std::collections::HashSet<&String> = uids.iter().collect();
+                    if !["attributes", "dataElements"].contains(&name.as_str())
+                        || distinct.len() < uids.len()
+                    {
+                        return Err(bad);
+                    }
+                    view.insert(name.clone(), uids.into());
+                }
+                view.into()
+            }
+            _ => return Err(bad),
+        };
+        out.insert(name.clone(), value);
+    }
+    Ok(out.into())
 }
 
 /// An `Expression`, with everything that is stored of it. Java does not check what it says.
@@ -1963,6 +2015,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                     Stored::Text(value)
                 }
                 Column::Expression if is_null => Stored::Text(None),
+                Column::Constraint => Stored::Json(constraint(raw)?),
                 Column::Expression => Stored::Json(expression(raw)?),
                 Column::PeriodType => Stored::Text(string(raw)?),
                 Column::Reference if is_null => Stored::Reference(None),
@@ -4365,7 +4418,7 @@ impl Writer<'_> {
             before.boundaries.clone_from(&after.boundaries);
             before.levels = after.levels;
             let styles: Vec<&'static str> = (self.target.fields.iter())
-                .filter(|f| matches!(f.kind, Column::Style | Column::Expression))
+                .filter(|f| f.kind == Column::Style || f.has_own_row())
                 .map(|f| f.name)
                 .filter(|name| {
                     let value = before.values.get(name);
@@ -4431,7 +4484,13 @@ impl Writer<'_> {
         self.note_parent(persisted.id).await?;
         if !old_expressions.is_empty() {
             let ids: Vec<i64> = old_expressions.into_values().collect();
-            sqlx::query("delete from expression where expressionid = any($1)")
+            let delete = match schema.singular.as_str() {
+                RELATIONSHIP_TYPE => {
+                    "delete from relationshipconstraint where relationshipconstraintid = any($1)"
+                }
+                _ => "delete from expression where expressionid = any($1)",
+            };
+            sqlx::query(delete)
                 .bind(ids)
                 .execute(&mut *self.tx)
                 .await
@@ -4475,13 +4534,13 @@ impl Writer<'_> {
             .ok_or(NotPorted("payload: unknown reference"))
     }
 
-    /// The stored expressions of the object, by property.
+    /// The stored expressions or constraints of the object, by property.
     async fn expressions(&mut self, id: i64) -> Result<BTreeMap<&'static str, i64>, NotPorted> {
         let mut ids = BTreeMap::new();
         let target = self.target;
-        for f in (target.fields.iter()).filter(|f| f.kind == Column::Expression) {
+        for f in (target.fields.iter()).filter(|f| f.has_own_row()) {
             let sql = format!(
-                "select {} from {} where {} = $1",
+                "select {}::bigint from {} where {} = $1",
                 f.column, target.table, target.id_column
             );
             let expression: Option<i64> = sqlx::query_scalar(AssertSqlSafe(sql))
@@ -4494,13 +4553,97 @@ impl Writer<'_> {
         Ok(ids)
     }
 
-    /// Writes the payload's expressions and puts their ids in their place.
+    /// `RelationshipTypeObjectBundleHook`: what a constraint can have depends on its kind.
+    async fn store_constraint(&mut self, c: &Value) -> Result<i64, NotPorted> {
+        let bad = NotPorted("payload: constraint");
+        let of = |name: &str| c[name].as_str().map(str::to_owned);
+        let list = |name: &str| -> Vec<String> {
+            let view = c["trackerDataView"][name].as_array().into_iter().flatten();
+            view.filter_map(|v| v.as_str().map(str::to_owned)).collect()
+        };
+        let mut ids = [None; 3];
+        for (id, (name, klass)) in ids.iter_mut().zip([
+            (
+                "trackedEntityType",
+                "org.hisp.dhis.trackedentity.TrackedEntityType",
+            ),
+            ("program", PROGRAM_CLASS),
+            ("programStage", "org.hisp.dhis.program.ProgramStage"),
+        ]) {
+            if let Some(uid) = of(name) {
+                let to = Referenced::of(klass).ok_or(NotPorted("reference mapping"))?;
+                *id = self.resolve(to, &[uid]).await?.first().copied();
+            }
+        }
+        let [entity_type, program, stage] = ids;
+        let kind = c["relationshipEntity"].as_str().ok_or(bad)?;
+        let (attributes, elements) = (list("attributes"), list("dataElements"));
+        let allowed = match kind {
+            "TRACKED_ENTITY_INSTANCE" => {
+                entity_type.is_some() && stage.is_none() && elements.is_empty()
+            }
+            "PROGRAM_INSTANCE" => {
+                entity_type.is_none() && stage.is_none() && program.is_some() && elements.is_empty()
+            }
+            "PROGRAM_STAGE_INSTANCE" => entity_type.is_none() && stage.is_some(),
+            _ => false,
+        };
+        if !allowed {
+            return Err(bad);
+        }
+        let known: bool = sqlx::query_scalar(
+            "select $1::text[] <@ array(select t.uid::text from trackedentityattribute t where \
+             exists (select from trackedentitytypeattribute a where a.trackedentitytypeid = $2 \
+             and a.trackedentityattributeid = t.trackedentityattributeid) or exists (select from \
+             program_attributes a join program p using (programid) where a.programid = $3 \
+             and a.trackedentityattributeid = t.trackedentityattributeid \
+             and (p.type = 'WITH_REGISTRATION' or $4 <> 'PROGRAM_INSTANCE'))) \
+             and $5::text[] <@ array(select d.uid::text from programstagedataelement s \
+             join dataelement d using (dataelementid) where s.programstageid = $6)",
+        )
+        .bind(&attributes)
+        .bind(entity_type)
+        .bind(program)
+        .bind(kind)
+        .bind(&elements)
+        .bind(stage)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        if !known {
+            return Err(bad);
+        }
+        let view = c["trackerDataView"].is_object().then(|| {
+            serde_json::json!({"attributes": attributes, "dataElements": elements}).to_string()
+        });
+        sqlx::query_scalar(
+            "insert into relationshipconstraint (relationshipconstraintid, entity, \
+             trackedentitytypeid, programid, programstageid, dataview) values \
+             (nextval('hibernate_sequence'), $1, $2, $3, $4, $5::jsonb) \
+             returning relationshipconstraintid::bigint",
+        )
+        .bind(kind)
+        .bind(entity_type)
+        .bind(program)
+        .bind(stage)
+        .bind(view)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)
+    }
+
+    /// Writes the payload's expressions and constraints and puts their ids in their place.
     async fn store_expressions(&mut self, payload: &mut Payload) -> Result<(), NotPorted> {
         let target = self.target;
-        for f in (target.fields.iter()).filter(|f| f.kind == Column::Expression) {
+        for f in (target.fields.iter()).filter(|f| f.has_own_row()) {
             let Some(Stored::Json(e)) = payload.values.get(f.name) else {
                 continue;
             };
+            if f.kind == Column::Constraint {
+                let id = self.store_constraint(&e.clone()).await?;
+                payload.values.insert(f.name, Stored::Row(id));
+                continue;
+            }
             let id: i64 = sqlx::query_scalar(
                 "insert into expression (expressionid, expression, description, slidingwindow, \
                  missingvaluestrategy, translations) values (nextval('hibernate_sequence'), \
@@ -5524,6 +5667,18 @@ impl Writer<'_> {
                      'missingValueStrategy', x.missingvaluestrategy, \
                      'translations', coalesce(x.translations, '[]')) \
                      from expression x where x.expressionid = e.{column})"
+                ),
+                None if of_kind(name, Column::Constraint) => format!(
+                    "'{name}', (select json_strip_nulls(json_build_object(\
+                     'relationshipEntity', x.entity, \
+                     'trackedEntityType', (select json_build_object('id', t.uid) \
+                     from trackedentitytype t where t.trackedentitytypeid = x.trackedentitytypeid), \
+                     'program', (select json_build_object('id', p.uid) \
+                     from program p where p.programid = x.programid), \
+                     'programStage', (select json_build_object('id', s.uid) \
+                     from programstage s where s.programstageid = x.programstageid), \
+                     'trackerDataView', x.dataview)) \
+                     from relationshipconstraint x where x.relationshipconstraintid = e.{column})"
                 ),
                 None if of_kind(name, Column::PeriodType) => format!(
                     "'{name}', (select x.name from periodtype x where x.periodtypeid = e.{column})"

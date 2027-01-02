@@ -290,6 +290,8 @@ class Type:
             add("set the translations, with channels", "PUT", {"translations": TRANSLATIONS}, channels, sub="/translations")
             add("create with a channel twice", "POST", {"deliveryChannels": ["SMS", "SMS"]})
             add("create with channels null", "POST", {"deliveryChannels": None}, by="java")
+        if self.name == "relationshipTypes":
+            self.build_relationship_types()
         if self.name == "trackedEntityTypes":
             self.build_tracked_entity_types()
         if self.name == "reports":
@@ -599,6 +601,42 @@ class Type:
         add("access control, with attributes", "POST", {"object": {"publicAccess": "r-------"}}, few,
             path=f"/api/sharing?type=trackedEntityType&id={self.uid()}")
         add("delete with attributes", "DELETE", None, few, by="java")
+
+    def build_relationship_types(self):
+        """Java writes both constraints anew with each update."""
+        add = self.add
+        view = lambda attributes=(), elements=(): {"trackerDataView": {"attributes": list(attributes), "dataElements": list(elements)}}
+        entity = lambda uid="Crp0TETy001", **v: {"relationshipEntity": "TRACKED_ENTITY_INSTANCE", "trackedEntityType": {"id": uid}} | v
+        enrolment = lambda uid="Crp0Prog010", **v: {"relationshipEntity": "PROGRAM_INSTANCE", "program": {"id": uid}} | v
+        event = lambda uid="Crp0PStg001", **v: {"relationshipEntity": "PROGRAM_STAGE_INSTANCE", "programStage": {"id": uid}} | v
+        of = lambda c, side="toConstraint": {side: c}
+        for name, c in (("an entity with attributes", entity(**view(["Crp0TEA0001", "Crp0TEA0000"]))), ("an entity of a program", entity(program={"id": "Crp0Prog011"})),
+                        ("an entity with attributes of its program", entity(program={"id": "Crp0Prog011"}, **view(["Crp0TEA0010", "Crp0TEA0000"]))),
+                        ("an enrolment with attributes", enrolment(**view(["Crp0TEA0001"]))), ("an enrolment without registration", enrolment("Crp0Prog001")),
+                        ("an event with data elements", event(**view([], ["Crp0DEl0000"]))), ("an event of a program", event(program={"id": "Crp0Prog010"})),
+                        ("an event with attributes of its program", event(program={"id": "Crp0Prog010"}, **view(["Crp0TEA0001"]))),
+                        ("nulls", entity(program=None, programStage=None, trackerDataView=None)), ("an empty view", entity(trackerDataView={})),
+                        ("a private entity type", entity("Crp0TETy002")), ("a view with one list", entity(trackerDataView={"attributes": ["Crp0TEA0000"]}))):
+            add(f"create with {name}", "POST", of(c))
+            add(f"patch nothing, {name}", "PATCH", [], of(c))
+        for name, c in (("no kind", {"trackedEntityType": {"id": "Crp0TETy001"}}), ("an unknown kind", entity(relationshipEntity="NOSUCH")),
+                        ("an entity without a type", {"relationshipEntity": "TRACKED_ENTITY_INSTANCE"}), ("an entity with a stage", entity(programStage={"id": "Crp0PStg001"})),
+                        ("an entity with other attributes", entity(**view(["Crp0TEA0010"]))), ("an entity with data elements", entity(**view([], ["Crp0DEl0000"]))),
+                        ("an unknown entity type", entity("Crp0Nosuch1")), ("an enrolment without a program", {"relationshipEntity": "PROGRAM_INSTANCE"}),
+                        ("an enrolment with an entity type", enrolment(trackedEntityType={"id": "Crp0TETy001"})), ("an enrolment with a stage", enrolment(programStage={"id": "Crp0PStg001"})),
+                        ("an enrolment with other attributes", enrolment(**view(["Crp0TEA0000"]))), ("an enrolment with data elements", enrolment(**view([], ["Crp0DEl0000"]))),
+                        ("an event without a stage", {"relationshipEntity": "PROGRAM_STAGE_INSTANCE"}), ("an event with an entity type", event(trackedEntityType={"id": "Crp0TETy001"})),
+                        ("an event with other data elements", event(**view([], ["Crp0DEl0002"]))), ("an event with attributes", event(**view(["Crp0TEA0001"])))):
+            add(f"create with {name}", "POST", of(c), by="java")
+        add("create with a private entity type as corpuseditor", "POST", of(entity("Crp0TETy002")), user="corpuseditor", by="java")
+        add("replace, a constraint", "PUT", of(event(), "fromConstraint"), warm=True)
+        add("replace, the same constraints", "PUT", None, None, warm=True)
+        add("replace, the constraints exchanged", "PUT", {"fromConstraint": enrolment(), "toConstraint": entity()}, warm=True)
+        add("patch the name", "PATCH", [put("name", f"Patched {self.uid()}")], self.others, warm=True)
+        add("patch a constraint", "PATCH", [put("toConstraint", entity(**view(["Crp0TEA0001"])))], warm=True)
+        add("patch: remove a constraint", "PATCH", [{"op": "remove", "path": "/toConstraint"}], by="java")
+        add("set the sharing, other values", "PUT", {"public": "r-------"}, self.others, sub="/sharing")
+        add("set the translations, other values", "PUT", {"translations": TRANSLATIONS}, self.others, sub="/translations")
 
     def build_legend_sets(self):
         """Java writes all legends anew with each update of their set."""
@@ -1147,6 +1185,14 @@ TYPES = [
                   ("recipientUserGroup", {"id": "Crp0Nosuch1"})),
          members=("dataSets", ["(select datasetnotificationtemplateid, datasetid::text as e from datasetnotification_datasets union all select datasetnotificationtemplateid, deliverychannel from datasetnotificationtemplate_deliverychannel) m", "datasetnotificationtemplateid", "e"],
                   "dataSets", ("Crp0DSet000", "Crp0DSet002", "Crp0DSet001"))),
+    Type("relationshipTypes", "relationshiptype", "CrpWrRTy",
+         {"fromToName": "parent of", "fromConstraint": {"relationshipEntity": "TRACKED_ENTITY_INSTANCE", "trackedEntityType": {"id": "Crp0TETy001"}},
+          "toConstraint": {"relationshipEntity": "PROGRAM_INSTANCE", "program": {"id": "Crp0Prog010"}}},
+         {"description": "about", "toFromName": "child of", "bidirectional": True, "referral": True,
+          "toConstraint": {"relationshipEntity": "PROGRAM_STAGE_INSTANCE", "programStage": {"id": "Crp0PStg001"},
+                           "trackerDataView": {"attributes": [], "dataElements": ["Crp0DEl0001", "Crp0DEl0000"]}}},
+         zero=("description", "toFromName", "bidirectional", "referral"), never_deleted=True, has=("sharing", "attributes"),
+         invalid=(("fromToName", None), ("fromToName", "x" * 256), ("name", "Corpus relationship type 1"), ("fromConstraint", None), ("toConstraint", {}))),
     Type("programSections", "programsection", "CrpWrPSc", {"program": {"id": "Crp0Prog010"}, "sortOrder": 7},
          {"description": "about", "sortOrder": 3, "formName": "form", "renderType": {"MOBILE": {"type": "MATRIX"}, "DESKTOP": {"type": "LISTING"}},
           "style": {"color": "#fff"}},
