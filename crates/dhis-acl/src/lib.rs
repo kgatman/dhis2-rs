@@ -150,6 +150,11 @@ fn check_metadata_sharing_permission(user: &User, sharing: &Sharing, p: Permissi
     check_owner(user, sharing) || check_sharing_permission(user, sharing, p)
 }
 
+/// `checkMetadataSharingPermission(user, object, WRITE)`.
+pub fn can_write_by_sharing(user: &User, sharing: &Sharing) -> bool {
+    check_metadata_sharing_permission(user, sharing, Permission::Write)
+}
+
 /// `canMakePublic`.
 pub fn can_make_public(user: &User, schema: &RegisteredSchema) -> bool {
     schema.shareable && user.can_access(&auth(schema, "CREATE_PUBLIC"))

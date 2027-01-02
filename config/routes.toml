@@ -3591,6 +3591,78 @@ note = "ExpressionDimensionItemController#replaceTranslations"
 
 [[route]]
 methods = ["POST"]
+path = "/api/eventFilters"
+backend = "rust"
+note = "EventFilterController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/eventFilters/{uid}"
+backend = "rust"
+note = "EventFilterController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/eventFilters/{uid}/sharing"
+backend = "rust"
+note = "EventFilterController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/eventFilters/{uid}/translations"
+backend = "rust"
+note = "EventFilterController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/trackedEntityInstanceFilters"
+backend = "rust"
+note = "TrackedEntityFilterController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/trackedEntityInstanceFilters/{uid}"
+backend = "rust"
+note = "TrackedEntityFilterController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/trackedEntityInstanceFilters/{uid}/sharing"
+backend = "rust"
+note = "TrackedEntityFilterController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/trackedEntityInstanceFilters/{uid}/translations"
+backend = "rust"
+note = "TrackedEntityFilterController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/programStageWorkingLists"
+backend = "rust"
+note = "ProgramStageWorkingListController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/programStageWorkingLists/{uid}"
+backend = "rust"
+note = "ProgramStageWorkingListController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programStageWorkingLists/{uid}/sharing"
+backend = "rust"
+note = "ProgramStageWorkingListController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programStageWorkingLists/{uid}/translations"
+backend = "rust"
+note = "ProgramStageWorkingListController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
 path = "/api/dataSets"
 backend = "rust"
 note = "DataSetController#postJsonObject"

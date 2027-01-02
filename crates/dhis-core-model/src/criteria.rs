@@ -393,6 +393,36 @@ impl Item {
             .filter(|v| **v != Item::Null)
     }
 
+    /// The elements of an array; none for null and for what is no array.
+    pub fn items(&self) -> &[Item] {
+        match self {
+            Item::Array(items) => items,
+            _ => &[],
+        }
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Item::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// As the mapper of `JsonBinaryType` stores it: without nulls.
+    pub fn stored(&self) -> Value {
+        match self {
+            Item::Null => Value::Null,
+            Item::Bool(b) => (*b).into(),
+            Item::Int(i) => (*i).into(),
+            Item::Text(t) | Item::Date(t) => t.as_str().into(),
+            Item::Array(items) => items.iter().map(Item::stored).collect(),
+            Item::Object(_, members) => (members.iter())
+                .filter(|(_, v)| *v != Item::Null)
+                .map(|(name, v)| (name.to_string(), v.stored()))
+                .collect(),
+        }
+    }
+
     /// As a plain `ObjectMapper` writes it (Gist): with nulls, and dates as milliseconds.
     pub fn plain_json(&self) -> Option<String> {
         let mut out = String::new();
@@ -545,6 +575,20 @@ mod tests {
             .unwrap();
         // measured
         assert!(c.plain_json().unwrap().contains(r#""in":["zz","a","b"]"#));
+    }
+
+    #[test]
+    fn nulls_are_not_stored() {
+        let read = |json| Criteria::Event.read(json).unwrap().stored();
+        assert_eq!(read("{}"), serde_json::json!({"displayColumnOrder": []}));
+        let due =
+            r#"{"displayColumnOrder":null,"dueDate":{"startDate":"2024-02-03T00:00:00.000"}}"#;
+        assert_eq!(
+            read(due),
+            serde_json::json!({"dueDate": {
+                "startDate": "2024-02-03T00:00:00.000", "startBuffer": 0, "endBuffer": 0
+            }})
+        );
     }
 
     #[test]

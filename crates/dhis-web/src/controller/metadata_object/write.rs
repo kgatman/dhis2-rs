@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use axum::routing::{post, put};
 use dhis_auth::sessions::Identity;
 use dhis_config::ConfigurationKey as K;
+use dhis_core_model::criteria::Criteria;
 use dhis_core_model::java::{json, time};
 use dhis_core_model::uid::{generate_uid, is_valid_uid};
 use dhis_query::attribute_flags::{ATTRIBUTE, OBJECT_TYPES, flag_sql};
@@ -307,6 +308,9 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(EXPRESSION_ITEM, &[], &["code", "attributeValues"])
         .flag_if_absent(&[("slidingWindow", false)])
         .text_if_absent(&[("missingValueStrategy", "SKIP_IF_ALL_VALUES_MISSING")]),
+    WriteType::new(EVENT_FILTER, &[], &[]),
+    WriteType::new(ENTITY_FILTER, &["sortOrder"], &["code", "attributeValues"]).references_loaded(),
+    WriteType::new(WORKING_LIST, &[], &["code", "attributeValues"]).references_loaded(),
     WriteType::new(OPTION_SET, &["version"], &["attributeValues"])
         .positions_from(0)
         .never_deleted(),
@@ -348,6 +352,9 @@ const SET_ELEMENTS: &str = "dataSetElements";
 const SET_ELEMENT_CLASS: &str = "org.hisp.dhis.dataset.DataSetElement";
 const DATA_ELEMENT_CLASS: &str = "org.hisp.dhis.dataelement.DataElement";
 
+const EVENT_FILTER: &str = "eventFilter";
+const ENTITY_FILTER: &str = "trackedEntityInstanceFilter";
+const WORKING_LIST: &str = "programStageWorkingList";
 const EXPRESSION_ITEM: &str = "expressionDimensionItem";
 const PROGRAM: &str = "program";
 /// Of a program, written with it: see [`ProgramAttribute`]. In Java and in the API.
@@ -411,6 +418,7 @@ const PREDICTOR: &str = "predictor";
 const VALIDATION_RULE: &str = "validationRule";
 /// Of a validation rule: numbers, in a table of their own.
 const LEVELS: &str = "organisationUnitLevels";
+const ATTRIBUTE_OF_ENTITY_CLASS: &str = "org.hisp.dhis.trackedentity.TrackedEntityAttribute";
 const EXPRESSION_CLASS: &str = "org.hisp.dhis.expression.Expression";
 const PERIOD_TYPE_CLASS: &str = "org.hisp.dhis.period.PeriodType";
 const REPORT: &str = "report";
@@ -873,6 +881,8 @@ enum Column {
     Operators,
     /// A text that is JSON (`jbPlainString`).
     JsonText,
+    /// Saved search criteria.
+    Criteria(Criteria),
 }
 
 impl Column {
@@ -893,6 +903,7 @@ impl Column {
             | Column::RenderTypes
             | Column::Operators
             | Column::JsonText
+            | Column::Criteria(_)
             | Column::Date => Stored::Text(None),
             Column::Reference => Stored::Reference(None),
             Column::Double => Stored::Double(0.0),
@@ -1170,6 +1181,11 @@ impl Target {
                 {
                     Column::JsonText
                 }
+                _ if let Some(criteria) =
+                    (mapped.hibernate_type.as_deref()).and_then(Criteria::of_type) =>
+                {
+                    Column::Criteria(criteria)
+                }
                 Some("java.lang.String") => Column::Text,
                 Some("java.lang.Double") => Column::Double,
                 Some("java.lang.Integer") => Column::Int,
@@ -1211,6 +1227,7 @@ impl Target {
                         | Column::Constants
                         | Column::RenderTypes
                         | Column::Operators
+                        | Column::Criteria(_)
                         | Column::Expression
                         | Column::Constraint
                         | Column::PeriodType
@@ -1225,6 +1242,9 @@ impl Target {
                 // in JSON these have the names of the fields, not those of the schema
                 name: match field_name {
                     ENVIRONMENTS | EVALUATION_TIME => field_name,
+                    _ if matches!(kind, Column::Criteria(_)) => {
+                        p.collection_name.as_deref().unwrap_or(&p.name)
+                    }
                     _ => &p.name,
                 },
                 column,
@@ -2365,6 +2385,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
                     || *n == LEVELS && target.schema.singular == VALIDATION_RULE
                     || *n == CHANNELS && target.schema.singular == DATA_SET_NOTIFICATION
                     || *n == "attributeValues" && target.has(n)
+                    || *n == "code" && target.schema.singular == EVENT_FILTER
                     || target.collections().any(|c| c.name == *n)
             })
             .ok_or(NotPorted("patch: path"))?;
@@ -2376,6 +2397,54 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
         }
     }
     Ok(object)
+}
+
+const CRITERIA_OF_ENTITIES: &str = "entityQueryCriteria";
+const OLD_CRITERIA: [&str; 3] = ["followup", "enrollmentStatus", "enrollmentCreatedPeriod"];
+
+/// The criteria of a `TrackedEntityFilter` after the setter of one of [`OLD_CRITERIA`]: these
+/// write into the criteria that were set before them.
+fn old_criteria(
+    name: &str,
+    raw: &RawValue,
+    criteria: Option<Stored>,
+) -> Result<Option<Stored>, NotPorted> {
+    let bad = NotPorted("payload: criteria");
+    let (member, value) = match name {
+        "followup" => {
+            let flag: Option<bool> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+            ("followUp", Value::from(flag))
+        }
+        "enrollmentStatus" => ("enrollmentStatus", string(raw)?.into()),
+        _ if raw.get() == "null" => return Ok(criteria),
+        _ => {
+            let period: BTreeMap<String, i32> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+            if !period
+                .keys()
+                .all(|k| ["periodFrom", "periodTo"].contains(&k.as_str()))
+            {
+                return Err(bad);
+            }
+            let buffer = |name: &str| period.get(name).copied().unwrap_or_default();
+            let created = serde_json::json!({
+                "type": "RELATIVE",
+                "period": "TODAY",
+                "startBuffer": buffer("periodFrom"),
+                "endBuffer": buffer("periodTo"),
+            });
+            ("enrollmentCreatedDate", created)
+        }
+    };
+    let mut all = match criteria {
+        Some(Stored::Json(Value::Object(all))) => all,
+        _ => serde_json::Map::new(),
+    };
+    match value {
+        Value::Null => all.remove(member),
+        value => all.insert(member.into(), value),
+    };
+    let all = Criteria::Entity.read(&Value::Object(all).to_string());
+    Ok(Some(Stored::Json(all.ok_or(bad)?.stored())))
 }
 
 /// Reads the payload of `target`'s type. Members Java ignores are ignored; members it reads but
@@ -2414,6 +2483,28 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 Column::RenderTypes if is_null => Stored::Text(None),
                 Column::RenderTypes => Stored::Json(render_types(raw)?),
                 Column::JsonText => Stored::Text(json_text(raw)?),
+                Column::Criteria(Criteria::EntityEvents) if raw.get() != "[]" => {
+                    // never equal to what is stored: Java writes and audits such an object again
+                    // with each flush
+                    return Err(NotPorted("payload: event filters"));
+                }
+                Column::Criteria(Criteria::Stage) if is_null => {
+                    return Err(NotPorted("payload: criteria"));
+                }
+                Column::Criteria(_) if is_null => Stored::Text(None),
+                Column::Criteria(c) => {
+                    let bad = NotPorted("payload: criteria");
+                    let criteria = c.read(raw.get()).ok_or(bad)?.stored();
+                    // null for a list, which is empty when Java reads it again: as above
+                    let again = c.read(&criteria.to_string()).ok_or(bad)?.stored();
+                    if again != criteria {
+                        return Err(bad);
+                    }
+                    if raw.get().contains("\\u0000") {
+                        return Err(NotPorted("payload: NUL character"));
+                    }
+                    Stored::Json(criteria)
+                }
                 Column::ReportParams if is_null => Stored::Text(None),
                 Column::ReportParams => Stored::Json(report_params(raw)?),
                 kind if is_null && f.primitive => kind.zero(),
@@ -2509,6 +2600,13 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             }
             continue;
         }
+        if target.schema.singular == ENTITY_FILTER && OLD_CRITERIA.contains(&name.as_str()) {
+            let old = out.values.remove(CRITERIA_OF_ENTITIES);
+            let criteria = old_criteria(name, raw, old)?;
+            out.values
+                .extend(criteria.map(|c| (CRITERIA_OF_ENTITIES, c)));
+            continue;
+        }
         match name.as_str() {
             "id" => out.uid = string(raw)?,
             "created" => out.created = date(raw)?,
@@ -2518,6 +2616,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             "createdBy" | "lastUpdatedBy" => ignored_reference(raw)?,
             "sharing" => out.sharing = sharing(raw)?,
             "translations" => out.translations = translations(raw, true)?,
+            // `EventFilter` has none, and passes over them
+            "code" if target.schema.singular == EVENT_FILTER => {
+                string(raw)?;
+            }
             "attributeValues" if is_null || raw.get().replace(char::is_whitespace, "") == "[]" => {
                 out.attribute_values.clear();
             }
@@ -2603,6 +2705,18 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
     {
         let strategy = Stored::Text(Some("SINGLE_NOTIFICATION".into()));
         out.values.insert("sendStrategy", strategy);
+    }
+    let filters =
+        (target.fields.iter()).filter(|f| f.kind == Column::Criteria(Criteria::EntityEvents));
+    for f in filters {
+        (out.values.entry(f.name)).or_insert_with(|| Stored::Json(Value::Array(Vec::new())));
+    }
+    if target.schema.singular == WORKING_LIST {
+        let criteria = Criteria::Stage
+            .read("{}")
+            .ok_or(NotPorted("payload: criteria"))?;
+        (out.values.entry("programStageQueryCriteria"))
+            .or_insert_with(|| Stored::Json(criteria.stored()));
     }
     for (property, number) in target.write_type.number_if_absent {
         if !members.iter().any(|(name, _)| name == property) {
@@ -3578,7 +3692,9 @@ impl ObjectState {
                 Some(Stored::Json(v)) => v.to_string(),
                 Some(Stored::Date(day)) => format!(r#""{day}T00:00:00.000""#),
                 // TrimNameEventListener, and the trigger trg_trim_name for the row
-                Some(Stored::Text(Some(s))) if f.name == "name" => {
+                Some(Stored::Text(Some(s)))
+                    if f.name == "name" && target.schema.singular != EVENT_FILTER =>
+                {
                     json::string_literal(s.trim_matches([' ', '\t', '\n', '\r', '\x0c', '\x0b']))
                 }
                 Some(Stored::Text(Some(s)) | Stored::Reference(Some(s))) => json::string_literal(s),
@@ -4414,6 +4530,127 @@ impl Writer<'_> {
         self.check_version(payload, persisted).await
     }
 
+    /// `EventFilterService#validate`, `TrackedEntityFilterService#validate` and
+    /// `ProgramStageWorkingListObjectBundleHook`: what does not pass is Java's.
+    async fn check_criteria(&mut self, payload: &Payload) -> Result<(), NotPorted> {
+        let singular = &*self.target.schema.singular;
+        let property = match singular {
+            EVENT_FILTER => "eventQueryCriteria",
+            ENTITY_FILTER => "entityQueryCriteria",
+            WORKING_LIST => "programStageQueryCriteria",
+            _ => return Ok(()),
+        };
+        let bad = NotPorted("payload: criteria");
+        let none = Value::Null;
+        let criteria = match payload.values.get(property) {
+            Some(Stored::Json(criteria)) => criteria,
+            // an error 500
+            _ if singular == WORKING_LIST => return Err(bad),
+            _ => &none,
+        };
+        let items = |name: &str| criteria[name].as_array().map_or(&[][..], |v| v);
+        let mut named: Vec<(&str, &str)> = Vec::new();
+        let users = !items("assignedUsers").is_empty();
+        let mode = criteria["assignedUserMode"].as_str();
+        if singular == EVENT_FILTER {
+            for (name, class) in [
+                ("program", PROGRAM_CLASS),
+                (PROGRAM_STAGE, PROGRAM_STAGE_CLASS),
+            ] {
+                match payload.values.get(name) {
+                    Some(Stored::Text(Some(uid))) => named.push((class, uid)),
+                    _ if name == "program" => return Err(bad),
+                    _ => {}
+                }
+            }
+            let unit = criteria["organisationUnit"].as_str();
+            named.extend(unit.map(|uid| (ORGANISATION_UNIT_CLASS, uid)));
+            let columns: Vec<_> = (items("displayColumnOrder").iter())
+                .filter_map(Value::as_str)
+                .collect();
+            let distinct: std::collections::BTreeSet<_> = columns.iter().collect();
+            if users && mode.is_some_and(|mode| mode != "PROVIDED")
+                || !items("events").is_empty() && !items("dataFilters").is_empty()
+                || distinct.len() < columns.len()
+            {
+                return Err(bad);
+            }
+        } else {
+            let unit = match singular {
+                WORKING_LIST => criteria["orgUnit"].as_str(),
+                _ => criteria["organisationUnit"].as_str(),
+            };
+            let unit_mode = criteria["ouMode"].as_str();
+            let needs_unit = ["SELECTED", "DESCENDANTS", "CHILDREN"];
+            if !users && mode == Some("PROVIDED")
+                || unit.is_none() && unit_mode.is_some_and(|mode| needs_unit.contains(&mode))
+            {
+                return Err(bad);
+            }
+            if singular == WORKING_LIST {
+                named.extend(unit.map(|uid| (ORGANISATION_UNIT_CLASS, uid)));
+            }
+            let filters = [
+                (
+                    "attributeValueFilters",
+                    "attribute",
+                    ATTRIBUTE_OF_ENTITY_CLASS,
+                ),
+                (
+                    "dataFilters",
+                    "dataItem",
+                    "org.hisp.dhis.dataelement.DataElement",
+                ),
+            ];
+            let open = |period: &Value| {
+                period["type"] == "ABSOLUTE"
+                    && period["startDate"].is_null()
+                    && period["endDate"].is_null()
+            };
+            for (list, item, class) in filters {
+                for filter in items(list) {
+                    named.push((class, filter[item].as_str().ok_or(bad)?));
+                    if open(&filter["dateFilter"]) {
+                        return Err(bad);
+                    }
+                }
+            }
+            if criteria.as_object().is_some_and(|c| c.values().any(open)) {
+                return Err(bad);
+            }
+        }
+        let order = criteria["order"]
+            .as_str()
+            .filter(|_| singular == ENTITY_FILTER);
+        for part in order.into_iter().flat_map(|order| order.split(',')) {
+            let (field, direction) = part.split_once(':').unwrap_or((part, "asc"));
+            if !["asc", "desc"].contains(&direction) {
+                return Err(bad);
+            }
+            // `OrderParamsHelper.OrderColumn`
+            let columns = [
+                "trackedEntity",
+                "createdAt",
+                "createdAtClient",
+                "updatedAt",
+                "updatedAtClient",
+                "enrolledAt",
+                "inactive",
+            ];
+            if !columns.contains(&field) {
+                named.push((ATTRIBUTE_OF_ENTITY_CLASS, field));
+            }
+        }
+        named.sort_unstable();
+        named.dedup();
+        for of_class in named.chunk_by(|a, b| a.0 == b.0) {
+            let to = Referenced::of(of_class[0].0).ok_or(NotPorted("property mapping"))?;
+            let uids: Vec<String> = of_class.iter().map(|(_, uid)| uid.to_string()).collect();
+            self.resolve(to, &uids).await?;
+        }
+        Ok(())
+    }
+
     /// `ExpressionDimensionItemObjectBundleHook`
     async fn check_expression_item(&mut self, payload: &Payload) -> Result<(), NotPorted> {
         if self.target.schema.singular != EXPRESSION_ITEM {
@@ -4701,7 +4938,11 @@ impl Writer<'_> {
             if !schema.data_shareable && all.any(|a| &a[2..4] != "--") {
                 return Err(NotPorted("data sharing"));
             }
-            if schema.implicit_private_authority {
+            // `verifyImplicitSharing`
+            if schema.implicit_private_authority
+                && access == dhis_acl::DEFAULT
+                && !dhis_acl::can_write_by_sharing(self.user, &sharing)
+            {
                 return Err(NotPorted("implicit private authority"));
             }
             if !(public || private && access == dhis_acl::DEFAULT) {
@@ -4852,6 +5093,7 @@ impl Writer<'_> {
         self.check_program_stage(&payload)?;
         self.check_program(&payload, &uid)?;
         self.check_expression_item(&payload).await?;
+        self.check_criteria(&payload).await?;
         if self.target.schema.singular == EXPRESSION_ITEM {
             // `ExpressionDimensionItemController#preCreateEntity`
             (payload.sharing.get_or_insert_default()).public = Some("r-------".into());
@@ -5020,6 +5262,15 @@ impl Writer<'_> {
         self.check_program_stage(&payload)?;
         self.check_program(&payload, uid)?;
         self.check_expression_item(&payload).await?;
+        self.check_criteria(&payload).await?;
+        if schema.singular == ENTITY_FILTER
+            && let Some(criteria @ Stored::Text(None)) =
+                payload.values.get_mut("entityQueryCriteria")
+        {
+            // with an update, unlike a new filter, Java stores empty ones
+            let empty = Criteria::Entity.read("{}");
+            *criteria = Stored::Json(empty.ok_or(NotPorted("payload: criteria"))?.stored());
+        }
         let option_set = self
             .check_option(&mut payload, uid, Some(persisted))
             .await?;
@@ -7232,7 +7483,10 @@ impl Assignments {
                     a.add(f.column, text.clone(), "::jsonb")?;
                 }
                 Some(Stored::Text(None))
-                    if matches!(f.kind, Column::Style | Column::RenderTypes) =>
+                    if matches!(
+                        f.kind,
+                        Column::Style | Column::RenderTypes | Column::Criteria(_)
+                    ) =>
                 {
                     a.add(f.column, None::<String>, "::jsonb")?;
                 }
