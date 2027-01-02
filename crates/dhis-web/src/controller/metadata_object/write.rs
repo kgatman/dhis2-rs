@@ -309,7 +309,7 @@ impl WriteType {
 
 /// What a request asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Operation {
+pub(crate) enum Operation {
     Create,
     Replace,
     Patch,
@@ -1842,7 +1842,7 @@ fn check_settings(state: &AppState) -> Result<&CacheInvalidation, NotPorted> {
 }
 
 /// What about the request itself could make Java answer differently.
-fn check_request(
+pub(crate) fn check_request(
     operation: Operation,
     headers: &HeaderMap,
     query: Option<&str>,

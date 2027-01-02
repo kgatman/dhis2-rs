@@ -6,3 +6,4 @@ pub mod metadata_object;
 pub mod schema_controller;
 pub mod system_controller;
 pub mod system_info;
+pub mod user_datastore_controller;

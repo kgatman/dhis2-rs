@@ -51,7 +51,7 @@ pub fn routes() -> Router<Arc<AppState>> {
 }
 
 /// Every handler here `produces = application/json`.
-fn json_only(req: &Request) -> bool {
+pub(super) fn json_only(req: &Request) -> bool {
     choose(
         req.headers(),
         req.extensions().get::<RequestContext>(),
