@@ -6,7 +6,7 @@
 #
 # Same environment variables as compare-java.sh, and E2E_SUBNET (e.g. 10.231.79): the first three
 # numbers of the stack's network, where the default one is taken. Its own compose project, E2E_PROJECT.
-# PART="writes 1/3" compares a third of the writes only, PART=other all but the writes.
+# PART="writes 1/5" compares a fifth of the writes only, PART=other all but the writes.
 # KEEP_STACK=1 leaves everything running, and prints how to compare again and how to clean up.
 set -euo pipefail
 

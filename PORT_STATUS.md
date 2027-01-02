@@ -15,7 +15,7 @@ _Read this first at the start of every session; update it at the end._
   `main`. Beside the e2e suite, `ci/e2e/compare-java.sh` replays the phase-2 corpus and the
   session-switching steps against Java, and fails when a route in `config/routes.toml` got no
   answer from Rust: a green e2e suite alone does not show that Rust was used. `compare-writes.sh`
-  does the writes, in three parts, and everything newer. Six jobs at the same time, each with its own server.
+  does the writes, in five parts, and everything newer. Eight jobs at the same time, each with its own server.
   Java orders the members of its JSON objects differently from one start to the next, so a comparison must not
   require their order.
 
