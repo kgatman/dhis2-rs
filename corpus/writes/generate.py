@@ -137,6 +137,8 @@ class Type:
                 kind, other = self.inverse
                 s["inverse"] = [f"{kind}/{e}?fields=id,{other}[id]" for e in elements] + [
                     f"{kind}?filter={other}.id:eq:{uid}&fields=id&order=id:asc"]
+        if self.name == "dataApprovalLevels":  # which are numbered
+            s["by turns"] = "approval levels"
         if self.name == "userRoles":
             s["sets"] = ["authorities", "restrictions"]
         if self.name == "programs":
@@ -322,6 +324,8 @@ class Type:
             self.build_filters()
         if self.name == "userRoles":
             self.build_user_roles()
+        if self.name == "dataApprovalLevels":
+            self.build_approval_levels()
         if self.name == "dashboards":
             self.build_dashboards()
         if self.name == "reports":
@@ -728,6 +732,28 @@ class Type:
         open_ = {"sharing": {"public": "rw------"}}
         add("replace as corpuseditor", "PUT", items({"text": "y"}), items({"text": "x"}) | open_, user="corpuseditor")
         add("delete as corpuseditor", "DELETE", None, items({"text": "x"}) | open_, user="corpuseditor")
+
+    def build_approval_levels(self):
+        """Java gives each its number, by organisation unit level."""
+        add, group_set = self.add, lambda i: {"categoryOptionGroupSet": {"id": f"Crp0COGS00{i}"}}
+        name = [put("name", f"Patched {self.uid()}")]
+        add("create with a number", "POST", {"level": 9})
+        add("create with a group set", "POST", group_set(1))
+        add("create with the name of the unit level", "POST", {"orgUnitLevelName": "x"})
+        add("create with an unknown group set", "POST", group_set(9), by="java")
+        for level in (2, 1, 0, "x", None, "-"):
+            add(f"create for unit level {level}", "POST", {"orgUnitLevel": level}, by="java")
+        add("create for unit level 2 with a group set", "POST", {"orgUnitLevel": 2} | group_set(1), by="java")
+        for number in (1, 7):
+            add(f"replace, number {number}", "PUT", {"level": number}, warm=True)
+            add(f"patch the number to {number}", "PATCH", [put("level", number)], warm=True)
+        add("patch something else", "PATCH", name, group_set(1), warm=True)
+        add("patch the group set", "PATCH", [put("categoryOptionGroupSet", group_set(1)["categoryOptionGroupSet"])])
+        add("patch: remove the group set", "PATCH", [{"op": "remove", "path": "/categoryOptionGroupSet"}], group_set(1))
+        add("replace, without the group set", "PUT", {}, group_set(1))
+        add("set the sharing, with a group set", "PUT", {"public": "r-------"}, group_set(1), sub="/sharing")
+        add("set the translations, with a group set", "PUT", {"translations": TRANSLATIONS}, group_set(1), sub="/translations")
+        add("delete, with a group set", "DELETE", None, group_set(1), warm=True)
 
     def build_user_roles(self):
         """Authorities, which nobody can give who does not have them, and restrictions."""
@@ -1762,6 +1788,8 @@ TYPES = [
                   ("indicators", [{"id": "Crp0Nosuch1"}]), ("greyedFields", [{"dataElement": {"id": "Crp0DEl0000"}}])),
          members=("dataElements", ["(select sectionid, dataelementid as e, sort_order from sectiondataelements union all select sectionid, indicatorid, sort_order + 1000 from sectionindicators) m", "sectionid", "e", "sort_order"], "dataElements",
                   ("Crp0DEl0000", "Crp0DEl0001", "Crp0DEl0002"))),
+    Type("dataApprovalLevels", "dataapprovallevel", "CrpWrDAL", {"orgUnitLevel": 3}, {"orgUnitLevel": 4, "level": 5},
+         zero=("level",), invalid=(("level", "x"),), has=("sharing",)),
     Type("dashboards", "dashboard", "CrpWrDsh", {"description": "about"}, {"description": "else", "restrictFilters": True, "allowedFilters": ["ou"]},
          zero=("description", "restrictFilters", "allowedFilters"), boxed=("allowedFilters",), invalid=(("restrictFilters", "x"), ("allowedFilters", [None])),
          free=True, has=("sharing",)),

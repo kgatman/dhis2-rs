@@ -148,7 +148,7 @@ fn answer(result: Result<Response, NotPorted>) -> Response {
 }
 
 /// `ContextUtils#setNoStore`, as Spring Security's headers leave it.
-fn no_store(mut response: Response) -> Response {
+pub(super) fn no_store(mut response: Response) -> Response {
     let value = HeaderValue::from_static("no-cache, no-store, max-age=0, must-revalidate");
     response.headers_mut().insert(header::CACHE_CONTROL, value);
     response
@@ -190,7 +190,7 @@ impl Asked {
 }
 
 /// A parameter given at most once. Java joins several texts with commas.
-fn single<'a>(params: &'a Params, name: &str) -> Result<Option<&'a str>, NotPorted> {
+pub(super) fn single<'a>(params: &'a Params, name: &str) -> Result<Option<&'a str>, NotPorted> {
     match &params.all(name)[..] {
         [] => Ok(None),
         [value] => Ok(Some(value)),

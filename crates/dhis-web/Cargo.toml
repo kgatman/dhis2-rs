@@ -15,6 +15,7 @@ uuid.workspace = true
 axum.workspace = true
 bytes.workspace = true
 dhis-acl.workspace = true
+dhis-aggregate.workspace = true
 dhis-auth.workspace = true
 dhis-config.workspace = true
 dhis-core-model.workspace = true

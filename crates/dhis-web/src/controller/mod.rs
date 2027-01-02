@@ -1,6 +1,7 @@
 //! One module per ported Java controller.
 
 pub mod analytics_controller;
+pub mod data_value_controller;
 pub mod datastore_controller;
 pub mod datastore_query;
 pub mod login_config_controller;
