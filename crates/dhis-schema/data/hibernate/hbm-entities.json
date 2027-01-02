@@ -13196,7 +13196,8 @@
         "elementClass": "org.hisp.dhis.user.UserGroup",
         "elementColumn": "usergroupid",
         "keyColumn": "validationnotificationtemplateid",
-        "kind": "set"
+        "kind": "set",
+        "table": "validationnotificationtemplate_recipientusergroups"
       },
       "sendStrategy": {
         "column": "sendstrategy",
