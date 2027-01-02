@@ -91,6 +91,7 @@ pub fn auth_probe(normalized_path: &str) -> dhis_auth::delegated::Probe {
         Probe::Settings
     } else if controller::metadata_controller::needs_settings(normalized_path)
         || controller::metadata_object::is_object_path(normalized_path)
+        || controller::metadata_object::is_property_path(normalized_path)
         || controller::settings_controller::is_path(normalized_path)
         || normalized_path == controller::analytics_controller::PATH
         || ["/api/me", "/api/sharing", "/api/sharing/search"].contains(&normalized_path)
@@ -106,6 +107,7 @@ pub fn auth_probe(normalized_path: &str) -> dhis_auth::delegated::Probe {
 pub fn needs_identity(normalized_path: &str) -> bool {
     controller::metadata_controller::needs_settings(normalized_path)
         || controller::metadata_object::is_object_path(normalized_path)
+        || controller::metadata_object::is_property_path(normalized_path)
         || controller::metadata_object::write::is_write_path(normalized_path)
         || controller::datastore_controller::is_path(normalized_path)
         || controller::settings_controller::is_path(normalized_path)

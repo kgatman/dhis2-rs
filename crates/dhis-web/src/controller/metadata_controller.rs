@@ -4,10 +4,11 @@
 //! | Java handler | Mapping | Status |
 //! |---|---|---|
 //! | `getObjectList` | `GET /api/{type}` | requests the `GistBridge` hands to Gist; others Java |
-//! | `getObjectListGist` | `GET /api/{type}/gist` (JSON) | partly (see `dhis_query::gist::plan`) |
-//! | `getObjectGist` | `GET /api/{type}/{uid}/gist` (JSON) | partly (as above) |
-//! | `getObjectPropertyGist` | `GET /api/{type}/{uid}/{property}/gist` (JSON) | partly (as above) |
-//! | `getObjectListCsv`, `getObject`, `getObjectProperty`, the other Gist handlers | | Java |
+//! | `getObjectListGist`, `getObjectListGistAsCsv` | `GET /api/{type}/gist` | partly (see `dhis_query::gist::plan`) |
+//! | `getObjectGist`, `getObjectGistAsCsv` | `GET /api/{type}/{uid}/gist` | partly (as above) |
+//! | `getObjectPropertyGist`, `getObjectPropertyGistAsCsv` | `GET /api/{type}/{uid}/{property}/gist` | partly (as above) |
+//! | `getObjectListCsv` | `GET /api/{type}` (CSV) | partly (see `metadata_object::csv`) |
+//! | `getObject`, `getObjectProperty` | | see `metadata_object` |
 //!
 //! Requests the Gist engine port cannot answer, including every request Java answers with an
 //! error, go to Java (`dhis_query::gist::Unsupported`). Other users than superusers need the
@@ -30,6 +31,7 @@ use dhis_schema::registered::{self, RegisteredSchema};
 use http::{HeaderValue, header};
 use sqlx::Row;
 
+use super::metadata_object::csv::{Csv, Format};
 use super::metadata_object::list::{self, ListRequest};
 use super::metadata_object::{NotPorted, RequestParts, acl_sharing, users};
 use crate::http::negotiation::{Representation, choose};
@@ -253,6 +255,7 @@ struct GistListRequest {
     headless: bool,
     unwrap: bool,
     page_list_name: Option<String>,
+    csv: bool,
 }
 
 fn bind_gist_params(
@@ -298,6 +301,7 @@ fn bind_gist_params(
         headless: binder.boolean("headless")?.unwrap_or(false),
         unwrap: binder.boolean("unwrap")?.unwrap_or(true),
         page_list_name: binder.string("pageListName"),
+        csv: false,
     })
 }
 
@@ -307,6 +311,16 @@ pub(crate) fn json_requested(req: &Request) -> bool {
         req.extensions().get::<RequestContext>(),
         &[Representation::Json],
     ) == Some(Representation::Json)
+}
+
+/// JSON or CSV, for the handlers that Java has in both.
+fn csv_requested(req: &Request) -> Option<bool> {
+    choose(
+        req.headers(),
+        req.extensions().get::<RequestContext>(),
+        &[Representation::Json, Representation::TextCsv],
+    )
+    .map(|r| r == Representation::TextCsv)
 }
 
 /// `DefaultGistAccessControl` inputs for `user` listing `schema`: `aclService.canRead(user,
@@ -339,19 +353,21 @@ async fn get_object_list_gist(
     req: Request,
     schema: &'static RegisteredSchema,
 ) -> Response {
-    if !json_requested(&req) {
+    let Some(csv) = csv_requested(&req) else {
         return fallback("content negotiation");
-    }
+    };
     let access = match access(&user, schema) {
         Ok(a) => a,
         Err(r) => return r.into_response(),
     };
     let params = Params::parse(req.uri().query());
     let binder = Binder { params: &params };
-    let request = match bind_gist_params(&binder, &user, context_path(req.headers()), AutoType::S) {
-        Ok(r) => r,
-        Err(r) => return r.into_response(),
-    };
+    let mut request =
+        match bind_gist_params(&binder, &user, context_path(req.headers()), AutoType::S) {
+            Ok(r) => r,
+            Err(r) => return r.into_response(),
+        };
+    request.csv = csv;
     let Some(url) = request_url(&req) else {
         return fallback("request URL");
     };
@@ -366,9 +382,9 @@ async fn get_object_gist(
     req: Request,
     schema: &'static RegisteredSchema,
 ) -> Response {
-    if !json_requested(&req) {
+    let Some(csv) = csv_requested(&req) else {
         return fallback("content negotiation");
-    }
+    };
     let params = Params::parse(req.uri().query());
     let request = bind_gist_params(
         &Binder { params: &params },
@@ -377,7 +393,10 @@ async fn get_object_gist(
         AutoType::L,
     );
     match request {
-        Ok(request) => export_object(&state, &user, schema, &uid, request).await,
+        Ok(mut request) => {
+            request.csv = csv;
+            export_object(&state, &user, schema, &uid, request).await
+        }
         Err(r) => r.into_response(),
     }
 }
@@ -421,6 +440,12 @@ async fn export_object(
     let Some(row) = row else {
         return fallback("object not found");
     };
+    if request.csv {
+        return match output::render_csv(&plan, vec![row], false) {
+            Ok(body) => csv_response(body),
+            Err(e) => fallback(e.0),
+        };
+    }
     match output::render_object(&plan, row, request.unwrap) {
         Ok(body) => json_response(body),
         Err(e) => fallback(e.0),
@@ -436,9 +461,9 @@ async fn get_object_property_gist(
     req: Request,
     schema: &'static RegisteredSchema,
 ) -> Response {
-    if !json_requested(&req) {
+    let Some(csv) = csv_requested(&req) else {
         return fallback("content negotiation");
-    }
+    };
     if !is_uid(&uid) {
         return fallback("not an object id");
     }
@@ -455,6 +480,7 @@ async fn get_object_property_gist(
             Ok(r) => r,
             Err(r) => return r.into_response(),
         };
+    request.csv = csv;
     let Some(item_schema) = item_schema.filter(|_| list_items) else {
         request.params.fields = property;
         return export_object(&state, &user, schema, &uid, request).await;
@@ -542,9 +568,9 @@ async fn get_object_list(
     req: Request,
     schema: &'static RegisteredSchema,
 ) -> Response {
-    if !json_requested(&req) {
+    let Some(csv) = csv_requested(&req) else {
         return fallback("content negotiation");
-    }
+    };
     let access = match access(&user, schema) {
         Ok(a) => a,
         Err(r) => return r.into_response(),
@@ -584,6 +610,29 @@ async fn get_object_list(
     let filter = binder.string("filter").unwrap_or_default();
     let order = binder.string("order").unwrap_or_default();
     let names = params_names(&params);
+    if csv {
+        // not through the bridge
+        let format = match csv_format(&params) {
+            Ok(f) => f,
+            Err(r) => return r.into_response(),
+        };
+        let parts = RequestParts::of(&req);
+        return metadata_list(
+            &state,
+            &user,
+            parts,
+            schema,
+            &params,
+            paging,
+            page,
+            page_size,
+            any_filter,
+            fields,
+            filter,
+            Some(format),
+        )
+        .await;
+    }
     let decision = bridge::decide(&BridgeInput {
         schema,
         gist,
@@ -597,7 +646,7 @@ async fn get_object_list(
         let parts = RequestParts::of(&req);
         return metadata_list(
             &state, &user, parts, schema, &params, paging, page, page_size, any_filter, fields,
-            filter,
+            filter, None,
         )
         .await;
     }
@@ -628,6 +677,7 @@ async fn get_object_list(
         headless: false,
         unwrap: false,
         page_list_name: None,
+        csv: false,
     };
     let Some(url) = request_url(&req) else {
         return fallback("request URL");
@@ -653,6 +703,27 @@ const METADATA_LIST_PARAMS: [&str; 12] = [
     "defaults",
 ];
 
+/// The parameters `getObjectListCsv` has besides.
+const CSV_PARAMS: [&str; 3] = ["separator", "arraySeparator", "skipHeader"];
+
+fn csv_format(params: &Params) -> Result<Format, JavaFallback> {
+    let binder = Binder { params };
+    let mut separator = binder.single("separator")?.unwrap_or(",").chars();
+    let separator = match (separator.next(), separator.next()) {
+        (Some(c), None) if c.is_ascii() => c,
+        _ => return Err(fb("separator")),
+    };
+    Ok(Format {
+        separator,
+        array_separator: match binder.single("arraySeparator")? {
+            None => ";".to_string(),
+            Some("") => return Err(fb("separator")),
+            Some(s) => s.to_string(),
+        },
+        skip_header: binder.boolean("skipHeader")?.unwrap_or(false),
+    })
+}
+
 /// `getObjectListInternal` past the bridge: the metadata query engine.
 #[allow(clippy::too_many_arguments)]
 async fn metadata_list(
@@ -667,6 +738,7 @@ async fn metadata_list(
     any: bool,
     fields: String,
     filter: String,
+    csv: Option<Format>,
 ) -> Response {
     // GetProgramObjectListParams
     let is_user = schema.simple_name() == "User";
@@ -674,6 +746,7 @@ async fn metadata_list(
     let user_filter = |n: &str| n == "userFilter" && schema.simple_name() == "Program";
     if params
         .names()
+        .filter(|n| csv.is_none() || !CSV_PARAMS.contains(n))
         .any(|n| !METADATA_LIST_PARAMS.contains(&n) && !user_filter(n) && !user_param(n))
     {
         return fallback("list parameter not ported");
@@ -703,8 +776,13 @@ async fn metadata_list(
         };
         query.clear();
     }
+    let csv = match csv.map(|f| Csv::plan(schema, &fields, f)).transpose() {
+        Ok(csv) => csv,
+        Err(NotPorted(reason)) => return fallback(reason),
+    };
     let list = ListRequest {
-        fields,
+        fields: csv.as_ref().map_or(fields, Csv::fields),
+        csv,
         filter,
         orders: dhis_query::metadata::split_orders(&order_values),
         query: (!query.is_empty()).then_some(query),
@@ -832,6 +910,12 @@ async fn export_list(
             }
         }
     }
+    if request.csv {
+        return match output::render_csv(&plan, rows, request.headless) {
+            Ok(body) => csv_response(body),
+            Err(e) => fallback(e.0),
+        };
+    }
     let collection_name = request
         .page_list_name
         .as_deref()
@@ -863,6 +947,15 @@ fn json_response(body: String) -> Response {
     r.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("no-cache, no-store, max-age=0, must-revalidate"),
+    );
+    r
+}
+
+fn csv_response(body: String) -> Response {
+    let mut r = json_response(body);
+    r.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/csv;charset=UTF-8"),
     );
     r
 }

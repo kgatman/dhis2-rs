@@ -78,6 +78,8 @@ async fn get_uid(_user: Authenticated, params: Params, req: Request) -> Response
             r
         }
         // getUidCsv writes straight to the output stream: no Content-Type, no Cache-Control.
+        // not offered
+        Representation::TextCsv => fallback("content negotiation"),
         Representation::ApplicationCsv => {
             let mut body = String::from("uid\n");
             for c in codes(limit, dhis_core_model::uid::generate_uid) {
