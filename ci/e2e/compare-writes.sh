@@ -58,7 +58,8 @@ YAML
   fi
 } > "$config/compose.yml"
 
-compose=(docker compose -p "$project" --project-directory "$e2e" -f "$e2e/docker-compose.yml" -f "$config/compose.yml")
+compose=(docker compose -p "$project" --project-directory "$e2e" -f "$e2e/docker-compose.yml"
+  -f "$repo/ci/e2e/docker-compose.compare.yml" -f "$config/compose.yml")
 cleanup() {
   docker logs "$gw" > "$logs/writes-gateway.log" 2>&1 || true
   "${compose[@]}" logs --no-color web > "$logs/writes-web.log" 2>&1 || true

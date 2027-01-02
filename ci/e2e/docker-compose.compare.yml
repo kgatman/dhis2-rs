@@ -1,4 +1,4 @@
-# The Java server of ci/e2e/compare-java.sh.
+# The Java server of ci/e2e/compare-java.sh and compare-writes.sh.
 services:
   web:
     environment:
