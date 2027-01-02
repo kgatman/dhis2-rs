@@ -165,7 +165,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(
         TRACKED_ENTITY_TYPE,
         &[
-            MIN_ATTRIBUTES,
+            "minAttributesRequiredToSearch",
             "maxTeiCountToReturn",
             "allowAuditLog",
             "enableChangeLog",
@@ -173,7 +173,12 @@ pub const WRITE_TYPES: &[WriteType] = &[
         &["code", "attributeValues"],
     )
     .text_if_absent(&[("featureType", "NONE")])
+    .number_if_absent(&[("minAttributesRequiredToSearch", 1)])
     .never_deleted(),
+    WriteType::new(DATA_SET_NOTIFICATION, &[], &["code"])
+        .text_if_absent(&[("sendStrategy", "SINGLE_NOTIFICATION")])
+        .number_if_absent(&[("relativeScheduledDays", 0)])
+        .never_deleted(),
     WriteType::new(ORGANISATION_UNIT, &[], &["code", "attributeValues"])
         .only_empty(&["image"])
         .references_loaded()
@@ -259,8 +264,9 @@ const TRACKED_ENTITY_TYPE: &str = "trackedEntityType";
 /// Of a tracked entity type, written with it: see [`TypeAttribute`].
 const TYPE_ATTRIBUTES: &str = "trackedEntityTypeAttributes";
 const TYPE_ATTRIBUTE_CLASS: &str = "org.hisp.dhis.trackedentity.TrackedEntityTypeAttribute";
-/// Of a tracked entity type: 1 unless the payload has it.
-const MIN_ATTRIBUTES: &str = "minAttributesRequiredToSearch";
+const DATA_SET_NOTIFICATION: &str = "dataSetNotificationTemplate";
+/// Of a notification template, in a table of their own.
+const CHANNELS: &str = "deliveryChannels";
 const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
 /// Of an organisation unit: the database computes it, and the level from it, but Java audits both.
 const UNIT_PATH: &str = "path";
@@ -320,6 +326,7 @@ pub struct WriteType {
     false_if_absent: &'static [&'static str],
     /// Constants the class starts with, unless the payload names the property.
     text_if_absent: &'static [(&'static str, &'static str)],
+    number_if_absent: &'static [(&'static str, i32)],
     /// `@ListIndexBase`: the position of a list's first element. From any other Java cannot load
     /// the list.
     first_position: Option<i32>,
@@ -361,6 +368,7 @@ impl WriteType {
             true_if_absent: &[],
             false_if_absent: &[],
             text_if_absent: &[],
+            number_if_absent: &[],
             first_position: None,
             unique_members: false,
             members_replaced: false,
@@ -408,6 +416,11 @@ impl WriteType {
 
     const fn references_loaded(mut self) -> Self {
         self.references_loaded = true;
+        self
+    }
+
+    const fn number_if_absent(mut self, properties: &'static [(&'static str, i32)]) -> Self {
+        self.number_if_absent = properties;
         self
     }
 
@@ -956,6 +969,7 @@ impl Target {
             if field_name == BOUNDARIES
                 || field_name == TYPE_ATTRIBUTES
                 || field_name == LEVELS && schema.singular == VALIDATION_RULE
+                || field_name == CHANNELS && schema.singular == DATA_SET_NOTIFICATION
             {
                 continue;
             }
@@ -1179,6 +1193,7 @@ struct Payload {
     boundaries: Vec<Boundary>,
     type_attributes: Vec<TypeAttribute>,
     levels: std::collections::BTreeSet<i32>,
+    channels: std::collections::BTreeSet<String>,
     attribute_values: AttributeValues,
     /// Whether it has a `user`.
     names_user: bool,
@@ -1912,6 +1927,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
                     || *n == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR
                     || *n == TYPE_ATTRIBUTES && target.schema.singular == TRACKED_ENTITY_TYPE
                     || *n == LEVELS && target.schema.singular == VALIDATION_RULE
+                    || *n == CHANNELS && target.schema.singular == DATA_SET_NOTIFICATION
                     || *n == "attributeValues" && target.has(n)
                     || target.collections().any(|c| c.name == *n)
             })
@@ -2024,6 +2040,14 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             out.type_attributes = TypeAttribute::read_all(raw)?;
             continue;
         }
+        if name == CHANNELS && target.schema.singular == DATA_SET_NOTIFICATION {
+            out.channels = serde_json::from_str(raw.get())
+                .map_err(|_| NotPorted("payload: delivery channels"))?;
+            if !(out.channels.iter()).all(|c| ["SMS", "EMAIL", "HTTP"].contains(&c.as_str())) {
+                return Err(NotPorted("payload: delivery channels"));
+            }
+            continue;
+        }
         if name == LEVELS && target.schema.singular == VALIDATION_RULE {
             out.levels = serde_json::from_str(raw.get())
                 .map_err(|_| NotPorted("payload: organisation unit levels"))?;
@@ -2124,10 +2148,17 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
     if !out.translations.is_empty() && !target.has("translations") {
         return Err(NotPorted("type without translations"));
     }
-    if target.schema.singular == TRACKED_ENTITY_TYPE
-        && !members.iter().any(|(name, _)| name == MIN_ATTRIBUTES)
+    // `DataSetNotificationTemplate#setAutoFields`
+    if target.schema.singular == DATA_SET_NOTIFICATION
+        && !matches!(out.values.get("sendStrategy"), Some(Stored::Text(Some(_))))
     {
-        out.values.insert(MIN_ATTRIBUTES, Stored::Int(1));
+        let strategy = Stored::Text(Some("SINGLE_NOTIFICATION".into()));
+        out.values.insert("sendStrategy", strategy);
+    }
+    for (property, number) in target.write_type.number_if_absent {
+        if !members.iter().any(|(name, _)| name == property) {
+            out.values.insert(property, Stored::Int(*number));
+        }
     }
     // `TrackedEntityAttribute#getPattern`
     if target.schema.singular == TRACKED_ENTITY_ATTRIBUTE
@@ -2693,6 +2724,9 @@ async fn write(
         // the expressions are in Java's cache by id, and the old ids are not used again
         (invalidation.publish_collection(&schema.klass, LEVELS, &[id])).await;
     }
+    if schema.singular == DATA_SET_NOTIFICATION {
+        (invalidation.publish_collection(&schema.klass, CHANNELS, &[id])).await;
+    }
     if schema.singular == PROGRAM_INDICATOR && !programs.is_empty() {
         (invalidation.publish_collection(&schema.klass, BOUNDARIES, &[id])).await;
         for (change, id) in &boundaries {
@@ -2976,6 +3010,10 @@ impl ObjectState {
         if self.members.is_some() && target.schema.singular == VALIDATION_RULE {
             let levels = vec!["{}"; self.levels].join(",");
             data.insert(LEVELS.into(), format!("[{levels}]"));
+        }
+        if self.members.is_some() && target.schema.singular == DATA_SET_NOTIFICATION {
+            let channels = vec!["{}"; self.levels].join(",");
+            data.insert(CHANNELS.into(), format!("[{channels}]"));
         }
         if let (Some(c), Some(members)) = (&target.collection, &self.members) {
             data.insert(c.field.into(), serde_json::json!(members).to_string());
@@ -4131,7 +4169,7 @@ impl Writer<'_> {
                 members: Some(payload.members.clone()),
                 more_members: payload.more_members.clone(),
                 boundaries: payload.part_uids(),
-                levels: payload.levels.len(),
+                levels: payload.levels.len() + payload.channels.len(),
                 period_type: None,
                 attribute_values: Some(payload.attribute_values.clone()),
                 created: Some(created.clone()),
@@ -4301,7 +4339,7 @@ impl Writer<'_> {
                 members: Some(payload.members.clone()),
                 more_members: payload.more_members.clone(),
                 boundaries: payload.part_uids(),
-                levels: payload.levels.len(),
+                levels: payload.levels.len() + payload.channels.len(),
                 period_type: None,
                 attribute_values: Some(payload.attribute_values.clone()),
                 created: created.clone().or_else(|| before.created.clone()),
@@ -4316,6 +4354,7 @@ impl Writer<'_> {
             // a list of new objects; the boundaries of a program indicator do not count
             let has_attributes = |state: &ObjectState| {
                 schema.singular == TRACKED_ENTITY_TYPE && !state.boundaries.is_empty()
+                    || schema.singular == DATA_SET_NOTIFICATION && state.levels > 0
             };
             let has_members = [&before, &after]
                 .into_iter()
@@ -4493,6 +4532,28 @@ impl Writer<'_> {
         )
         .bind(id)
         .bind(&levels)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+
+    async fn store_channels(&mut self, id: i64, payload: &Payload) -> Result<(), NotPorted> {
+        let channels: Vec<String> = payload.channels.iter().cloned().collect();
+        sqlx::query(
+            "delete from datasetnotificationtemplate_deliverychannel \
+             where datasetnotificationtemplateid = $1",
+        )
+        .bind(id)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        sqlx::query(
+            "insert into datasetnotificationtemplate_deliverychannel \
+             (datasetnotificationtemplateid, deliverychannel) select $1, unnest($2::text[])",
+        )
+        .bind(id)
+        .bind(&channels)
         .execute(&mut *self.tx)
         .await
         .map_err(db)?;
@@ -4889,6 +4950,9 @@ impl Writer<'_> {
         }
         if self.target.schema.singular == VALIDATION_RULE {
             self.store_levels(id, payload).await?;
+        }
+        if self.target.schema.singular == DATA_SET_NOTIFICATION {
+            self.store_channels(id, payload).await?;
         }
         if !self.target.collection.as_ref().is_some_and(|c| c.embedded) {
             self.set_members(id, &payload.members).await?;
@@ -5407,7 +5471,7 @@ impl Writer<'_> {
         Ok(ObjectState {
             only_members: false,
             boundaries,
-            levels: stored.levels.len(),
+            levels: stored.levels.len() + stored.channels.len(),
             period_type: None,
             values: stored.values,
             sharing: persisted.sharing.clone(),
@@ -5519,6 +5583,14 @@ impl Writer<'_> {
                  'lastUpdatedBy', b.lastupdatedby)) order by b.uid), '[]') \
                  from periodboundary b left join periodtype t \
                  on t.periodtypeid = b.offsetperiodtypeid where b.programindicatorid = e.{})",
+                self.target.id_column
+            ));
+        }
+        if self.target.schema.singular == DATA_SET_NOTIFICATION {
+            object.push_str(&format!(
+                ", '{CHANNELS}', (select coalesce(json_agg(c.deliverychannel), '[]') \
+                 from datasetnotificationtemplate_deliverychannel c \
+                 where c.datasetnotificationtemplateid = e.{})",
                 self.target.id_column
             ));
         }

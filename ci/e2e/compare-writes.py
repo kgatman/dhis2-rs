@@ -221,6 +221,8 @@ def seen_by_java(s, uid, made_up=None):
             # others change the same elements meanwhile
             body = json.dumps(body).count(f'"{uid}"')
         else:
+            for template in (body, *body.get("dataSetNotificationTemplates", [])):  # a set
+                template.get("deliveryChannels", []).sort()
             for attribute in (body, *body.get("trackedEntityAttributes", [])):
                 if isinstance(attribute, dict):
                     attribute.get("blockedSearchOperators", []).sort()
