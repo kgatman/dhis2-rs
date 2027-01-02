@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2495 | 0 | 608 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2489 | 0 | 614 |
 | — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -660,6 +660,18 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - On Java until those types are ported: every property of a visualization, map or event report
   nested in an item (`visualization[*]`); single properties work.
 - Evidence: `corpus/phase2/dashboards-{objects,lists,gist}.jsonl` (1667 cases, four users).
+
+## Reading settings
+
+- `GET /api/systemSettings` and `GET /api/userSettings` with and without a key, as JSON and as text,
+  and the translations of system settings (`settings_controller.rs`).
+- Writes are Java's. It keeps the system settings in memory and reads them again only after a write
+  of its own, and the user settings in the session: it would not notice what Rust writes.
+- Java's too: confidential settings that have a value (encrypted), settings of another user unless
+  `useFallback=false` asks for what is stored, and values that Java cannot read.
+- Java changes the order of the members when it restarts, so their order is not compared.
+- `ci/e2e/compare-settings.py`: some 2,500 requests with no settings, with settings written by Java,
+  and with values in the database that Java would refuse.
 
 ## The data stores
 
