@@ -71,7 +71,11 @@ cleanup() {
 "${compose[@]}" up -d web
 web=$("${compose[@]}" ps -q web)
 network=$(docker inspect -f '{{range $k, $_ := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$web" | head -1)
-docker run -d --name "$gw" --network "$network" -p 127.0.0.1::8080 --user 0 \
+# As in compare-java.sh: dhis.conf allows this address and that of the host to impersonate, which
+# /api/me shows. In another subnet neither is allowed.
+address=()
+[[ -n "${E2E_SUBNET:-}" ]] || address=(--ip 172.30.0.10)
+docker run -d --name "$gw" --network "$network" "${address[@]}" -p 127.0.0.1::8080 --user 0 \
   -e DHIS2_HOME=/opt/dhis2 -e GATEWAY_JAVA_UPSTREAM=http://web:8080 -e RUST_LOG=info,dhis_web=debug \
   -v "$config/dhis.conf:/opt/dhis2/dhis.conf:ro" -v "$config/logs:/opt/dhis2/logs" \
   -v "$repo/config/routes.toml:/etc/dhis2-rust/routes.toml:ro" "$image" > /dev/null
