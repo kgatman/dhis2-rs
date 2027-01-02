@@ -3501,6 +3501,24 @@ note = "ProgramSectionController#replaceTranslations"
 
 [[route]]
 methods = ["POST"]
+path = "/api/validationNotificationTemplates"
+backend = "rust"
+note = "ValidationNotificationTemplateController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/validationNotificationTemplates/{uid}"
+backend = "rust"
+note = "ValidationNotificationTemplateController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/validationNotificationTemplates/{uid}/translations"
+backend = "rust"
+note = "ValidationNotificationTemplateController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
 path = "/api/trackedEntityAttributes"
 backend = "rust"
 note = "TrackedEntityAttributeController#postJsonObject"
@@ -4196,6 +4214,18 @@ methods = ["POST", "DELETE"]
 path = "/api/programSections/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "ProgramSectionController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/validationNotificationTemplates/{uid}/{property}"
+backend = "rust"
+note = "ValidationNotificationTemplateController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/validationNotificationTemplates/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ValidationNotificationTemplateController#addCollectionItem, #deleteCollectionItem"
 
 [[route]]
 methods = ["POST", "PUT", "DELETE"]

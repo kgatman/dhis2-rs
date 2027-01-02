@@ -25,6 +25,7 @@ use sqlx::{Arguments, AssertSqlSafe, PgConnection};
 
 use super::*;
 use crate::cache_invalidation::{CacheInvalidation, Change};
+use crate::controller::metadata_controller::GIST_TYPES;
 use crate::metadata_audit::{Audit, AuditType, Sinks};
 
 /// The types Rust writes: no import hook, no deletion handler and no property beyond the kinds in
@@ -135,6 +136,13 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .positions_from(1)
         .references_loaded()
         .deleted_with_members(),
+    WriteType::new(
+        "validationNotificationTemplate",
+        &[],
+        &["code", "attributeValues"],
+    )
+    .text_if_absent(&[("sendStrategy", "COLLECTIVE_SUMMARY")])
+    .deleted_with_members(),
     WriteType::new(
         TRACKED_ENTITY_ATTRIBUTE,
         &["minCharactersToSearch"],
@@ -536,7 +544,7 @@ pub fn routes() -> Router<Arc<AppState>> {
 /// Paths only this module serves, for which the gateway must know the session's user as it does
 /// for the object itself: `{uid}/sharing`, `{uid}/translations`, `{uid}/{property}` and `{uid}/{property}/{item}`.
 pub fn is_write_path(normalized_path: &str) -> bool {
-    if normalized_path == ACCESS_CONTROL_PATH {
+    if normalized_path == ACCESS_CONTROL_PATH || is_path_of_type_java_reads(normalized_path) {
         return true;
     }
     let Some((parent, last)) = normalized_path.rsplit_once('/') else {
@@ -548,6 +556,18 @@ pub fn is_write_path(normalized_path: &str) -> bool {
                 && parent
                     .rsplit_once('/')
                     .is_some_and(|(o, _)| is_object_path(o)))
+}
+
+/// Of a type that Rust writes but does not read: no other module asks for the user there.
+fn is_path_of_type_java_reads(normalized_path: &str) -> bool {
+    (WRITE_TYPES.iter())
+        .filter(|t| !GIST_TYPES.contains(&t.singular))
+        .filter_map(|t| registered::by_singular(t.singular))
+        .any(|schema| {
+            (normalized_path.strip_prefix("/api"))
+                .and_then(|p| p.strip_prefix(schema.controller_path().as_str()))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
 }
 
 /// What a request to one of the collection endpoints asks for.

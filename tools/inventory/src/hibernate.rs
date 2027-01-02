@@ -209,10 +209,17 @@ fn parse(xml: &str, file: &str, entities: &mut BTreeMap<String, Value>) -> Resul
         }
         if matches!(tag.as_str(), "key" | "many-to-many" | "one-to-many")
             && let Some(top) = stack.last_mut()
-            && let Some((_, _, p)) = top.property.as_mut()
+            && let Some((ci, name, p)) = top.property.as_mut()
             && p.contains_key("kind")
             && !p.contains_key("column")
         {
+            // Hibernate's own name for a join table without one
+            if tag == "many-to-many"
+                && !p.contains_key("table")
+                && let Some(owner) = classes[*ci].record.get("table").and_then(Value::as_str)
+            {
+                p.insert("table".into(), json!(format!("{owner}_{}", lower(name))));
+            }
             match tag.as_str() {
                 "key" => {
                     if let Some(c) = attrs.get("column") {
