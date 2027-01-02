@@ -20,7 +20,8 @@ audits of the write are compared as well: the rows in the table `audit` and the 
 
 Scenarios run side by side, so each needs a uid and names of its own.
 
-`ONLY=<text>` runs those with the text in their type or name.
+`ONLY=<text>` runs those with the text in their type or name, `PART="writes 2/3"` the second
+third of them, `PART=other` only makes the objects and the user that the other comparisons need, too.
 
 `warm` lets Java read (and cache) the object and the list before the write.
 """
@@ -487,9 +488,18 @@ scenarios = [s for f in sorted(glob.glob(root + "/*.json")) for s in json.load(o
              if os.environ.get("ONLY", "") in f"{s['type']}: {s['name']}"]
 assert scenarios, "no scenarios"
 assert len({s["uid"] for s in scenarios}) == len(scenarios), "a uid is used twice"
+if part := re.fullmatch(r"writes (\d+)/(\d+)", os.environ.get("PART", "")):
+    number, parts = map(int, part.groups())
+    assert 1 <= number <= parts
+    # what is done by turns stays together
+    turns = list(dict.fromkeys(s.get("by turns", s["uid"]) for s in scenarios))
+    chosen = set(turns[number - 1::parts])
+    scenarios = [s for s in scenarios if s.get("by turns", s["uid"]) in chosen]
 copy_objects()
 create_attributes()
 create_editor({o["type"] for s in scenarios for o in [s, *s.get("others", [])]})
+if os.environ.get("PART") == "other":
+    sys.exit()
 failed = 0
 # those with the same `by turns` share something: one after the other, in one thread
 lanes = collections.defaultdict(list)

@@ -4,7 +4,8 @@ compare-writes.sh. Java imports the data first, and deletes it at the end.
 
     compare-tracker.py <java url> <gateway url> <gateway container>
 
-A case can name why it may be left to Java. Any other request Rust has to answer itself.
+A case can name why it may be left to Java. Any other request Rust has to answer itself. Java
+changes the order of members of an object when it starts: that is not compared.
 """
 import base64, http.client, json, re, subprocess, sys, time
 from urllib.parse import urlsplit
@@ -174,6 +175,17 @@ def cases():
         yield "crptsuper", path, False
 
 
+def same(a, b):
+    if a == b or a[0] != b[0]:
+        return a == b
+    try:
+        equal = json.loads(a[2]) == json.loads(b[2]) and sorted(a[2]) == sorted(b[2])
+    except ValueError:
+        return False
+    # the tag is that of the bytes
+    return equal and all([h for h in a[1] if h[0] != "etag"] == [h for h in x[1] if h[0] != "etag"] for x in (a, b))
+
+
 def fallbacks(since):
     r = subprocess.run(["docker", "logs", "--since", f"{since:.6f}", container], capture_output=True, text=True)
     return re.findall(r'fallback to Java.*?path=(\S+).*?reason="?([^"\n]*)', re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr))
@@ -195,10 +207,10 @@ try:
         rust += not may_be_java
         if a[0] == 200 and "?" not in path and path[-3:].isdigit():
             read.setdefault(user, set()).add(int(path[-3:]))
-        if a != b or left:
+        if not same(a, b) or left:
             bad += 1
             print("FAIL", user, path, left and f"left to Java: {left}")
-            if a != b:
+            if not same(a, b):
                 print("  java   ", a, "\n  gateway", b)
 finally:
     remove()

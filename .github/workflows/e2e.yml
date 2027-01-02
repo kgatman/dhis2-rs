@@ -37,11 +37,12 @@ env:
 jobs:
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.baseline && '["gateway","direct"]' || '["gateway"]') }}
+        # Each on a server of its own: building both images takes 6 minutes, all of this in a row 90.
+        part: ${{ fromJSON(format('["suite","reads","writes 1/3","writes 2/3","writes 3/3","other"{0}]', inputs.baseline && ',"direct"' || '')) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -73,24 +74,23 @@ jobs:
             antrun:run@prepare jib:dockerBuild -Djib.to.image=$DHIS2_IMAGE
 
       - name: Build gateway image
-        if: matrix.mode == 'gateway'
+        if: matrix.part != 'direct'
         run: docker build -f Dockerfile.gateway -t $GATEWAY_IMAGE .
 
       - name: Run e2e through gateway
-        if: matrix.mode == 'gateway'
+        if: matrix.part == 'suite'
         env:
           DHIS2_CORE_DIR: ${{ github.workspace }}/dhis2-core
           SKIP_GATEWAY_BUILD: "1"
         run: ci/e2e/run.sh
 
-      # Runs even when the suite fails, on a stack of its own.
       - uses: dtolnay/rust-toolchain@master
-        if: matrix.mode == 'gateway' && !cancelled()
+        if: matrix.part == 'reads'
         with:
           toolchain: "1.98"
 
       - name: Compare with Java (corpus and session switching)
-        if: matrix.mode == 'gateway' && !cancelled()
+        if: matrix.part == 'reads'
         # Grows with the corpora: 10 minutes for the first ones, 16 to 20 for 16,000 (every case logs in on
         # both sides, and a password check is slow by design).
         timeout-minutes: 45
@@ -99,26 +99,35 @@ jobs:
           SKIP_GATEWAY_BUILD: "1"
         run: ci/e2e/compare-java.sh
 
-      - name: Compare writes with Java
-        if: matrix.mode == 'gateway' && !cancelled()
-        # about a second for each of 3,217 scenarios, after starting a stack: 31 to 40 minutes for 2,480
-        timeout-minutes: 90
+      - name: Compare writes, and the rest, with Java
+        if: startsWith(matrix.part, 'writes') || matrix.part == 'other'
+        # about a second for each of 3,217 scenarios, divided by three, after starting a stack
+        timeout-minutes: 45
         env:
+          PART: ${{ matrix.part }}
           DHIS2_CORE_DIR: ${{ github.workspace }}/dhis2-core
           SKIP_GATEWAY_BUILD: "1"
         run: ci/e2e/compare-writes.sh
 
       - name: Run e2e directly against Java (baseline)
-        if: matrix.mode == 'direct'
+        if: matrix.part == 'direct'
         working-directory: dhis2-core/dhis-2/dhis-test-e2e
         run: |
           docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --remove-orphans --exit-code-from test
           docker compose -f docker-compose.yml -f docker-compose.e2e.yml logs --no-color web > ${{ github.workspace }}/web.log || true
 
+      # the name of an artifact has no slash
+      - name: Name the logs
+        id: logs
+        if: always()
+        env:
+          PART: ${{ matrix.part }}
+        run: echo "name=e2e-${PART//[ \/]/-}-logs" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: e2e-${{ matrix.mode }}-logs
+          name: ${{ steps.logs.outputs.name }}
           path: |
             target/e2e/
             web.log

@@ -53,15 +53,14 @@ MADE = [f"/api/constants/{UID}", "/api/dataStore/crpemoji", "/api/userDataStore/
 
 
 def same(case, a, b):
-    """The random uid aside, and the order of what Java has in sets: settings, authorities, the
-    members of a write report and the lists of a schema. The characters are always compared."""
+    """The random uid aside, and orders that Java changes when it starts: that of the members of
+    its objects, and of what it has in sets. The characters are always compared."""
     if a == b:
         return True
-    method, path = case[0], case[1]
+    path = case[1]
     if path == "/api/system/uid":
         return a[:2] == b[:2] and len(a[3]) == len(b[3])
-    unordered = method != "GET" or any(path.startswith(p) for p in ("/api/schemas", "/api/me", "/api/systemSettings", "/api/userSettings"))
-    return unordered and a[:2] == b[:2] and bool(a[2]) == bool(b[2]) and sorted(a[3]) == sorted(b[3])
+    return a[:2] == b[:2] and bool(a[2]) == bool(b[2]) and sorted(a[3]) == sorted(b[3])
 
 
 bad = count = 0
