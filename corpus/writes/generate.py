@@ -278,6 +278,8 @@ class Type:
             self.build_validation_rules()
         if self.name == "programIndicators":
             self.build_program_indicators()
+        if self.name == "trackedEntityTypes":
+            self.build_tracked_entity_types()
         if self.name == "reports":
             add("create without a design, for Jasper", "POST", {"type": "JASPER_JDBC", "designContent": "-"})
             add("create with the name only", "POST", {p: "-" for p in self.values})
@@ -527,6 +529,64 @@ class Type:
         add("patch the program", "PATCH", [put("program", second["program"])], first, **programs)
         add("replace, the same program", "PUT", first, first, **programs)
         add("create in a private program as the editor", "POST", first, user="corpuseditor", by="java", **programs)
+
+    def build_tracked_entity_types(self):
+        """Java writes all attributes of a type anew with each update."""
+        columns = ["uid", "code", "trackedentityattributeid", "displayinlist", "mandatory", "searchable", "sort_order",
+                   "created", "lastupdated", "lastupdatedby"]
+        key, teas = "trackedEntityTypeAttributes", ("Crp0TEA0000", "Crp0TEA0010", "Crp0TEA0001")  # the last one is private
+        def add(name, method, body=None, given=None, ids=True, **more):
+            n = self.uid()[-3:]
+            def attribute(a):
+                i, v = (a, {}) if isinstance(a, int) else a
+                one = {"id": f"CrpWrTa{'abc'[i]}{n}", "trackedEntityAttribute": {"id": teas[i]}} | v
+                return {k: x for k, x in one.items() if x != "-"}
+            made = lambda v: [attribute(a) for a in v] if isinstance(v, list) else v
+            fill = lambda v: v | {key: made(v[key])} if isinstance(v, dict) and key in v else v
+            if isinstance(body, list):
+                body = [o | {"value": made(o["value"])} if o["path"] == "/" + key and "value" in o else o for o in body]
+            shown = ", ".join(f"'{c}', {c}" for c in (columns if ids else columns[1:]))
+            self.add(name, method, fill(body), fill(given), **{
+                "members table": ["trackedentitytypeattribute", "trackedentitytypeid", f"jsonb_build_object({shown})", "sort_order"]} | more)
+        of = lambda *a: {key: list(a)}
+        few = of((0, {"mandatory": True, "displayInList": True}), (1, {"searchable": True}))
+        add("create with attributes", "POST", few)
+        add("create with attributes, other values", "POST", self.others | few)
+        add("create with attributes in another order", "POST", of(1, 0))
+        add("create with a full attribute", "POST", of((0, {"code": f"A {self.uid()}", "mandatory": False, "displayInList": False, "searchable": False,
+            "created": "2020-01-02T03:04:05.678", "lastUpdated": "2020-01-02T03:04:05.678", "access": {"read": True}, "displayName": "x", "name": "y",
+            "valueType": "TEXT", "displayShortName": "z", "trackedEntityType": {"id": self.uid()}, "attributeValues": [], "translations": [],
+            "sharing": {"users": {}, "userGroups": {}}})))
+        add("create with nulls in an attribute", "POST", of((0, {"mandatory": None, "searchable": None, "code": None})))
+        without = of((0, {"id": "-"}), (1, {"id": "-"}))
+        add("create with attributes without ids", "POST", without, ids=False, **{"random ids": True})
+        for what, v in (("an unknown attribute", {"trackedEntityAttribute": {"id": "Crp0Nosuch1"}}), ("no attribute", {"trackedEntityAttribute": "-"}),
+                        ("a text for a flag", {"mandatory": "x"}), ("the list flag null", {"displayInList": None}), ("another type", {"trackedEntityType": {"id": "Crp0TETy001"}})):
+            add(f"create with an attribute with {what}", "POST", of((0, v)), by="java")
+        add("create with an attribute twice", "POST", of(0, (1, {"trackedEntityAttribute": {"id": teas[0]}})), by="java")
+        add("create with attributes null", "POST", {key: None}, by="java")
+        add("create with a private attribute", "POST", of(2))
+        add("create with a private attribute as corpuseditor", "POST", of(2), user="corpuseditor", by="java")
+        add("replace, the same attributes", "PUT", few, few, warm=True)
+        add("replace, attributes without ids", "PUT", without, few, ids=False, **{"random ids": True})
+        add("replace, a changed attribute", "PUT", of((0, {"searchable": True}), 1), few, warm=True)
+        add("replace, another order", "PUT", of(1, 0), few, warm=True)
+        add("replace, other attributes", "PUT", of(1, 2), few, warm=True)
+        add("replace, no attributes", "PUT", {}, few, warm=True)
+        add("replace, first attributes", "PUT", few, {}, warm=True)
+        add("replace, a style, with attributes", "PUT", few | {"style": {"color": "#000"}}, few | {"style": {"color": "#fff"}})
+        name = lambda: [put("name", f"Patched {self.uid()}")]
+        add("patch something else, with attributes", "PATCH", name(), few, warm=True)
+        add("patch nothing, with attributes", "PATCH", [], few)
+        add("patch something else, other values and attributes", "PATCH", name(), self.others | few)
+        add("patch nothing, an attribute with nulls", "PATCH", [], of((0, {"mandatory": None, "searchable": None})))
+        add("patch the attributes", "PATCH", [put(key, [2])], few, warm=True)
+        add("patch: remove the attributes", "PATCH", [{"op": "remove", "path": "/" + key}], few)
+        add("set the sharing, with attributes", "PUT", {"public": "r-------"}, few, sub="/sharing")
+        add("set the translations, with attributes", "PUT", {"translations": TRANSLATIONS}, few, sub="/translations")
+        add("access control, with attributes", "POST", {"object": {"publicAccess": "r-------"}}, few,
+            path=f"/api/sharing?type=trackedEntityType&id={self.uid()}")
+        add("delete with attributes", "DELETE", None, few, by="java")
 
     def build_legend_sets(self):
         """Java writes all legends anew with each update of their set."""
@@ -1059,6 +1119,13 @@ TYPES = [
                   ("recipientUserGroups", [{"id": "Crp0Nosuch1"}])),
          members=("validationRules", ["(select validationnotificationtemplateid, validationruleid as e from validationnotificationtemplatevalidationrules union all select validationnotificationtemplateid, usergroupid from validationnotificationtemplate_recipientusergroups) m", "validationnotificationtemplateid", "e"],
                   "validationRules", ("Crp0VRul001", "Crp0VRul004", "Crp0VRul002"))),
+    Type("trackedEntityTypes", "trackedentitytype", "CrpWrTET", {},
+         {"description": "about", "formName": "form", "trackedEntityTypesLabel": "many", "featureType": "POINT", "minAttributesRequiredToSearch": 3,
+          "maxTeiCountToReturn": 4, "allowAuditLog": True, "enableChangeLog": True, "style": {"color": "#fff"}},
+         zero=("minAttributesRequiredToSearch", "maxTeiCountToReturn", "featureType", "trackedEntityTypesLabel", "style", "allowAuditLog"),
+         free=True, never_deleted=True, has=("sharing", "attributes", "shortName"),
+         invalid=(("featureType", "NOSUCH"), ("trackedEntityTypesLabel", "x"), ("minAttributesRequiredToSearch", "x"), ("name", "Corpus entity type 1"),
+                  ("shortName", "x" * 51))),
     Type("programSections", "programsection", "CrpWrPSc", {"program": {"id": "Crp0Prog010"}, "sortOrder": 7},
          {"description": "about", "sortOrder": 3, "formName": "form", "renderType": {"MOBILE": {"type": "MATRIX"}, "DESKTOP": {"type": "LISTING"}},
           "style": {"color": "#fff"}},

@@ -162,6 +162,18 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .positions_from(0)
     .only_empty(&["fieldMask"])
     .never_deleted(),
+    WriteType::new(
+        TRACKED_ENTITY_TYPE,
+        &[
+            MIN_ATTRIBUTES,
+            "maxTeiCountToReturn",
+            "allowAuditLog",
+            "enableChangeLog",
+        ],
+        &["code", "attributeValues"],
+    )
+    .text_if_absent(&[("featureType", "NONE")])
+    .never_deleted(),
     WriteType::new(ORGANISATION_UNIT, &[], &["code", "attributeValues"])
         .only_empty(&["image"])
         .references_loaded()
@@ -243,6 +255,12 @@ const PROGRAM_INDICATOR: &str = "programIndicator";
 /// Of a program indicator, written with it: see [`Boundary`].
 const BOUNDARIES: &str = "analyticsPeriodBoundaries";
 const BOUNDARY_CLASS: &str = "org.hisp.dhis.program.AnalyticsPeriodBoundary";
+const TRACKED_ENTITY_TYPE: &str = "trackedEntityType";
+/// Of a tracked entity type, written with it: see [`TypeAttribute`].
+const TYPE_ATTRIBUTES: &str = "trackedEntityTypeAttributes";
+const TYPE_ATTRIBUTE_CLASS: &str = "org.hisp.dhis.trackedentity.TrackedEntityTypeAttribute";
+/// Of a tracked entity type: 1 unless the payload has it.
+const MIN_ATTRIBUTES: &str = "minAttributesRequiredToSearch";
 const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
 /// Of an organisation unit: the database computes it, and the level from it, but Java audits both.
 const UNIT_PATH: &str = "path";
@@ -936,6 +954,7 @@ impl Target {
                 continue;
             }
             if field_name == BOUNDARIES
+                || field_name == TYPE_ATTRIBUTES
                 || field_name == LEVELS && schema.singular == VALIDATION_RULE
             {
                 continue;
@@ -1158,6 +1177,7 @@ struct Payload {
     /// Those members, if they are written with the object.
     legends: Vec<Legend>,
     boundaries: Vec<Boundary>,
+    type_attributes: Vec<TypeAttribute>,
     levels: std::collections::BTreeSet<i32>,
     attribute_values: AttributeValues,
     /// Whether it has a `user`.
@@ -1165,8 +1185,80 @@ struct Payload {
 }
 
 impl Payload {
-    fn boundary_uids(&self) -> Vec<String> {
-        self.boundaries.iter().map(|b| b.uid.clone()).collect()
+    /// Of the period boundaries or the attributes of a type: no type has both.
+    fn part_uids(&self) -> Vec<String> {
+        let attributes = self.type_attributes.iter().map(|a| &a.uid);
+        (self.boundaries.iter().map(|b| &b.uid))
+            .chain(attributes)
+            .cloned()
+            .collect()
+    }
+}
+
+/// An attribute of a tracked entity type. As with boundaries, Java deletes all of them and writes
+/// new ones with every update.
+#[derive(Debug, Default, PartialEq)]
+struct TypeAttribute {
+    uid: String,
+    created: Option<i64>,
+    code: Option<String>,
+    attribute: String,
+    /// The type it names, if it does.
+    of: Option<String>,
+    display_in_list: bool,
+    mandatory: Option<bool>,
+    searchable: Option<bool>,
+}
+
+impl TypeAttribute {
+    fn read(raw: &RawValue) -> Result<Self, NotPorted> {
+        let bad = NotPorted("payload: attribute of a type");
+        let Members(members) = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        let flag =
+            |raw: &RawValue| serde_json::from_str::<Option<bool>>(raw.get()).map_err(|_| bad);
+        let mut out = Self {
+            searchable: Some(false),
+            ..Self::default()
+        };
+        for (name, raw) in &members {
+            match name.as_str() {
+                "id" => out.uid = string(raw)?.unwrap_or_default(),
+                "created" => out.created = date(raw)?,
+                "code" => {
+                    out.code = string(raw)?;
+                    if (out.code.as_ref()).is_some_and(|c| c.encode_utf16().count() > 50) {
+                        return Err(bad);
+                    }
+                }
+                "trackedEntityAttribute" => out.attribute = reference(raw)?,
+                "trackedEntityType" => out.of = Some(reference(raw)?),
+                "displayInList" => out.display_in_list = flag(raw)?.ok_or(bad)?,
+                "mandatory" => out.mandatory = flag(raw)?,
+                "searchable" => out.searchable = flag(raw)?,
+                "lastUpdated" => {
+                    date(raw)?;
+                }
+                // what the API shows with it, made from the attribute and the type
+                "name" | "displayName" | "displayShortName" | "valueType" | "href" => {
+                    string(raw)?;
+                }
+                "attributeValues" | "translations" if raw.get() == "[]" => {}
+                "access" | "sharing" if raw.get().starts_with('{') => {}
+                _ => return Err(bad),
+            }
+        }
+        if out.uid.is_empty() {
+            out.uid = generate_uid();
+        }
+        (is_valid_uid(&out.uid) && !out.attribute.is_empty())
+            .then_some(out)
+            .ok_or(bad)
+    }
+
+    fn read_all(raw: &RawValue) -> Result<Vec<Self>, NotPorted> {
+        let bad = NotPorted("payload: attribute of a type");
+        let items: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        items.iter().map(|item| Self::read(item)).collect()
     }
 }
 
@@ -1818,6 +1910,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
                     || ["sharing", "translations"].contains(n)
                     || *n == RELATIVE_PERIODS_NAME && target.schema.singular == REPORT
                     || *n == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR
+                    || *n == TYPE_ATTRIBUTES && target.schema.singular == TRACKED_ENTITY_TYPE
                     || *n == LEVELS && target.schema.singular == VALIDATION_RULE
                     || *n == "attributeValues" && target.has(n)
                     || target.collections().any(|c| c.name == *n)
@@ -1927,6 +2020,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             out.boundaries = Boundary::read_all(raw)?;
             continue;
         }
+        if name == TYPE_ATTRIBUTES && target.schema.singular == TRACKED_ENTITY_TYPE {
+            out.type_attributes = TypeAttribute::read_all(raw)?;
+            continue;
+        }
         if name == LEVELS && target.schema.singular == VALIDATION_RULE {
             out.levels = serde_json::from_str(raw.get())
                 .map_err(|_| NotPorted("payload: organisation unit levels"))?;
@@ -2026,6 +2123,11 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
     }
     if !out.translations.is_empty() && !target.has("translations") {
         return Err(NotPorted("type without translations"));
+    }
+    if target.schema.singular == TRACKED_ENTITY_TYPE
+        && !members.iter().any(|(name, _)| name == MIN_ATTRIBUTES)
+    {
+        out.values.insert(MIN_ATTRIBUTES, Stored::Int(1));
     }
     // `TrackedEntityAttribute#getPattern`
     if target.schema.singular == TRACKED_ENTITY_ATTRIBUTE
@@ -2593,10 +2695,16 @@ async fn write(
     }
     if schema.singular == PROGRAM_INDICATOR && !programs.is_empty() {
         (invalidation.publish_collection(&schema.klass, BOUNDARIES, &[id])).await;
-        for (change, id) in boundaries {
-            invalidation.publish(change, BOUNDARY_CLASS, id).await;
+        for (change, id) in &boundaries {
+            invalidation.publish(*change, BOUNDARY_CLASS, *id).await;
         }
         (invalidation.publish_collection(PROGRAM_CLASS, "programIndicators", &programs)).await;
+    }
+    if schema.singular == TRACKED_ENTITY_TYPE && !boundaries.is_empty() {
+        (invalidation.publish_collection(&schema.klass, TYPE_ATTRIBUTES, &[id])).await;
+        for (change, id) in &boundaries {
+            (invalidation.publish(*change, TYPE_ATTRIBUTE_CLASS, *id)).await;
+        }
     }
     if let Some((id, new)) = version {
         let change = if new { Change::Insert } else { Change::Update };
@@ -2792,7 +2900,7 @@ struct ObjectState {
     members: Option<Vec<String>>,
     /// Loaded when the members are.
     more_members: MoreMembers,
-    /// Of the period boundaries, which Java loads together with the members.
+    /// Of the period boundaries or the attributes of a type, which Java loads with the members.
     boundaries: Vec<String>,
     /// Of the collections, Java has loaded the members only.
     only_members: bool,
@@ -2860,6 +2968,10 @@ impl ObjectState {
         if self.members.is_some() && target.schema.singular == PROGRAM_INDICATOR {
             let uids = serde_json::json!(self.boundaries);
             data.insert(BOUNDARIES.into(), uids.to_string());
+        }
+        if self.members.is_some() && target.schema.singular == TRACKED_ENTITY_TYPE {
+            let uids = serde_json::json!(self.boundaries);
+            data.insert(TYPE_ATTRIBUTES.into(), uids.to_string());
         }
         if self.members.is_some() && target.schema.singular == VALIDATION_RULE {
             let levels = vec!["{}"; self.levels].join(",");
@@ -3119,7 +3231,7 @@ struct Writer<'a> {
     more_changed: Vec<Vec<i64>>,
     /// The ids of the option sets an option was or is in: Java caches their options.
     option_sets: Vec<i64>,
-    /// The period boundaries that are gone and those in their place.
+    /// The period boundaries, or attributes of a type, that are gone and those in their place.
     boundaries: Vec<(Change, i64)>,
     /// The programs whose indicators have changed, the program rules whose actions have, or the
     /// organisation units whose children have: Java caches these lists.
@@ -4018,7 +4130,7 @@ impl Writer<'_> {
                 translations: Vec::new(),
                 members: Some(payload.members.clone()),
                 more_members: payload.more_members.clone(),
-                boundaries: payload.boundary_uids(),
+                boundaries: payload.part_uids(),
                 levels: payload.levels.len(),
                 period_type: None,
                 attribute_values: Some(payload.attribute_values.clone()),
@@ -4188,7 +4300,7 @@ impl Writer<'_> {
                 translations: payload.translations.clone(),
                 members: Some(payload.members.clone()),
                 more_members: payload.more_members.clone(),
-                boundaries: payload.boundary_uids(),
+                boundaries: payload.part_uids(),
                 levels: payload.levels.len(),
                 period_type: None,
                 attribute_values: Some(payload.attribute_values.clone()),
@@ -4201,7 +4313,13 @@ impl Writer<'_> {
             let has_members = |state: &ObjectState| {
                 (state.members.iter().chain(state.more_members.values())).any(|m| !m.is_empty())
             };
-            let has_members = has_members(&before) || has_members(&after);
+            // a list of new objects; the boundaries of a program indicator do not count
+            let has_attributes = |state: &ObjectState| {
+                schema.singular == TRACKED_ENTITY_TYPE && !state.boundaries.is_empty()
+            };
+            let has_members = [&before, &after]
+                .into_iter()
+                .any(|state| has_members(state) || has_attributes(state));
             // the members are the new ones already
             before.members.clone_from(&after.members);
             before.more_members.clone_from(&after.more_members);
@@ -4766,6 +4884,9 @@ impl Writer<'_> {
         if self.target.schema.singular == PROGRAM_INDICATOR {
             self.store_boundaries(id, payload, now).await?;
         }
+        if self.target.schema.singular == TRACKED_ENTITY_TYPE {
+            self.store_type_attributes(id, payload, now).await?;
+        }
         if self.target.schema.singular == VALIDATION_RULE {
             self.store_levels(id, payload).await?;
         }
@@ -4808,6 +4929,64 @@ impl Writer<'_> {
             .await
             .map_err(db)?;
             self.new_legends.push(new);
+        }
+        Ok(())
+    }
+
+    async fn store_type_attributes(
+        &mut self,
+        id: i64,
+        payload: &Payload,
+        now: i64,
+    ) -> Result<(), NotPorted> {
+        let uid: String =
+            sqlx::query_scalar("select uid from trackedentitytype where trackedentitytypeid = $1")
+                .bind(id)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db)?;
+        let named: Vec<String> = (payload.type_attributes.iter())
+            .map(|a| a.attribute.clone())
+            .collect();
+        let others = |a: &TypeAttribute| a.of.as_ref().is_some_and(|of| *of != uid);
+        let distinct: std::collections::BTreeSet<_> = named.iter().collect();
+        if distinct.len() < named.len() || payload.type_attributes.iter().any(others) {
+            return Err(NotPorted("payload: attribute of a type"));
+        }
+        let to = Referenced::of("org.hisp.dhis.trackedentity.TrackedEntityAttribute")
+            .ok_or(NotPorted("property mapping"))?;
+        let attributes = self.resolve(to, &named).await?;
+        let gone: Vec<i64> = sqlx::query_scalar(
+            "delete from trackedentitytypeattribute where trackedentitytypeid = $1 \
+             returning trackedentitytypeattributeid",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        (self.boundaries).extend(gone.into_iter().map(|id| (Change::Delete, id)));
+        for ((a, attribute), position) in payload.type_attributes.iter().zip(attributes).zip(1..) {
+            let new: i64 = sqlx::query_scalar(
+                "insert into trackedentitytypeattribute (trackedentitytypeattributeid, uid, created, \
+                 lastupdated, code, trackedentitytypeid, trackedentityattributeid, displayinlist, \
+                 mandatory, searchable, sort_order) values (nextval('hibernate_sequence'), $1, \
+                 $2::timestamp, $3::timestamp, $4, $5, $6, $7, $8, $9, $10) \
+                 returning trackedentitytypeattributeid",
+            )
+            .bind(&a.uid)
+            .bind(time::format_iso_millis(a.created.unwrap_or(now)))
+            .bind(time::format_iso_millis(now))
+            .bind(&a.code)
+            .bind(id)
+            .bind(attribute)
+            .bind(a.display_in_list)
+            .bind(a.mandatory)
+            .bind(a.searchable)
+            .bind(position)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            self.boundaries.push((Change::Insert, new));
         }
         Ok(())
     }
@@ -5224,7 +5403,7 @@ impl Writer<'_> {
         for (name, id) in self.expressions(persisted.id).await? {
             stored.values.insert(name, Stored::Row(id));
         }
-        let boundaries = stored.boundary_uids();
+        let boundaries = stored.part_uids();
         Ok(ObjectState {
             only_members: false,
             boundaries,
@@ -5340,6 +5519,19 @@ impl Writer<'_> {
                  'lastUpdatedBy', b.lastupdatedby)) order by b.uid), '[]') \
                  from periodboundary b left join periodtype t \
                  on t.periodtypeid = b.offsetperiodtypeid where b.programindicatorid = e.{})",
+                self.target.id_column
+            ));
+        }
+        if self.target.schema.singular == TRACKED_ENTITY_TYPE {
+            object.push_str(&format!(
+                ", '{TYPE_ATTRIBUTES}', (select coalesce(json_agg(json_strip_nulls(json_build_object(\
+                 'id', a.uid, 'created', to_char(a.created, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS'), \
+                 'code', a.code, 'trackedEntityAttribute', json_build_object('id', t.uid), \
+                 'displayInList', a.displayinlist, 'mandatory', a.mandatory, \
+                 'searchable', a.searchable, 'lastUpdatedBy', a.lastupdatedby)) \
+                 order by a.sort_order), '[]') from trackedentitytypeattribute a \
+                 join trackedentityattribute t using (trackedentityattributeid) \
+                 where a.trackedentitytypeid = e.{})",
                 self.target.id_column
             ));
         }

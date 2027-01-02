@@ -239,6 +239,8 @@ def seen_by_java(s, uid, made_up=None):
                 boundaries.sort(key=lambda v: ([str(v.get(k)) for k in time_of], v.get("id", "")))
                 if s.get("random ids"):
                     made_up.extend(v["id"] for v in boundaries if "id" in v and v["id"] not in made_up)
+            if s.get("random ids"):
+                made_up.extend(v["id"] for v in body.get("trackedEntityTypeAttributes", []) if "id" in v and v["id"] not in made_up)
             # Java makes up their ids; row() has their names
             for combo in (body, *body.get("categoryCombos", [])):
                 if "categoryOptionCombos" in combo:
