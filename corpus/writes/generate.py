@@ -170,7 +170,7 @@ class Type:
         add("the same", {"publicAccess": "r-------", "userAccesses": [user("rw------")]}, shared)
         add("data access", {"publicAccess": "rwrw----", "userAccesses": [user("rwr-----")]})
         add("as another user", everything, user="corpussuper")
-        closed = self.name in ("expressionDimensionItems",)  # private from the start
+        closed = self.name in ("expressionDimensionItems", "eventFilters", "trackedEntityInstanceFilters", "programStageWorkingLists")  # private from the start
         add("as the editor", everything, user="corpuseditor", **({"by": "java"} if closed else {}))
         add("as corpusbasic", everything, user="corpusbasic", by="java")
         if self.name != "constants":  # the same for all
@@ -314,6 +314,8 @@ class Type:
             self.build_programs()
         if self.name == "expressionDimensionItems":
             self.build_expression_items()
+        if self.name in ("eventFilters", "trackedEntityInstanceFilters", "programStageWorkingLists"):
+            self.build_filters()
         if self.name == "reports":
             add("create without a design, for Jasper", "POST", {"type": "JASPER_JDBC", "designContent": "-"})
             add("create with the name only", "POST", {p: "-" for p in self.values})
@@ -624,6 +626,91 @@ class Type:
             path=f"/api/sharing?type=trackedEntityType&id={self.uid()}")
         add("delete with attributes", "DELETE", None, few, warm=True)
         add("delete with attributes as another user", "DELETE", None, few, user="corpussuper")
+
+    def build_filters(self):
+        """Saved search criteria: JSON that Java checks and writes anew."""
+        event, entity = self.name == "eventFilters", self.name == "trackedEntityInstanceFilters"
+        key = "eventQueryCriteria" if event else "entityQueryCriteria" if entity else "programStageQueryCriteria"
+        unit, day = "orgUnit" if not event and not entity else "organisationUnit", "2024-02-03T00:00:00.000"
+        relative, absolute = {"type": "RELATIVE", "period": "LAST_5_YEARS", "startBuffer": -5}, {"type": "ABSOLUTE", "startDate": day}
+        date = "eventDate" if event or entity else "enrolledAt"
+        users = ["Crp0User001", "Crp0User002", A]
+        data = {"dataFilters": [{"dataItem": "Crp0DEl0000", "ge": "1", "le": "20"}, {"dataItem": "Crp0DEl0001", "in": ["b", "a", "zz", "a"], "like": "x\"ä"},
+                                {"dataItem": "Crp0DEl0002", "dateFilter": absolute, "null": True}]}
+        attributes = {"attributeValueFilters": [{"attribute": "Crp0TEA0000", "sw": "a", "ew": "b", "in": ["3", "1", "2"]},
+                                                {"attribute": "Crp0TEA0010", "dateFilter": relative, "null": False, "eq": "1"}]}
+        good = {"nothing": {}, "a relative period": {date: relative}, "an absolute period": {date: absolute}, "a period without a type": {date: {}},
+                "assigned users": {"assignedUserMode": "PROVIDED", "assignedUsers": users}, "the current user": {"assignedUserMode": "CURRENT"},
+                "a unit": {unit: "Crp0OrgU001", "ouMode": "DESCENDANTS"}, "all units": {"ouMode": "ALL"}, "nulls": {"followUp": None, unit: None, date: None},
+                "columns": {"displayColumnOrder": ["b", "a"]}, "null for the columns": {"displayColumnOrder": None}, "follow up": {"followUp": False}}
+        bad = {"an unknown member": {"nosuch": 1}, "an unknown mode": {"ouMode": "NOSUCH"}, "a text for a flag": {"followUp": "true"},
+               "a day for a date": {date: {"type": "ABSOLUTE", "startDate": "2024-02-03"}}, "an unknown period": {date: {"period": "NOSUCH"}}}
+        if event:
+            good |= {"data filters": data, "events": {"events": ["CrpEvent002", "CrpEvent001"]}, "an open absolute period": {date: {"type": "ABSOLUTE"}},
+                     "an order": {"order": "dueDate:asc"}, "provided users without users": {"assignedUserMode": "PROVIDED"}, "a selected unit without a unit": {"ouMode": "SELECTED"},
+                     "a status": {"status": "OVERDUE"}, "an unknown element": {"dataFilters": [{"dataItem": "Crp0Nosuch1"}]}, "users without a mode": {"assignedUsers": users}}
+            bad |= {"users in another mode": {"assignedUserMode": "ANY", "assignedUsers": users}, "events and data filters": data | {"events": ["CrpEvent001"]},
+                    "a column twice": {"displayColumnOrder": ["a", "a"]}, "an unknown unit": {unit: "Crp0Nosuch1"}}
+        else:
+            good |= {"attribute filters": attributes, "statuses": {"eventStatus": "SKIPPED", "enrollmentStatus": "CANCELLED"}, "a column twice": {"displayColumnOrder": ["a", "a"]},
+                     "users in another mode": {"assignedUserMode": "ANY", "assignedUsers": users}}
+            bad |= {"provided users without users": {"assignedUserMode": "PROVIDED"}, "a selected unit without a unit": {"ouMode": "SELECTED"}, "an open absolute period": {date: {"type": "ABSOLUTE"}},
+                    "an unknown attribute": {"attributeValueFilters": [{"attribute": "Crp0Nosuch1"}]}, "no attribute": {"attributeValueFilters": [{"eq": "1"}]},
+                    "an open period of an attribute": {"attributeValueFilters": [{"attribute": "Crp0TEA0000", "dateFilter": {"type": "ABSOLUTE"}}]}}
+            if entity:
+                good |= {"an order": {"order": "createdAt:desc,Crp0TEA0000,inactive:asc"}, "entities": {"trackedEntityInstances": ["CrpEntit002", "CrpEntit001"]},
+                         "an unknown unit": {unit: "Crp0Nosuch1"}, "a stage and a type": {"programStage": "Crp0Nosuch1", "trackedEntityType": "Crp0Nosuch2"}}
+                bad |= {"an unknown order": {"order": "nosuch:asc"}, "an unknown direction": {"order": "createdAt:up"}}
+            else:
+                good |= {"data filters": data, "an unknown order": {"order": "nosuch:up"}}
+                bad |= {"an unknown unit": {unit: "Crp0Nosuch1"}, "an unknown element": {"dataFilters": [{"dataItem": "Crp0Nosuch1"}]}, "no element": {"dataFilters": [{"eq": "1"}]}}
+        full = {}
+        for v in good.values():
+            full |= {k: x for k, x in v.items() if x is not None and k not in ("events", "trackedEntityInstances", "displayColumnOrder")}
+        full |= {"assignedUserMode": "PROVIDED", "assignedUsers": users, unit: "Crp0OrgU001", "ouMode": "SELECTED", date: absolute, "displayColumnOrder": ["b", "a"]}
+        if entity:
+            full["order"] = "createdAt:desc"
+        for what, c in good.items():
+            java = {"by": "java"} if what == "null for the columns" else {}
+            self.add("create with criteria: " + what, "POST", {key: c}, **java)
+            self.add("replace with criteria: " + what, "PUT", {key: c}, {key: full}, **java)
+        for what, c in bad.items():
+            self.add("create with wrong criteria: " + what, "POST", {key: c}, by="java")
+            self.add("patch to wrong criteria: " + what, "PATCH", [put(key, c)], {key: full}, by="java")
+        self.add("create with all criteria", "POST", {key: full})
+        self.add("replace, all criteria known to Java", "PUT", {key: good["a unit"]}, {key: full}, warm=True)
+        name = [put("name", f"Patched {self.uid()}")]
+        self.add("patch something else, with all criteria", "PATCH", name, {key: full}, warm=True)
+        self.add("patch something else, with null for the columns", "PATCH", name, {key: good["null for the columns"]})
+        self.add("patch the criteria", "PATCH", [put(key, good["a unit"])], {key: full}, warm=True)
+        working_list = not event and not entity
+        self.add("patch: remove the criteria", "PATCH", [{"op": "remove", "path": "/" + key}], {key: full})
+        self.add("create with null for the criteria", "POST", {key: None}, by="java" if working_list else "rust")
+        self.add("create without criteria", "POST", {key: "-"})
+        self.add("set the sharing, with all criteria", "PUT", {"public": "r-------"}, {key: full}, sub="/sharing")
+        self.add("set the translations, with all criteria", "PUT", {"translations": TRANSLATIONS}, {key: full}, sub="/translations")
+        self.add("delete, with all criteria", "DELETE", None, {key: full})
+        open_ = {"sharing": {"public": "rw------"}}
+        self.add("replace as corpuseditor", "PUT", {key: good["a unit"]}, open_, user="corpuseditor")
+        self.add("replace as corpuseditor, private with an owner", "PUT", {"sharing": {"owner": A, "public": "--------"}}, open_, user="corpuseditor", by="java")
+        self.add("patch as corpuseditor", "PATCH", [put("description", "x")], open_, user="corpuseditor")
+        self.add("create as corpuseditor", "POST", user="corpuseditor")
+        if entity:
+            one = {"programStage": "Crp0PStg001", "eventStatus": "SCHEDULE", "eventCreatedPeriod": {"periodFrom": -3}, "assignedUserMode": "PROVIDED", "assignedUsers": users}
+            self.add("create with event filters", "POST", {"eventFilters": [one, {}]}, by="java")
+            self.add("create with null for the event filters", "POST", {"eventFilters": None}, by="java")
+            for what, old in (("before", lambda c: {"followup": True, "enrollmentStatus": "ACTIVE", "enrollmentCreatedPeriod": {"periodFrom": -3}} | c),
+                              ("after", lambda c: c | {"followup": True, "enrollmentStatus": "ACTIVE", "enrollmentCreatedPeriod": {"periodFrom": -3, "periodTo": 2}}),
+                              ("without", lambda c: {"followup": False}), ("null after", lambda c: c | {"followup": None, "enrollmentStatus": None, "enrollmentCreatedPeriod": None}),
+                              ("only null", lambda c: {"enrollmentStatus": None}), ("only a null period", lambda c: {"enrollmentCreatedPeriod": None})):
+                self.add(f"create with old members, {what} the criteria", "POST", old({key: {"followUp": False, "order": "createdAt"}}))
+                self.add(f"replace with old members, {what} the criteria", "PUT", old({key: {"followUp": False, "order": "createdAt"}}), {key: full})
+            self.add("create with an old member, unknown", "POST", {"enrollmentStatus": "NOSUCH"}, by="java")
+            self.add("patch an old member", "PATCH", [put("followup", True)], by="java")
+            self.add("create with no event filters", "POST", {"eventFilters": []})
+            self.add("replace the event filters", "PUT", {"eventFilters": [one]}, {"eventFilters": [{}, one]}, warm=True, by="java")
+            self.add("replace without the event filters", "PUT", {}, {"eventFilters": [{}, one]}, warm=True, by="java")
+            self.add("patch something else, with event filters", "PATCH", name, {"eventFilters": [{}, one]}, warm=True, by="java")
 
     def build_expression_items(self):
         add, operand = self.add, "#{Crp0DEl0000.HllvX50cXC0}"  # with the default option combo
@@ -1650,6 +1737,16 @@ TYPES = [
          zero=("slidingWindow", "missingValueStrategy", "description", "formName"),
          invalid=(("expression", None), ("expression", ""), ("slidingWindow", "x"), ("missingValueStrategy", "NOSUCH")),
          boxed=("missingValueStrategy",), free=True, has=("sharing", "shortName")),
+    Type("eventFilters", "eventfilter", "CrpWrEvF", {"program": "Crp0Prog010"},
+         {"description": "about", "programStage": "Crp0PStg001", "eventQueryCriteria": {"status": "ACTIVE"}},
+         zero=("description", "programStage"), invalid=(("program", None), ("program", "Crp0Nosuch1"), ("program", {"id": "Crp0Prog010"}), ("programStage", "Crp0Nosuch1"),
+                                                       ("description", "x" * 256)), free=True, has=("sharing",)),
+    Type("trackedEntityInstanceFilters", "trackedentityfilter", "CrpWrTEF", {"program": {"id": "Crp0Prog010"}},
+         {"description": "about", "sortOrder": 3, "style": {"color": "#fff"}, "entityQueryCriteria": {"eventStatus": "ACTIVE"}},
+         zero=("description", "sortOrder", "style"), invalid=(("program", None), ("program", {"id": "Crp0Nosuch1"}), ("sortOrder", "x"), ("description", "x" * 256)), free=True, has=("sharing",)),
+    Type("programStageWorkingLists", "programstageworkinglist", "CrpWrPSW", {"program": {"id": "Crp0Prog010"}, "programStage": {"id": "Crp0PStg001"}},
+         {"description": "about", "programStageQueryCriteria": {"eventStatus": "ACTIVE"}},
+         zero=("description",), invalid=(("program", None), ("programStage", None), ("program", {"id": "Crp0Nosuch1"}), ("programStage", {"id": "Crp0Nosuch1"})), free=True, has=("sharing",)),
     Type("programs", "program", "CrpWrPro", {"programType": "WITHOUT_REGISTRATION"},
          {"description": "about", "formName": "form", "version": 3, "style": {"color": "#fff"}, "enrollmentDateLabel": "Enrolled", "incidentDateLabel": "Happened",
           "enrollmentLabel": "En", "enrollmentsLabel": "Ens", "followUpLabel": "Fo", "orgUnitLabel": "Ou", "relationshipLabel": "Re", "relationshipsLabel": "Res",
