@@ -91,3 +91,4 @@ if [[ -n "${KEEP_STACK:-}" ]]; then
   echo "clean up: docker rm -f $gw; docker compose -p $project down --volumes; rm -rf $config"
 fi
 python3 "$repo/ci/e2e/compare-writes.py" "$java" "$gateway" "$db" "$gw" "$config/logs/dhis-audit.log" | tee "$logs/compare-writes.log"
+python3 "$repo/ci/e2e/compare-datastore.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-datastore.log"

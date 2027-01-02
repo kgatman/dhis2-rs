@@ -2949,3 +2949,23 @@ methods = ["POST", "DELETE"]
 path = "/api/predictors/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "PredictorController#addCollectionItem, #deleteCollectionItem"
+
+# --- User data store -------------------------------------------------------------------------
+# ci/e2e/compare-datastore.py. Queries with `fields`, encrypted values and refusals are Java's.
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/userDataStore"
+backend = "rust"
+note = "UserDatastoreController#getNamespaces"
+
+[[route]]
+methods = ["GET", "HEAD", "DELETE"]
+path = "/api/userDataStore/{namespace}"
+backend = "rust"
+note = "UserDatastoreController#getKeysInNamespaceLegacy, #deleteNamespace"
+
+[[route]]
+methods = ["GET", "HEAD", "POST", "PUT", "DELETE"]
+path = "/api/userDataStore/{namespace}/{key}"
+backend = "rust"
+note = "UserDatastoreController#getKeysInNamespace, #getEntry, #addEntry, #putUserValue, #deleteEntry"
