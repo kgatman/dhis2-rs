@@ -1,5 +1,6 @@
 //! One module per ported Java controller.
 
+pub mod datastore_query;
 pub mod me_controller;
 pub mod metadata_controller;
 pub mod metadata_object;
