@@ -235,6 +235,24 @@ class Type:
             add("patch the periods", "PATCH", [put("relativePeriods", {"thisMonth": True})])
             add("set the sharing, with a visualization", "PUT", {"public": "r-------"}, self.others, sub="/sharing")
             add("set the translations, with a visualization", "PUT", {"translations": TRANSLATIONS}, self.others, sub="/translations")
+        if self.name == "programRules":
+            def actions(name, method, body=None, **more):
+                n = self.uid()[-3:]
+                one = lambda i: {"id": f"CrpWrPA{i}{n}"}
+                made = [["/api/programRuleActions", one(i) | {"programRule": {"id": self.uid()}, "programRuleActionType": "ASSIGN",
+                         "content": f"#{{v{i}}}", "data": "1"}] for i in "ab"]
+                body = body(one) if callable(body) else body
+                add(name, method, body, **{"after": made, "sets": ["programRuleActions"]} | more)
+            both = lambda one: {"programRuleActions": [one("b"), one("a")]}
+            actions("replace, the same actions", "PUT", both, warm=True)
+            actions("replace, one action less", "PUT", lambda one: {"programRuleActions": [one("a")]}, by="java")
+            actions("replace, no actions", "PUT", by="java")
+            actions("patch the condition, with actions", "PATCH", [put("condition", "1 < 2")], warm=True)
+            actions("patch nothing, with actions", "PATCH", [])
+            actions("patch the actions away", "PATCH", [put("programRuleActions", [])], by="java")
+            actions("set the translations, with actions", "PUT", {"translations": TRANSLATIONS}, sub="/translations")
+            add("replace, another program", "PUT", {"program": {"id": "Crp0Prog001"}}, warm=True)
+            add("patch the stage", "PATCH", [put("programStage", {"id": "Crp0PStg001"})])
         if self.name == "programRuleVariables":
             source = lambda s, **v: {"programRuleVariableSourceType": s, "dataElement": "-"} | v
             stage = source("DATAELEMENT_NEWEST_EVENT_PROGRAM_STAGE", dataElement={"id": "Crp0DEl0000"}, programStage={"id": "Crp0PStg001"})
@@ -906,6 +924,12 @@ TYPES = [
          zero=("cacheStrategy", "designContent", "reportParams", "relativePeriods"), never_deleted=True, has=("sharing",),
          invalid=(("type", "NOSUCH"), ("type", "JASPER_JDBC"), ("type", "-"), ("visualization", {"id": "Crp0Nosuch1"}),
                   ("relativePeriods", {"nosuch": True}), ("reportParams", {"parentOrganisationUnit": True}))),
+    Type("programRules", "programrule", "CrpWrPRu",
+         {"program": {"id": "Crp0Prog010"}, "condition": "true", "programRuleActions": []},
+         {"condition": "#{nosuch", "description": "about", "priority": 3, "programStage": {"id": "Crp0PStg001"}},
+         zero=("condition", "programRuleActions"), boxed=("programRuleActions",), never_deleted=True,
+         invalid=(("program", None), ("program", {"id": "Crp0Nosuch1"}), ("programStage", {"id": "Crp0Nosuch1"}), ("name", "corpus RULE 1"),
+                  ("priority", "x"), ("description", "x" * 256), ("programRuleActions", [{"id": "Crp0Nosuch1"}]))),
     Type("programRuleVariables", "programrulevariable", "CrpWrPRV",
          {"program": {"id": "Crp0Prog010"}, "programRuleVariableSourceType": "DATAELEMENT_CURRENT_EVENT", "dataElement": {"id": "Crp0DEl0000"}},
          {"programRuleVariableSourceType": "CALCULATED_VALUE", "dataElement": None, "valueType": "NUMBER", "useCodeForOptionSet": True},

@@ -108,6 +108,9 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(REPORT, &[], &["code"])
         .text_if_absent(&[("cacheStrategy", "RESPECT_SYSTEM_SETTING")])
         .never_deleted(),
+    WriteType::new(PROGRAM_RULE, &[], &["code", "attributeValues"])
+        .references_loaded()
+        .never_deleted(),
     WriteType::new(
         PROGRAM_RULE_VARIABLE,
         &["useCodeForOptionSet"],
@@ -157,6 +160,7 @@ const PROGRAM_INDICATOR: &str = "programIndicator";
 const BOUNDARIES: &str = "analyticsPeriodBoundaries";
 const BOUNDARY_CLASS: &str = "org.hisp.dhis.program.AnalyticsPeriodBoundary";
 const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
+const PROGRAM_RULE: &str = "programRule";
 const PROGRAM_RULE_VARIABLE: &str = "programRuleVariable";
 const DATA_APPROVAL_WORKFLOW: &str = "dataApprovalWorkflow";
 const DOCUMENT: &str = "document";
@@ -717,14 +721,22 @@ impl Collection {
             });
         }
         if mapped.table.is_none() {
-            let order = mapped.order_by.as_deref()?.split([' ', ',']).next()?;
+            // the actions of a program rule are in no order
+            let position = match mapped.order_by.as_deref() {
+                Some(order) => {
+                    let order = order.split([' ', ',']).next()?;
+                    Some(element.entity.properties.get(order)?.column.as_deref()?)
+                }
+                None if schema.singular == PROGRAM_RULE => None,
+                None => return None,
+            };
             return Some(Self {
                 name: p.collection_name.as_deref()?,
                 field,
                 table: element.table,
                 key_column: mapped.key_column.as_deref()?,
                 element_column: element.id,
-                index_column: Some(element.entity.properties.get(order)?.column.as_deref()?),
+                index_column: position,
                 element,
                 by_reference: true,
                 embedded: false,
@@ -3022,6 +3034,33 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// `ProgramRuleObjectBundleHook`
+    async fn check_rule(&mut self, payload: &Payload, uid: &str) -> Result<(), NotPorted> {
+        if self.target.schema.singular != PROGRAM_RULE {
+            return Ok(());
+        }
+        let (Some(Stored::Text(Some(name))), Some(Stored::Reference(Some(program)))) =
+            (payload.values.get("name"), payload.values.get("program"))
+        else {
+            return Err(NotPorted("payload: required property missing"));
+        };
+        let names: Vec<String> = sqlx::query_scalar(
+            "select r.name from programrule r join program p using (programid) \
+             where p.uid = $1 and r.uid <> $2",
+        )
+        .bind(program)
+        .bind(uid)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        // String#equalsIgnoreCase, and more: then Java decides
+        let lower = name.trim().to_lowercase();
+        if names.iter().any(|n| n.trim().to_lowercase() == lower) {
+            return Err(NotPorted("payload: name exists in the program"));
+        }
+        Ok(())
+    }
+
     /// `DocumentObjectBundleHook`. One that is not external is a file, which Java marks as used.
     fn check_document(&self, payload: &Payload) -> Result<(), NotPorted> {
         if self.target.schema.singular != DOCUMENT {
@@ -3333,6 +3372,7 @@ impl Writer<'_> {
         self.default_category_combo(&mut payload).await?;
         self.check_data_element(&payload, None).await?;
         self.check_rule_variable(&mut payload, &uid).await?;
+        self.check_rule(&payload, &uid).await?;
         self.check_document(&payload)?;
         self.check_option_set(&mut payload, None).await?;
         let option_set = self.check_option(&mut payload, &uid, None).await?;
@@ -3474,6 +3514,7 @@ impl Writer<'_> {
         self.default_category_combo(&mut payload).await?;
         self.check_data_element(&payload, Some(persisted)).await?;
         self.check_rule_variable(&mut payload, uid).await?;
+        self.check_rule(&payload, uid).await?;
         self.check_document(&payload)?;
         self.check_sql_view(uid).await?;
         self.check_option_set(&mut payload, Some(persisted)).await?;
@@ -3762,7 +3803,23 @@ impl Writer<'_> {
         id: i64,
         new: &[i64],
     ) -> Result<(), NotPorted> {
-        let position = c.index_column.ok_or(NotPorted("list positions"))?;
+        let Some(position) = c.index_column else {
+            // Java deletes the actions a rule loses
+            let sql = format!(
+                "select {} from {} where {} = $1",
+                c.element_column, c.table, c.key_column
+            );
+            let old: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(sql))
+                .bind(id)
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            let set =
+                |ids: &[i64]| -> std::collections::BTreeSet<i64> { ids.iter().copied().collect() };
+            return (set(&old) == set(new))
+                .then_some(())
+                .ok_or(NotPorted("elements change"));
+        };
         let sql = format!(
             "select {element}, {position} from {} where {} = $1 order by {position}, {element}",
             c.table,

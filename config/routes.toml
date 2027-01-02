@@ -3944,3 +3944,27 @@ methods = ["POST", "DELETE"]
 path = "/api/dataApprovalWorkflows/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "DataApprovalWorkflowController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST"]
+path = "/api/programRules"
+backend = "rust"
+note = "ProgramRuleController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/programRules/{uid}"
+backend = "rust"
+note = "ProgramRuleController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programRules/{uid}/sharing"
+backend = "rust"
+note = "ProgramRuleController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programRules/{uid}/translations"
+backend = "rust"
+note = "ProgramRuleController#replaceTranslations"
