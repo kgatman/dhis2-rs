@@ -87,6 +87,8 @@ pub struct Audit<'a> {
     pub code: Option<&'a str>,
     /// The fields with `@AuditAttribute`, besides `uid`.
     pub attributes: &'a [&'a str],
+    /// Whether `uid` has it, as in `BaseIdentifiableObject`.
+    pub uid_is_attribute: bool,
     /// `LazyAttributeValues#toObjectJson`.
     pub attribute_values: &'a str,
     /// The object's single references, by property and uid: those among `attributes` are written.
@@ -101,7 +103,10 @@ impl Audit<'_> {
         if self.audit_type == AuditType::Delete {
             return "{}".into();
         }
-        let mut members = BTreeMap::from([("uid".to_string(), json::string_literal(self.uid))]);
+        let mut members = BTreeMap::new();
+        if self.uid_is_attribute {
+            members.insert("uid".to_string(), json::string_literal(self.uid));
+        }
         if self.attributes.contains(&"attributeValues") {
             members.insert(
                 "attributeValues".into(),
@@ -249,6 +254,7 @@ mod tests {
             uid: "AudMeas0001",
             code: Some("AC"),
             attributes: &["code", "attributeValues"],
+            uid_is_attribute: true,
             attribute_values: "{}",
             references: &[],
             data: BTreeMap::from([

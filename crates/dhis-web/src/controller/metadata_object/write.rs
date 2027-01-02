@@ -111,6 +111,24 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(PROGRAM_RULE, &[], &["code", "attributeValues"])
         .references_loaded()
         .never_deleted(),
+    WriteType::new(
+        SECTION,
+        &[
+            "sortOrder",
+            "showRowTotals",
+            "showColumnTotals",
+            "disableDataElementAutoGroup",
+        ],
+        &["attributeValues"],
+    )
+    .positions_from(1)
+    .only_empty(&["greyedField"])
+    .deleted_with_members(),
+    // Java says it has deleted one, but its stage saves it again
+    WriteType::new("programStageSection", &[], &["code", "attributeValues"])
+        .positions_from(1)
+        .references_loaded()
+        .never_deleted(),
     WriteType::new(ORGANISATION_UNIT, &[], &["code", "attributeValues"])
         .only_empty(&["image"])
         .references_loaded()
@@ -160,6 +178,25 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .never_deleted(),
 ];
 
+/// Of what lists its parts in an order or with more of its own: the part's type, the part's
+/// reference to it, its class and that list, which Java may have in its cache.
+const PARENT_LISTS: &[(&str, &str, &str, &str)] = &[
+    (
+        SECTION,
+        "dataSet",
+        "org.hisp.dhis.dataset.DataSet",
+        "sections",
+    ),
+    (
+        "programStageSection",
+        "programStage",
+        "org.hisp.dhis.program.ProgramStage",
+        "programStageSections",
+    ),
+];
+
+/// Of a data set. It does not extend `BaseIdentifiableObject`.
+const SECTION: &str = "section";
 const USER: &str = "user";
 const USER_GROUP: &str = "userGroup";
 const ACCESS_CONTROL_PATH: &str = "/api/sharing";
@@ -615,6 +652,10 @@ enum Column {
     Expression,
     /// By name in the payload and by id in the column.
     PeriodType,
+    /// `DeviceRenderTypeMap`: how each device shows a section.
+    RenderTypes,
+    /// A text that is JSON (`jbPlainString`).
+    JsonText,
 }
 
 impl Column {
@@ -631,6 +672,8 @@ impl Column {
             | Column::Constants
             | Column::Expression
             | Column::PeriodType
+            | Column::RenderTypes
+            | Column::JsonText
             | Column::Date => Stored::Text(None),
             Column::Reference => Stored::Reference(None),
             Column::Double => Stored::Double(0.0),
@@ -796,6 +839,8 @@ struct Target {
     id_column: &'static str,
     fields: Vec<Field>,
     collection: Option<Collection>,
+    /// Those after the first, in join tables too.
+    more_collections: Vec<Collection>,
     /// Whether it has collections the other side stores. A patch resets them, which Java audits.
     has_inverse: bool,
     /// See [`WriteType::only_empty`].
@@ -811,7 +856,8 @@ impl Target {
             .ok_or(NotPorted("mapping shape"))?;
         let write_type = WriteType::of(schema).ok_or(NotPorted("type"))?;
         let mut fields = Vec::new();
-        let mut collection = None;
+        let mut collection: Option<Collection> = None;
+        let mut more_collections = Vec::new();
         let mut has_inverse = false;
         let (mut only_empty, mut embedded) = (Vec::new(), Vec::new());
         for p in schema.properties.iter().filter(|p| p.persisted) {
@@ -848,6 +894,12 @@ impl Target {
                         let c = Collection::of(schema, p, m);
                         collection = Some(c.ok_or(NotPorted("collection mapping"))?);
                     }
+                    m if p.owner && p.min.is_none_or(|min| min <= 0.0) => {
+                        let joined = |c: &Collection| !c.by_reference && !c.embedded;
+                        let c = Collection::of(schema, p, m)
+                            .filter(|c| joined(c) && collection.as_ref().is_some_and(joined));
+                        more_collections.push(c.ok_or(NotPorted("collection mapping"))?);
+                    }
                     _ => return Err(NotPorted("collection mapping")),
                 }
                 continue;
@@ -867,6 +919,9 @@ impl Target {
                     };
                     // that of a program is announced, see `Writer::programs`
                     if ![PROGRAM_CLASS, ORGANISATION_UNIT_CLASS].contains(&klass)
+                        && !PARENT_LISTS
+                            .iter()
+                            .any(|(t, _, parent, _)| *t == schema.singular && *parent == klass)
                         && other.entity.properties.values().any(has_other_side)
                     {
                         return Err(NotPorted("reference with another side"));
@@ -875,12 +930,20 @@ impl Target {
                     Column::Reference
                 }
                 _ if mapped.kind != "property" => return Err(NotPorted("property mapping")),
+                Some("java.lang.String")
+                    if mapped.hibernate_type.as_deref() == Some("jbPlainString") =>
+                {
+                    Column::JsonText
+                }
                 Some("java.lang.String") => Column::Text,
                 Some("java.lang.Double") => Column::Double,
                 Some("java.lang.Integer") => Column::Int,
                 Some("java.lang.Boolean") => Column::Bool,
                 Some("org.locationtech.jts.geom.Geometry") => Column::Geometry,
                 Some("org.hisp.dhis.common.ObjectStyle") => Column::Style,
+                _ if mapped.hibernate_type.as_deref() == Some("jbSectionRenderType") => {
+                    Column::RenderTypes
+                }
                 Some("java.util.Date") => Column::Date,
                 Some("java.util.Set") if mapped.hibernate_type.as_deref() == Some("jsbString") => {
                     Column::EmptySet
@@ -910,6 +973,7 @@ impl Target {
                         | Column::ReportParams
                         | Column::EmptySet
                         | Column::Constants
+                        | Column::RenderTypes
                         | Column::Expression
                         | Column::PeriodType
                 );
@@ -939,10 +1003,15 @@ impl Target {
             id_column: &entity.id.as_ref().ok_or(NotPorted("id"))?.column,
             fields,
             collection,
+            more_collections,
             has_inverse,
             only_empty,
             embedded,
         })
+    }
+
+    fn collections(&self) -> impl Iterator<Item = &Collection> {
+        self.collection.iter().chain(&self.more_collections)
     }
 
     fn column(&self, field: &str) -> Result<&'static str, NotPorted> {
@@ -1004,6 +1073,8 @@ enum Stored {
     Date(String),
 }
 
+type MoreMembers = BTreeMap<&'static str, Vec<String>>;
+
 /// What a payload says, as far as it is stored.
 #[derive(Debug, Default)]
 struct Payload {
@@ -1016,6 +1087,8 @@ struct Payload {
     translations: Vec<Value>,
     /// The uids in the collection.
     members: Vec<String>,
+    /// Those of [`Target::more_collections`], by field.
+    more_members: MoreMembers,
     /// Those members, if they are written with the object.
     legends: Vec<Legend>,
     boundaries: Vec<Boundary>,
@@ -1325,6 +1398,34 @@ fn environments(raw: &RawValue) -> Result<Value, NotPorted> {
     Ok(serde_json::json!(given))
 }
 
+/// `DeviceRenderTypeMap<SectionRenderingObject>`
+fn render_types(raw: &RawValue) -> Result<Value, NotPorted> {
+    let bad = NotPorted("payload: render type");
+    let v: Value = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    let known = |(device, o): (&String, &Value)| {
+        ["DESKTOP", "MOBILE"].contains(&device.as_str())
+            && o.as_object().is_some_and(|o| o.len() == 1)
+            && (o["type"].as_str())
+                .is_some_and(|t| ["LISTING", "SEQUENTIAL", "MATRIX"].contains(&t))
+    };
+    let devices = v.as_object().ok_or(bad)?;
+    (!devices.is_empty() && devices.iter().all(known))
+        .then(|| v.clone())
+        .ok_or(bad)
+}
+
+/// What is not JSON the database refuses.
+fn json_text(raw: &RawValue) -> Result<Option<String>, NotPorted> {
+    let text = string(raw)?;
+    let is_object = |s: &String| {
+        serde_json::from_str::<Value>(s).is_ok_and(|v| v.is_object()) && !s.contains("\\u0000")
+    };
+    match text.as_ref().is_none_or(is_object) {
+        true => Ok(text),
+        false => Err(NotPorted("payload: JSON in a text")),
+    }
+}
+
 /// `ObjectStyle`: what is `null` is left out when it is stored and audited. Java audits an empty one
 /// differently before and after it is stored.
 fn style(raw: &RawValue) -> Result<Value, NotPorted> {
@@ -1622,13 +1723,12 @@ fn patch_collection(
 fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members, NotPorted> {
     let operations: Vec<PatchOperation> =
         serde_json::from_slice(body).map_err(|_| NotPorted("patch: not understood"))?;
-    let members = target.collection.as_ref().map(|c| c.name);
     for o in operations {
         let path = o.path.clone();
         let path = path.strip_prefix('/').ok_or(NotPorted("patch: path"))?;
-        if let Some(name) = members
-            && (path.strip_suffix("/-") == Some(name) || o.op == "remove-by-id")
-        {
+        if let Some(name) = (target.collections().map(|c| c.name)).find(|name| {
+            path.strip_suffix("/-") == Some(name) || o.op == "remove-by-id" && *name == path
+        }) {
             patch_collection(&mut object, name, path, o)?;
             continue;
         }
@@ -1642,7 +1742,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
                     || *n == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR
                     || *n == LEVELS && target.schema.singular == VALIDATION_RULE
                     || *n == "attributeValues" && target.has(n)
-                    || members == Some(n)
+                    || target.collections().any(|c| c.name == *n)
             })
             .ok_or(NotPorted("patch: path"))?;
         object.0.retain(|(member, _)| member != name);
@@ -1686,6 +1786,9 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 Column::Date => Stored::Date(day(raw)?),
                 Column::Style if is_null => Stored::Text(None),
                 Column::Style => Stored::Json(style(raw)?),
+                Column::RenderTypes if is_null => Stored::Text(None),
+                Column::RenderTypes => Stored::Json(render_types(raw)?),
+                Column::JsonText => Stored::Text(json_text(raw)?),
                 Column::ReportParams if is_null => Stored::Text(None),
                 Column::ReportParams => Stored::Json(report_params(raw)?),
                 kind if is_null && f.primitive => kind.zero(),
@@ -1710,7 +1813,11 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             out.values.insert(f.name, value);
             continue;
         }
-        if target.only_empty.iter().any(|(p, _)| p.name == *name) {
+        if target
+            .only_empty
+            .iter()
+            .any(|(p, _)| p.name == *name || p.collection_name.as_deref() == Some(name.as_str()))
+        {
             if is_null || raw.get() == "[]" {
                 continue;
             }
@@ -1731,6 +1838,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         }
         if target.collection.as_ref().is_some_and(|c| c.name == name) {
             out.members = references(raw)?;
+            continue;
+        }
+        if let Some(c) = target.more_collections.iter().find(|c| c.name == name) {
+            out.more_members.insert(c.field, references(raw)?);
             continue;
         }
         if name == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR {
@@ -2128,8 +2239,8 @@ async fn write_items(
 ) -> Result<Response, NotPorted> {
     let invalidation = check_settings(state)?;
     let target = Target::of(schema)?;
-    let collection = (target.collection.as_ref())
-        .filter(|c| c.name == property)
+    let collection = (target.collections())
+        .find(|c| c.name == property)
         .ok_or(NotPorted("not the type's own collection"))?;
     let named = change.uids();
     if !is_valid_uid(uid) || !named.iter().all(|u| is_valid_uid(u)) {
@@ -2149,6 +2260,7 @@ async fn write_items(
         audited: false,
         audits: Vec::new(),
         changed_members: Vec::new(),
+        more_changed: Vec::new(),
         option_sets: Vec::new(),
         boundaries: Vec::new(),
         programs: Vec::new(),
@@ -2166,8 +2278,7 @@ async fn write_items(
     let old = w.member_uids(collection, persisted.id).await?;
     let (new, stats) = change.apply(old, collection.index_column.is_some())?;
     if stats.updated + stats.deleted > 0 {
-        w.set_members(persisted.id, &new).await?;
-        let changed_members = std::mem::take(&mut w.changed_members);
+        let changed_members = w.set_collection(collection, persisted.id, &new).await?;
         tx.commit().await.map_err(db)?;
         publish_members(
             invalidation,
@@ -2242,6 +2353,7 @@ async fn write(
         audited: sinks.is_some() || update_sinks.is_some(),
         audits: Vec::new(),
         changed_members: Vec::new(),
+        more_changed: Vec::new(),
         option_sets: Vec::new(),
         boundaries: Vec::new(),
         programs: Vec::new(),
@@ -2277,6 +2389,7 @@ async fn write(
         }
     };
     let changed_members = std::mem::take(&mut w.changed_members);
+    let more_changed = std::mem::take(&mut w.more_changed);
     let audited = std::mem::take(&mut w.audits);
     let option_sets = std::mem::take(&mut w.option_sets);
     let boundaries = std::mem::take(&mut w.boundaries);
@@ -2312,6 +2425,7 @@ async fn write(
             uid,
             code: entry.code.as_deref(),
             attributes: target.write_type.audit_attributes,
+            uid_is_attribute: target.schema.singular != SECTION,
             attribute_values: &entry.attribute_values,
             references: &entry.references,
             data: entry.state.audit_data(target, uid),
@@ -2333,6 +2447,7 @@ async fn write(
             uid: &combo.uid,
             code: None,
             attributes: &[],
+            uid_is_attribute: true,
             attribute_values: "{}",
             references: &[],
             data: combo.audit_data(&uid),
@@ -2363,6 +2478,10 @@ async fn write(
             invalidation.publish(Change::Insert, element, id).await;
         }
     }
+    for (i, c) in target.more_collections.iter().enumerate() {
+        let changed = more_changed.get(i).map_or(&[][..], |m| m);
+        publish_members(invalidation, schema, c, id, changed).await;
+    }
     if !option_combos.is_empty() {
         let options: std::collections::BTreeSet<i64> = (option_combos.iter())
             .flat_map(|c| c.options.iter().map(|(id, _)| *id))
@@ -2388,6 +2507,11 @@ async fn write(
     if let Some((id, new)) = version {
         let change = if new { Change::Insert } else { Change::Update };
         invalidation.publish(change, VERSION_CLASS, id).await;
+    }
+    if let Some((_, _, klass, list)) = PARENT_LISTS.iter().find(|(t, ..)| *t == schema.singular)
+        && !programs.is_empty()
+    {
+        (invalidation.publish_collection(klass, list, &programs)).await;
     }
     if schema.singular == ORGANISATION_UNIT && !programs.is_empty() {
         (invalidation.publish_collection(ORGANISATION_UNIT_CLASS, "children", &programs)).await;
@@ -2572,6 +2696,8 @@ struct ObjectState {
     translations: Vec<Value>,
     /// `None` when Java does not load them for the operation.
     members: Option<Vec<String>>,
+    /// Loaded when the members are.
+    more_members: MoreMembers,
     /// Of the period boundaries, which Java loads together with the members.
     boundaries: Vec<String>,
     /// Of the collections, Java has loaded the members only.
@@ -2647,6 +2773,10 @@ impl ObjectState {
         }
         if let (Some(c), Some(members)) = (&target.collection, &self.members) {
             data.insert(c.field.into(), serde_json::json!(members).to_string());
+            for c in &target.more_collections {
+                let members = self.more_members.get(c.field).map_or(&[][..], |m| m);
+                data.insert(c.field.into(), serde_json::json!(members).to_string());
+            }
         }
         for (name, value) in [
             ("created", &self.created),
@@ -2889,6 +3019,8 @@ struct Writer<'a> {
     audits: Vec<Entry>,
     /// The ids of the elements added to or taken from the collection.
     changed_members: Vec<i64>,
+    /// The same for each of [`Target::more_collections`].
+    more_changed: Vec<Vec<i64>>,
     /// The ids of the option sets an option was or is in: Java caches their options.
     option_sets: Vec<i64>,
     /// The period boundaries that are gone and those in their place.
@@ -2918,6 +3050,7 @@ impl Writer<'_> {
             audited: self.audited,
             audits: Vec::new(),
             changed_members: Vec::new(),
+            more_changed: Vec::new(),
             option_sets: Vec::new(),
             boundaries: Vec::new(),
             programs: Vec::new(),
@@ -3750,6 +3883,7 @@ impl Writer<'_> {
                 sharing: sharing.clone(),
                 translations: Vec::new(),
                 members: Some(payload.members.clone()),
+                more_members: payload.more_members.clone(),
                 boundaries: payload.boundary_uids(),
                 levels: payload.levels.len(),
                 period_type: None,
@@ -3785,6 +3919,7 @@ impl Writer<'_> {
             .await
             .map_err(db)?;
         self.store_members(id, &payload, now).await?;
+        self.note_parent(id).await?;
         self.generate_option_combos(id, user_id, now, false).await?;
         self.forget_deletion(id).await?;
         if let Some(mut set) = option_set {
@@ -3913,6 +4048,7 @@ impl Writer<'_> {
                 sharing: sharing.clone(),
                 translations: payload.translations.clone(),
                 members: Some(payload.members.clone()),
+                more_members: payload.more_members.clone(),
                 boundaries: payload.boundary_uids(),
                 levels: payload.levels.len(),
                 period_type: None,
@@ -3923,10 +4059,13 @@ impl Writer<'_> {
                 last_updated_by: self.last_updated_by(),
             };
             // the members are always taken out and put in anew
-            let has_members = |state: &ObjectState| state.members.iter().any(|m| !m.is_empty());
+            let has_members = |state: &ObjectState| {
+                (state.members.iter().chain(state.more_members.values())).any(|m| !m.is_empty())
+            };
             let has_members = has_members(&before) || has_members(&after);
             // the members are the new ones already
             before.members.clone_from(&after.members);
+            before.more_members.clone_from(&after.more_members);
             before.boundaries.clone_from(&after.boundaries);
             before.levels = after.levels;
             let styles: Vec<&'static str> = (self.target.fields.iter())
@@ -3991,7 +4130,9 @@ impl Writer<'_> {
         if let Some(created) = created.filter(|_| updatable) {
             a.add(self.target.column("created")?, created, "::timestamp")?;
         }
+        self.note_parent(persisted.id).await?;
         self.execute_update(persisted, a).await?;
+        self.note_parent(persisted.id).await?;
         if !old_expressions.is_empty() {
             let ids: Vec<i64> = old_expressions.into_values().collect();
             sqlx::query("delete from expression where expressionid = any($1)")
@@ -4455,6 +4596,27 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// See [`PARENT_LISTS`].
+    async fn note_parent(&mut self, id: i64) -> Result<(), NotPorted> {
+        let singular = &self.target.schema.singular;
+        let Some((_, property, ..)) = PARENT_LISTS.iter().find(|(t, ..)| t == singular) else {
+            return Ok(());
+        };
+        let sql = format!(
+            "select {} from {} where {} = $1",
+            self.target.column(property)?,
+            self.target.table,
+            self.target.id_column
+        );
+        let parent: Option<i64> = sqlx::query_scalar(AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        self.programs.extend(parent);
+        Ok(())
+    }
+
     /// Writes the collection of a new or updated object.
     async fn store_members(
         &mut self,
@@ -4469,7 +4631,14 @@ impl Writer<'_> {
             self.store_levels(id, payload).await?;
         }
         if !self.target.collection.as_ref().is_some_and(|c| c.embedded) {
-            return self.set_members(id, &payload.members).await;
+            self.set_members(id, &payload.members).await?;
+            let target = self.target;
+            for c in &target.more_collections {
+                let uids = payload.more_members.get(c.field).map_or(&[][..], |m| m);
+                let changed = self.set_collection(c, id, uids).await?;
+                self.more_changed.push(changed);
+            }
+            return Ok(());
         }
         self.old_legends = sqlx::query_scalar(
             "delete from maplegend where maplegendsetid = $1 returning maplegendid",
@@ -4566,15 +4735,27 @@ impl Writer<'_> {
 
     /// Makes `uids` the elements of the collection, in this order.
     async fn set_members(&mut self, id: i64, uids: &[String]) -> Result<(), NotPorted> {
-        let Some(c) = &self.target.collection else {
-            return Ok(());
-        };
+        let target = self.target;
+        if let Some(c) = &target.collection {
+            self.changed_members = self.set_collection(c, id, uids).await?;
+        }
+        Ok(())
+    }
+
+    /// Returns which elements have come or gone.
+    async fn set_collection(
+        &mut self,
+        c: &Collection,
+        id: i64,
+        uids: &[String],
+    ) -> Result<Vec<i64>, NotPorted> {
         if c.embedded {
             return Err(NotPorted("collection of embedded objects"));
         }
         let new = self.resolve(c.element, uids).await?;
         if c.by_reference {
-            return self.check_same_elements(c, id, &new).await;
+            self.check_same_elements(c, id, &new).await?;
+            return Ok(Vec::new());
         }
 
         let sql = format!(
@@ -4603,7 +4784,7 @@ impl Writer<'_> {
         if self.target.write_type.unique_members && moves {
             return Err(NotPorted("list order of unique members"));
         }
-        self.changed_members = new_set.symmetric_difference(&old_set).copied().collect();
+        let changed = new_set.symmetric_difference(&old_set).copied().collect();
         // a list is written anew, as positions may have changed
         let (gone, added): (Vec<i64>, Vec<i64>) = if c.index_column.is_some() {
             (old, new)
@@ -4645,7 +4826,7 @@ impl Writer<'_> {
                 .await
                 .map_err(db)?;
         }
-        Ok(())
+        Ok(changed)
     }
 
     async fn execute_update(
@@ -4703,6 +4884,17 @@ impl Writer<'_> {
                 return Err(NotPorted("deletion: has members"));
             }
         }
+        for c in &self.target.more_collections {
+            let sql = format!("delete from {} where {} = $1", c.table, c.key_column);
+            let gone = sqlx::query(AssertSqlSafe(sql))
+                .bind(persisted.id)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(db)?;
+            if gone.rows_affected() > 0 && !self.target.write_type.deleted_with_members {
+                return Err(NotPorted("deletion: has members"));
+            }
+        }
         if let Some(mut state) = audited {
             // set on the object before it goes
             let user = Some(self.user.uid.to_string());
@@ -4713,6 +4905,7 @@ impl Writer<'_> {
             }
             self.audit(AuditType::Delete, state);
         }
+        self.note_parent(persisted.id).await?;
         self.record_deletion(persisted.id).await?;
         let sql = format!(
             "delete from {} where {} = $1",
@@ -4893,6 +5086,7 @@ impl Writer<'_> {
             sharing: persisted.sharing.clone(),
             translations: stored.translations,
             members: Some(stored.members),
+            more_members: stored.more_members,
             attribute_values: (!without_attribute_values).then_some(stored.attribute_values),
             created: created.as_deref().map(iso_millis),
             created_by: persisted.creator.clone(),
@@ -4951,6 +5145,7 @@ impl Writer<'_> {
                          '{unit}', coalesce(e.{b}, false)) end"
                     )
                 }
+                None if of_kind(name, Column::JsonText) => format!("'{name}', e.{column}::text"),
                 None => format!("'{name}', e.{column}"),
             })
             .collect();
@@ -4974,7 +5169,7 @@ impl Writer<'_> {
                 c.name, self.target.id_column
             ));
         }
-        if let Some(c) = collection.filter(|c| !c.embedded) {
+        for c in self.target.collections().filter(|c| !c.embedded) {
             let Referenced { table, id, uid, .. } = c.element;
             object.push_str(&format!(
                 ", '{}', (select coalesce(json_agg(json_build_object('id', x.{uid}) order by {}), '[]') \
@@ -5350,7 +5545,12 @@ impl Assignments {
                 Some(Stored::Text(None)) if f.kind == Column::Int => {
                     a.add(f.column, None::<i32>, "")?
                 }
-                Some(Stored::Text(None)) if f.kind == Column::Style => {
+                Some(Stored::Text(text)) if f.kind == Column::JsonText => {
+                    a.add(f.column, text.clone(), "::jsonb")?;
+                }
+                Some(Stored::Text(None))
+                    if matches!(f.kind, Column::Style | Column::RenderTypes) =>
+                {
                     a.add(f.column, None::<String>, "::jsonb")?;
                 }
                 Some(Stored::Json(v)) => a.add(f.column, v.to_string(), "::jsonb")?,
