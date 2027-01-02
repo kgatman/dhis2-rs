@@ -3024,3 +3024,12 @@ methods = ["GET", "HEAD"]
 path = "/api/loginConfig"
 backend = "rust"
 note = "LoginConfigController#getConfig"
+
+# --- Tracker ---------------------------------------------------------------------------------
+# ci/e2e/compare-tracker.py. Events of programs without registration; those of tracked entities
+# are Java's.
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/tracker/events/{uid}"
+backend = "rust"
+note = "EventsExportController#getEventByUid"

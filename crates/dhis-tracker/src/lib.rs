@@ -2,4 +2,9 @@
 //!
 //! Java counterpart: dhis-tracker (org.hisp.dhis.tracker)
 //!
-//! Empty skeleton (phase 0). See `PORT_STATUS.md` for when this crate gets filled in.
+//! So far what all exports share: the `fields` parameter ([`fields`]), the JSON it filters
+//! ([`view`]) and geometries ([`geometry`]).
+
+pub mod fields;
+pub mod geometry;
+pub mod view;

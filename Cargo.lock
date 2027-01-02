@@ -643,6 +643,9 @@ dependencies = [
 [[package]]
 name = "dhis-tracker"
 version = "0.1.0"
+dependencies = [
+ "dhis-core-model",
+]
 
 [[package]]
 name = "dhis-web"
@@ -657,6 +660,7 @@ dependencies = [
  "dhis-db",
  "dhis-query",
  "dhis-schema",
+ "dhis-tracker",
  "flate2",
  "form_urlencoded",
  "http",
