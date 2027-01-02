@@ -4016,3 +4016,75 @@ methods = ["PUT"]
 path = "/api/organisationUnits/{uid}/translations"
 backend = "rust"
 note = "OrganisationUnitController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/sections"
+backend = "rust"
+note = "SectionController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/sections/{uid}"
+backend = "rust"
+note = "SectionController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/sections/{uid}/sharing"
+backend = "rust"
+note = "SectionController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/sections/{uid}/translations"
+backend = "rust"
+note = "SectionController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/programStageSections"
+backend = "rust"
+note = "ProgramStageSectionController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/programStageSections/{uid}"
+backend = "rust"
+note = "ProgramStageSectionController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programStageSections/{uid}/sharing"
+backend = "rust"
+note = "ProgramStageSectionController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programStageSections/{uid}/translations"
+backend = "rust"
+note = "ProgramStageSectionController#replaceTranslations"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/sections/{uid}/{property}"
+backend = "rust"
+note = "SectionController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/sections/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "SectionController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/programStageSections/{uid}/{property}"
+backend = "rust"
+note = "ProgramStageSectionController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programStageSections/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ProgramStageSectionController#addCollectionItem, #deleteCollectionItem"

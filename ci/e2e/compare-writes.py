@@ -81,6 +81,13 @@ def sql(query):
     return p.stdout.strip()
 
 
+def delete_stage_section(uid):
+    """Java answers 200 to its deletion, but saves it again with its stage."""
+    of = f"where programstagesectionid in (select programstagesectionid from programstagesection where uid = '{uid}')"
+    sql(f"delete from programstagesection_dataelements {of}; delete from programstagesection_programindicators {of}; "
+        f"delete from programstagesection where uid = '{uid}'")
+
+
 def fallbacks(since):
     log = subprocess.run(["docker", "logs", "--since", f"{since:.3f}", gateway_container],
                          capture_output=True, text=True)
@@ -273,6 +280,8 @@ def run(s, send):
     for statement in s.get("sql afterwards", []):  # of a run that was interrupted
         sql(statement)
     delete_users()
+    if s["type"] == "programStageSections":
+        delete_stage_section(uid)
     if request(java, "DELETE", f"/api/{s['type']}/{uid}")[0] == 200:  # so is this
         sql(f"delete from deletedobject where uid = '{uid}'")
     # objects around it, which the write may change too
@@ -352,6 +361,9 @@ def run(s, send):
     for statement in s.get("sql afterwards", []):
         sql(statement)
     delete_users()
+    if s["type"] == "programStageSections":
+        time.sleep(0.7)  # for the audits, of which none is known to be the last
+        delete_stage_section(target)
     cleanup, _, answer = request(java, "DELETE", f"/api/{s['type']}/{target}")
     assert cleanup in (200, 404), (s["name"], "deleted afterwards", cleanup, answer[:300])
     deleted = cleanup == 200
@@ -430,7 +442,7 @@ def sort_references(value):
 
 def copy_objects():
     """What the corpus lacks: a third predictor and program indicator, a second indicator type, a public data element
-    group, a private organisation unit group."""
+    group, a private organisation unit group, data sets for sections to move between."""
     for path, source, uid, public in (("predictors", "Crp0Pred001", "Crp0Pred003", "r-------"),
                               ("programIndicators", "Crp0PInd001", "Crp0PInd003", "r-------"),
                               ("indicatorTypes", "Crp0IndT001", "Crp0IndT002", "r-------"),
@@ -440,6 +452,8 @@ def copy_objects():
                               ("optionGroups", "Crp0OpGr001", "Crp0OpGr008", "--------"),
                               ("optionGroups", "Crp0OpGr001", "Crp0OpGr009", "--------"),
                               ("organisationUnitGroups", "Crp0OUGr001", "Crp0OUGr009", "--------"),
+                              ("dataSets", "Crp0DSet000", "Crp0DSet020", "r-------"),
+                              ("dataSets", "Crp0DSet000", "Crp0DSet021", "r-------"),
                               ("legendSets", "Crp0LSet001", "Crp0LSet002", "--------"),
                               ("legendSets", "Crp0LSet001", "Crp0LSet003", "r-------")):
         body = json.loads(request(java, "GET", f"/api/{path}/{source}?fields=:owner")[2])

@@ -7,6 +7,8 @@ import json, os
 A = "Crp0User001"
 GROUP = "Crp0Grp0001"
 FRENCH = {"locale": "fr", "property": "NAME", "value": "un"}
+READABLE_DATA_SETS = ["Crp0DSet000", "Crp0DSet001", "Crp0DSet010"]
+DATA_SETS = READABLE_DATA_SETS + ["Crp0DSet002", "Crp0DSet003", "Crp0DSet004", "Crp0DSet011"]
 TRANSLATIONS = [FRENCH, {"locale": "pt-BR", "property": "NAME", "value": "dois"}]
 PATCH = {"Content-Type": "application/json-patch+json"}
 
@@ -48,6 +50,7 @@ class Type:
         self.name, self.table, self.prefix = name, table, prefix
         self.values, self.others, self.invalid, self.zero, self.has = values, others, invalid, zero, has
         self.scenarios = []
+        self.as_someone = self.same_name = False
 
     def uid(self):
         return f"{self.prefix}{len(self.scenarios) + 1:03d}"
@@ -62,7 +65,14 @@ class Type:
             short = {"attributeValues": [{"value": day, "attribute": {"id": "Crp0Attr005"}}]}
         if self.name == "programRuleActions":
             return self.values
+        if self.name == "sections":
+            # Java cannot write two of the same data set at the same time
+            return {"name": f"Write {n}"} | self.values | {"dataSet": {"id": self.data_set()}}
         return {"name": f"Write {n}"} | short | self.values
+
+    def data_set(self):
+        sets = READABLE_DATA_SETS if self.as_someone else DATA_SETS
+        return "Crp0DSet010" if self.same_name else sets[len(self.scenarios) % len(sets)]
 
     def add(self, name, method, body=None, given=None, sub="", by="rust", **more):
         uid = self.uid()
@@ -79,6 +89,14 @@ class Type:
                 elif unpatchable:
                     by = "java"
         s = {"name": f"{self.name}: {name}", "type": self.name, "table": self.table, "uid": uid, "method": method}
+        self.as_someone = more.get("user") in ("corpuseditor", "corpusbasic")
+        self.same_name = body is not None and "Corpus section 1" in str(body)
+        if self.name == "sections":
+            s["by turns"] = more.pop("by turns", "sections of " + self.data_set())
+            lists = more.pop("data sets", [self.data_set()])
+            s["inverse"] = [f"dataSets/{d}?fields=id,sections[id,name]" for d in lists]
+        if self.name == "programStageSections":
+            s["inverse"] = ["programStages/Crp0PStg001?fields=id,programStageSections[id,name]"]
         creates = method == "POST" and not sub and "path" not in more
         if not creates:
             s["given"] = {k: v for k, v in (self.base() | (given or {})).items() if v != "-"}
@@ -199,6 +217,10 @@ class Type:
         for what, body, more in (("everything Java shows", {}, {}), ("everything Java shows, changed", changed, {"warm": True}),
                                  ("everything Java shows, as another user", changed, {"user": "corpussuper"})):
             add("replace with " + what, "PUT", body, code(), echo=True, **more)
+        if self.name == "sections":
+            turns = {"by turns": "sections that move", "data sets": ["Crp0DSet020", "Crp0DSet021"]}
+            for method, body in (("PUT", {"dataSet": {"id": "Crp0DSet021"}}), ("PATCH", [put("dataSet", {"id": "Crp0DSet021"})])):
+                add(f"move to another data set, {method}", method, body, {"dataSet": {"id": "Crp0DSet020"}}, warm=True, **turns)
         add("replace with the same and translations", "PUT", {"translations": TRANSLATIONS})
         add("replace as another user", "PUT", self.others, user="corpussuper")
         add("replace with an owner", "PUT", self.others | {"sharing": {"public": "r-------", "owner": A}})
@@ -1005,6 +1027,22 @@ TYPES = [
          zero=("condition", "programRuleActions"), boxed=("programRuleActions",), never_deleted=True,
          invalid=(("program", None), ("program", {"id": "Crp0Nosuch1"}), ("programStage", {"id": "Crp0Nosuch1"}), ("name", "corpus RULE 1"),
                   ("priority", "x"), ("description", "x" * 256), ("programRuleActions", [{"id": "Crp0Nosuch1"}]))),
+    Type("sections", "section", "CrpWrSec", {"dataSet": {"id": "Crp0DSet010"}, "sortOrder": 7},
+         {"description": "about", "sortOrder": 3, "showRowTotals": True, "showColumnTotals": True, "disableDataElementAutoGroup": True,
+          "displayOptions": '{"b":1,  "a":[2]}', "indicators": [{"id": "Crp0Ind0000"}]},
+         zero=("sortOrder", "showRowTotals", "displayOptions", "description"), has=("attributes",),
+         invalid=(("dataSet", None), ("dataSet", {"id": "Crp0Nosuch1"}), ("sortOrder", "x"), ("displayOptions", "x"), ("name", "Corpus section 1"),
+                  ("indicators", [{"id": "Crp0Nosuch1"}]), ("greyedFields", [{"dataElement": {"id": "Crp0DEl0000"}}])),
+         members=("dataElements", ["(select sectionid, dataelementid as e, sort_order from sectiondataelements union all select sectionid, indicatorid, sort_order + 1000 from sectionindicators) m", "sectionid", "e", "sort_order"], "dataElements",
+                  ("Crp0DEl0000", "Crp0DEl0001", "Crp0DEl0002"))),
+    Type("programStageSections", "programstagesection", "CrpWrPSS", {"programStage": {"id": "Crp0PStg001"}, "sortOrder": 7},
+         {"description": "about", "sortOrder": 3, "formName": "form", "renderType": {"MOBILE": {"type": "MATRIX"}, "DESKTOP": {"type": "LISTING"}},
+          "programIndicators": [{"id": "Crp0PInd001"}], "style": {"color": "#fff"}},
+         zero=("renderType", "style", "formName"), never_deleted=True,
+         invalid=(("programStage", {"id": "Crp0Nosuch1"}), ("sortOrder", None), ("sortOrder", "x"), ("renderType", {"TV": {"type": "LISTING"}}),
+                  ("renderType", {}), ("renderType", {"MOBILE": {"type": "NOSUCH"}}), ("programIndicators", [{"id": "Crp0Nosuch1"}])),
+         members=("dataElements", ["(select programstagesectionid, dataelementid as e, sort_order from programstagesection_dataelements union all select programstagesectionid, programindicatorid, sort_order + 1000 from programstagesection_programindicators) m", "programstagesectionid", "e", "sort_order"], "dataElements",
+                  ("Crp0DEl0000", "Crp0DEl0001", "Crp0DEl0002"))),
     Type("programRuleVariables", "programrulevariable", "CrpWrPRV",
          {"program": {"id": "Crp0Prog010"}, "programRuleVariableSourceType": "DATAELEMENT_CURRENT_EVENT", "dataElement": {"id": "Crp0DEl0000"}},
          {"programRuleVariableSourceType": "CALCULATED_VALUE", "dataElement": None, "valueType": "NUMBER", "useCodeForOptionSet": True},
