@@ -230,6 +230,31 @@ pub const WRITE_TYPES: &[WriteType] = &[
         .created_updatable()
         .style_not_audited()
         .never_deleted(),
+    WriteType::new(
+        DATA_SET,
+        &[
+            "mobile",
+            "version",
+            "expiryDays",
+            "timelyDays",
+            "notifyCompletingUser",
+            "openFuturePeriods",
+            "openPeriodsAfterCoEndDate",
+            "fieldCombinationRequired",
+            "validCompleteOnly",
+            "noValueRequiresComment",
+            "skipOffline",
+            "dataElementDecoration",
+            "renderAsTabs",
+            "renderHorizontally",
+            "compulsoryFieldsCompleteOnly",
+        ],
+        &["attributeValues"],
+    )
+    .positions_from(0)
+    .only_empty(&["dataInputPeriods", "compulsoryDataElementOperand"])
+    .style_not_audited()
+    .never_deleted(),
     WriteType::new(OPTION_SET, &["version"], &["attributeValues"])
         .positions_from(0)
         .never_deleted(),
@@ -256,7 +281,19 @@ const PARENT_LISTS: &[(&str, &str, &str, &str)] = &[
         PROGRAM_CLASS,
         "programSections",
     ),
+    (
+        DATA_SET,
+        "workflow",
+        "org.hisp.dhis.dataapproval.DataApprovalWorkflow",
+        "dataSets",
+    ),
 ];
+
+const DATA_SET: &str = "dataSet";
+/// Of a data set, written with it: see [`SetElement`].
+const SET_ELEMENTS: &str = "dataSetElements";
+const SET_ELEMENT_CLASS: &str = "org.hisp.dhis.dataset.DataSetElement";
+const DATA_ELEMENT_CLASS: &str = "org.hisp.dhis.dataelement.DataElement";
 
 /// Of a data set. It does not extend `BaseIdentifiableObject`.
 const SECTION: &str = "section";
@@ -987,6 +1024,7 @@ impl Target {
             }
             if field_name == BOUNDARIES
                 || field_name == TYPE_ATTRIBUTES
+                || field_name == SET_ELEMENTS && schema.singular == DATA_SET
                 || field_name == LEVELS && schema.singular == VALIDATION_RULE
                 || field_name == CHANNELS && schema.singular == DATA_SET_NOTIFICATION
             {
@@ -1213,6 +1251,7 @@ struct Payload {
     legends: Vec<Legend>,
     boundaries: Vec<Boundary>,
     type_attributes: Vec<TypeAttribute>,
+    set_elements: Vec<SetElement>,
     levels: std::collections::BTreeSet<i32>,
     channels: std::collections::BTreeSet<String>,
     attribute_values: AttributeValues,
@@ -1221,13 +1260,56 @@ struct Payload {
 }
 
 impl Payload {
-    /// Of the period boundaries or the attributes of a type: no type has both.
+    /// Of the period boundaries or the attributes of a type: no type has both. The elements of a
+    /// data set have no uids: how Java audits them.
     fn part_uids(&self) -> Vec<String> {
         let attributes = self.type_attributes.iter().map(|a| &a.uid);
         (self.boundaries.iter().map(|b| &b.uid))
             .chain(attributes)
             .cloned()
+            .chain(self.set_elements.iter().map(SetElement::audit_data))
             .collect()
+    }
+}
+
+/// A data element of a data set, in a row of its own. Java deletes all of them and writes new ones
+/// with every update.
+#[derive(Debug, Default, PartialEq)]
+struct SetElement {
+    data_element: String,
+    category_combo: Option<String>,
+    /// The data set it names, if it does.
+    of: Option<String>,
+}
+
+impl SetElement {
+    fn read(raw: &RawValue) -> Result<Self, NotPorted> {
+        let bad = NotPorted("payload: element of a data set");
+        let Members(members) = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        let mut out = Self::default();
+        for (name, raw) in &members {
+            match name.as_str() {
+                "dataElement" => out.data_element = reference(raw)?,
+                "categoryCombo" if raw.get() == "null" => out.category_combo = None,
+                "categoryCombo" => out.category_combo = Some(reference(raw)?),
+                "dataSet" => out.of = Some(reference(raw)?),
+                _ => return Err(bad),
+            }
+        }
+        (!out.data_element.is_empty()).then_some(out).ok_or(bad)
+    }
+
+    fn read_all(raw: &RawValue) -> Result<Vec<Self>, NotPorted> {
+        let bad = NotPorted("payload: element of a data set");
+        let items: Vec<Box<RawValue>> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+        items.iter().map(|item| Self::read(item)).collect()
+    }
+
+    fn audit_data(&self) -> String {
+        let mut data = BTreeMap::from([("dataElement", &self.data_element)]);
+        data.extend(self.category_combo.as_ref().map(|c| ("categoryCombo", c)));
+        data.extend(self.of.as_ref().map(|set| ("dataSet", set)));
+        serde_json::json!(data).to_string()
     }
 }
 
@@ -1979,6 +2061,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
                     || *n == RELATIVE_PERIODS_NAME && target.schema.singular == REPORT
                     || *n == BOUNDARIES && target.schema.singular == PROGRAM_INDICATOR
                     || *n == TYPE_ATTRIBUTES && target.schema.singular == TRACKED_ENTITY_TYPE
+                    || *n == SET_ELEMENTS && target.schema.singular == DATA_SET
                     || *n == LEVELS && target.schema.singular == VALIDATION_RULE
                     || *n == CHANNELS && target.schema.singular == DATA_SET_NOTIFICATION
                     || *n == "attributeValues" && target.has(n)
@@ -2092,6 +2175,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
         }
         if name == TYPE_ATTRIBUTES && target.schema.singular == TRACKED_ENTITY_TYPE {
             out.type_attributes = TypeAttribute::read_all(raw)?;
+            continue;
+        }
+        if name == SET_ELEMENTS && target.schema.singular == DATA_SET {
+            out.set_elements = SetElement::read_all(raw)?;
             continue;
         }
         if name == CHANNELS && target.schema.singular == DATA_SET_NOTIFICATION {
@@ -2542,6 +2629,8 @@ async fn write_items(
         boundaries: Vec::new(),
         programs: Vec::new(),
         version: None,
+        data_elements: Vec::new(),
+        loaded_groups: Vec::new(),
         max_members: None,
         option_combo_limits: None,
         option_combos: Vec::new(),
@@ -2639,6 +2728,8 @@ async fn write(
         boundaries: Vec::new(),
         programs: Vec::new(),
         version: None,
+        data_elements: Vec::new(),
+        loaded_groups: Vec::new(),
         max_members: max_members(state, schema)?,
         option_combo_limits: option_combo_limits(state, schema)?,
         option_combos: Vec::new(),
@@ -2676,6 +2767,7 @@ async fn write(
     let boundaries = std::mem::take(&mut w.boundaries);
     let programs = std::mem::take(&mut w.programs);
     let version = w.version;
+    let data_elements = std::mem::take(&mut w.data_elements);
     let (old_legends, new_legends) = (
         std::mem::take(&mut w.old_legends),
         std::mem::take(&mut w.new_legends),
@@ -2792,6 +2884,13 @@ async fn write(
         (invalidation.publish_collection(&schema.klass, TYPE_ATTRIBUTES, &[id])).await;
         for (change, id) in &boundaries {
             (invalidation.publish(*change, TYPE_ATTRIBUTE_CLASS, *id)).await;
+        }
+    }
+    if !data_elements.is_empty() {
+        (invalidation.publish_collection(&schema.klass, SET_ELEMENTS, &[id])).await;
+        (invalidation.publish_collection(DATA_ELEMENT_CLASS, SET_ELEMENTS, &data_elements)).await;
+        for (change, id) in &boundaries {
+            (invalidation.publish(*change, SET_ELEMENT_CLASS, *id)).await;
         }
     }
     if let Some((id, new)) = version {
@@ -3062,6 +3161,12 @@ impl ObjectState {
         if self.members.is_some() && target.schema.singular == TRACKED_ENTITY_TYPE {
             let uids = serde_json::json!(self.boundaries);
             data.insert(TYPE_ATTRIBUTES.into(), uids.to_string());
+        }
+        if self.members.is_some() && target.schema.singular == DATA_SET {
+            data.insert(
+                SET_ELEMENTS.into(),
+                format!("[{}]", self.boundaries.join(",")),
+            );
         }
         if self.members.is_some() && target.schema.singular == VALIDATION_RULE {
             let levels = vec!["{}"; self.levels].join(",");
@@ -3335,6 +3440,10 @@ struct Writer<'a> {
     programs: Vec<i64>,
     /// The row of `version` that was written, and whether it is new.
     version: Option<(i64, bool)>,
+    /// The data elements that are or were in a data set: Java caches the sets of each.
+    data_elements: Vec<i64>,
+    /// User groups Java has loaded before it changes the object: it audits references to those.
+    loaded_groups: Vec<String>,
     max_members: Option<usize>,
     /// The ids of the legends that are gone and of those in their place.
     old_legends: Vec<i64>,
@@ -3360,6 +3469,8 @@ impl Writer<'_> {
             boundaries: Vec::new(),
             programs: Vec::new(),
             version: None,
+            data_elements: Vec::new(),
+            loaded_groups: Vec::new(),
             max_members: None,
             option_combo_limits: None,
             option_combos: Vec::new(),
@@ -3426,6 +3537,13 @@ impl Writer<'_> {
                 (None, Some(table)) => {
                     let key = mapped.key_column.as_deref().ok_or(bad)?;
                     (table, key, String::new())
+                }
+                // rows of their own
+                (None, None) => {
+                    let klass = mapped.element_class.as_deref().ok_or(bad)?;
+                    let table = hibernate::entity(klass).and_then(|e| e.table.as_deref());
+                    let key = mapped.key_column.as_deref().ok_or(bad)?;
+                    (table.ok_or(bad)?, key, String::new())
                 }
                 _ => return Err(bad),
             };
@@ -3911,15 +4029,50 @@ impl Writer<'_> {
         {
             return Err(NotPorted("payload: multiple options"));
         }
+        self.check_version(payload, persisted).await
+    }
+
+    /// `VersionedObjectObjectBundleHook`, and what else a data set that is updated needs.
+    async fn check_data_set(
+        &mut self,
+        payload: &mut Payload,
+        persisted: Option<&Persisted>,
+    ) -> Result<(), NotPorted> {
+        if self.target.schema.singular != DATA_SET {
+            return Ok(());
+        }
+        if let Some(persisted) = persisted {
+            // `DataSetObjectBundleHook` writes each section anew
+            let sections: bool =
+                sqlx::query_scalar("select exists (select from section where datasetid = $1)")
+                    .bind(persisted.id)
+                    .fetch_one(&mut *self.tx)
+                    .await
+                    .map_err(db)?;
+            if sections {
+                return Err(NotPorted("data set with sections"));
+            }
+        }
+        self.check_version(payload, persisted).await
+    }
+
+    async fn check_version(
+        &mut self,
+        payload: &mut Payload,
+        persisted: Option<&Persisted>,
+    ) -> Result<(), NotPorted> {
         let Some(persisted) = persisted else {
             return Ok(());
         };
-        let stored: Option<i32> =
-            sqlx::query_scalar("select version from optionset where optionsetid = $1")
-                .bind(persisted.id)
-                .fetch_one(&mut *self.tx)
-                .await
-                .map_err(db)?;
+        let sql = format!(
+            "select version from {} where {} = $1",
+            self.target.table, self.target.id_column
+        );
+        let stored: Option<i32> = sqlx::query_scalar(AssertSqlSafe(sql))
+            .bind(persisted.id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
         let (Some(stored), Some(Stored::Int(given))) = (stored, payload.values.get("version"))
         else {
             return Err(NotPorted("version"));
@@ -4203,6 +4356,13 @@ impl Writer<'_> {
         self.check_document(&payload)?;
         self.check_tracked_entity_attribute(&payload, None).await?;
         self.check_option_set(&mut payload, None).await?;
+        self.check_data_set(&mut payload, None).await?;
+        // Java takes out the references to what is not saved yet
+        for element in &mut payload.set_elements {
+            if element.of.as_ref() == Some(&uid) {
+                element.of = None;
+            }
+        }
         let option_set = self.check_option(&mut payload, &uid, None).await?;
         self.check_category_combo(&payload, None)?;
         let user_id = self.prepare_write(&uid, &payload.attribute_values).await?;
@@ -4357,6 +4517,7 @@ impl Writer<'_> {
             .await?;
         self.check_sql_view(uid).await?;
         self.check_option_set(&mut payload, Some(persisted)).await?;
+        self.check_data_set(&mut payload, Some(persisted)).await?;
         let option_set = self
             .check_option(&mut payload, uid, Some(persisted))
             .await?;
@@ -4463,6 +4624,25 @@ impl Writer<'_> {
                 }
                 self.audits
                     .push(Entry::new(AuditType::Update, first, &after));
+            }
+            if !styles.is_empty() && !patch && schema.singular == DATA_SET {
+                // Java saves it before it has loaded what the object refers to, except for what the
+                // payload names as well
+                let named: Vec<&String> = (after.values.values())
+                    .filter_map(|value| match value {
+                        Stored::Reference(uid) => uid.as_ref(),
+                        _ => None,
+                    })
+                    .chain(payload.set_elements.iter().flat_map(|e| &e.category_combo))
+                    .collect();
+                for f in (self.target.fields.iter()).filter(|f| f.kind == Column::Reference) {
+                    let value = before.values.get(f.name);
+                    let loaded =
+                        matches!(value, Some(Stored::Reference(Some(uid))) if named.contains(&uid));
+                    if !loaded && !self.is_default(f.property, value).await? {
+                        before.values.insert(f.name, Stored::Reference(None));
+                    }
+                }
             }
             if !styles.is_empty() {
                 // `EmbeddedObjectObjectBundleHook#clearEmbeddedObjects`, saved as well
@@ -5099,6 +5279,9 @@ impl Writer<'_> {
         if self.target.schema.singular == TRACKED_ENTITY_TYPE {
             self.store_type_attributes(id, payload, now).await?;
         }
+        if self.target.schema.singular == DATA_SET {
+            self.store_set_elements(id, payload).await?;
+        }
         if self.target.schema.singular == VALIDATION_RULE {
             self.store_levels(id, payload).await?;
         }
@@ -5202,6 +5385,60 @@ impl Writer<'_> {
             .await
             .map_err(db)?;
             self.boundaries.push((Change::Insert, new));
+        }
+        Ok(())
+    }
+
+    async fn store_set_elements(&mut self, id: i64, payload: &Payload) -> Result<(), NotPorted> {
+        let uid: String = sqlx::query_scalar("select uid from dataset where datasetid = $1")
+            .bind(id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+        let elements = &payload.set_elements;
+        let others = |e: &SetElement| e.of.as_ref().is_some_and(|of| *of != uid);
+        let distinct: std::collections::BTreeSet<_> =
+            elements.iter().map(|e| &e.data_element).collect();
+        if distinct.len() < elements.len() || elements.iter().any(others) {
+            return Err(NotPorted("payload: element of a data set"));
+        }
+        let to = Referenced::of(DATA_ELEMENT_CLASS).ok_or(NotPorted("property mapping"))?;
+        let named: Vec<String> = elements.iter().map(|e| e.data_element.clone()).collect();
+        let data_elements = self.resolve(to, &named).await?;
+        let gone: Vec<(i32, i64)> = sqlx::query_as(
+            "delete from datasetelement where datasetid = $1 \
+             returning datasetelementid, dataelementid",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        for (element, data_element) in gone {
+            (self.boundaries).push((Change::Delete, element.into()));
+            self.data_elements.push(data_element);
+        }
+        for (element, data_element) in elements.iter().zip(data_elements) {
+            let combo = match &element.category_combo {
+                None => None,
+                Some(combo) => {
+                    let to = Referenced::of(CATEGORY_COMBO).ok_or(NotPorted("property mapping"))?;
+                    let ids = self.resolve(to, std::slice::from_ref(combo)).await?;
+                    ids.first().copied()
+                }
+            };
+            let new: i32 = sqlx::query_scalar(
+                "insert into datasetelement (datasetelementid, datasetid, dataelementid, \
+                 categorycomboid) values (nextval('hibernate_sequence'), $1, $2, $3) \
+                 returning datasetelementid",
+            )
+            .bind(id)
+            .bind(data_element)
+            .bind(combo)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            self.boundaries.push((Change::Insert, new.into()));
+            self.data_elements.push(data_element);
         }
         Ok(())
     }
@@ -5656,6 +5893,8 @@ impl Writer<'_> {
         for (name, id) in self.expressions(persisted.id).await? {
             stored.values.insert(name, Stored::Row(id));
         }
+        // Java shows none of the elements of a data set that it has read from the database
+        stored.set_elements.clear();
         let boundaries = stored.part_uids();
         Ok(ObjectState {
             only_members: false,
@@ -5809,6 +6048,18 @@ impl Writer<'_> {
                 self.target.id_column
             ));
         }
+        if self.target.schema.singular == DATA_SET {
+            object.push_str(&format!(
+                ", '{SET_ELEMENTS}', (select coalesce(json_agg(json_strip_nulls(json_build_object(\
+                 'dataSet', json_build_object('id', e.uid), \
+                 'dataElement', json_build_object('id', d.uid), \
+                 'categoryCombo', (select json_build_object('id', c.uid) from categorycombo c \
+                 where c.categorycomboid = s.categorycomboid))) order by d.uid), '[]') \
+                 from datasetelement s join dataelement d using (dataelementid) \
+                 where s.datasetid = e.{})",
+                self.target.id_column
+            ));
+        }
         let attribute_values = self.target.optional_column("attributeValues");
         if let Some(column) = attribute_values {
             object.push_str(&format!(
@@ -5923,6 +6174,9 @@ impl Writer<'_> {
             sharing_json(&sharing).to_string(),
             "::jsonb",
         )?;
+        self.loaded_groups = (sharing.user_groups.iter())
+            .map(|(id, _)| id.clone())
+            .collect();
         self.store(persisted, a, |state| state.sharing = sharing)
             .await
     }
@@ -6041,12 +6295,15 @@ impl Writer<'_> {
             if self.target.schema.singular == DATA_APPROVAL_WORKFLOW {
                 after.values.remove("periodType");
             }
+            let groups = &self.loaded_groups;
             // nor does it load what the object refers to
             let write_type = self.target.write_type;
             if !write_type.references_loaded {
                 (after.values).retain(|name, value| {
                     !matches!(value, Stored::Reference(_))
                         || write_type.audit_attributes.contains(name)
+                        || *name == "notificationRecipients"
+                            && matches!(value, Stored::Reference(Some(uid)) if groups.contains(uid))
                 });
             }
             if changed {
@@ -6263,7 +6520,7 @@ mod tests {
         {
             let schema = registered::by_singular(singular).unwrap();
             let target = Target::of(schema).unwrap_or_else(|e| panic!("{singular}: {}", e.0));
-            let list = (target.collection.as_ref()).is_some_and(|c| c.index_column.is_some());
+            let list = target.collections().any(|c| c.index_column.is_some());
             assert_eq!(list, first_position.is_some(), "{singular}: first position");
             for p in *primitives {
                 assert!(target.fields.iter().any(|f| f.name == *p && f.primitive));
@@ -6272,6 +6529,27 @@ mod tests {
                 assert!(target.column(f).is_ok(), "{singular}: {f}");
             }
         }
+    }
+
+    #[test]
+    fn elements_of_data_sets() {
+        let read = |json: &str| SetElement::read(&RawValue::from_string(json.into()).unwrap());
+        let element = read(
+            r#"{"dataElement":{"id":"Crp0DEl0000"},"categoryCombo":{"id":"Crp0CCmb001"},
+                "dataSet":{"id":"Crp0DSet000"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            element.audit_data(),
+            r#"{"categoryCombo":"Crp0CCmb001","dataElement":"Crp0DEl0000","dataSet":"Crp0DSet000"}"#
+        );
+        let element = read(r#"{"dataElement":{"id":"Crp0DEl0000"},"categoryCombo":null}"#);
+        assert_eq!(
+            element.unwrap().audit_data(),
+            r#"{"dataElement":"Crp0DEl0000"}"#
+        );
+        assert!(read(r#"{"categoryCombo":{"id":"Crp0CCmb001"}}"#).is_err());
+        assert!(read(r#"{"dataElement":{"id":"Crp0DEl0000"},"sortOrder":1}"#).is_err());
     }
 
     #[test]

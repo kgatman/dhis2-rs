@@ -3519,6 +3519,30 @@ note = "ValidationNotificationTemplateController#replaceTranslations"
 
 [[route]]
 methods = ["POST"]
+path = "/api/dataSets"
+backend = "rust"
+note = "DataSetController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/dataSets/{uid}"
+backend = "rust"
+note = "DataSetController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataSets/{uid}/sharing"
+backend = "rust"
+note = "DataSetController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataSets/{uid}/translations"
+backend = "rust"
+note = "DataSetController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
 path = "/api/trackedEntityTypes"
 backend = "rust"
 note = "TrackedEntityTypeController#postJsonObject"
@@ -4316,3 +4340,15 @@ methods = ["POST", "DELETE"]
 path = "/api/trackedEntityAttributes/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "TrackedEntityAttributeController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/dataSets/{uid}/{property}"
+backend = "rust"
+note = "DataSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "DataSetController#addCollectionItem, #deleteCollectionItem"
