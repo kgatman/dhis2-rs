@@ -124,11 +124,36 @@ pub const WRITE_TYPES: &[WriteType] = &[
     .positions_from(1)
     .only_empty(&["greyedField"])
     .deleted_with_members(),
+    // a deletion takes it out of every object's sharing
+    WriteType::new(USER_GROUP, &[], &["code", "attributeValues"]).never_deleted(),
     // Java says it has deleted one, but its stage saves it again
     WriteType::new("programStageSection", &[], &["code", "attributeValues"])
         .positions_from(1)
         .references_loaded()
         .never_deleted(),
+    WriteType::new("programSection", &[], &["code", "attributeValues"])
+        .positions_from(1)
+        .references_loaded()
+        .deleted_with_members(),
+    WriteType::new(
+        TRACKED_ENTITY_ATTRIBUTE,
+        &["minCharactersToSearch"],
+        &["code", "attributeValues"],
+    )
+    .false_if_absent(&[
+        "inherit",
+        "displayOnVisitSchedule",
+        "displayInListNoProgram",
+        "unique",
+        "generated",
+        "orgunitScope",
+        "skipSynchronization",
+        "trigramIndexable",
+        "skipAnalytics",
+    ])
+    .positions_from(0)
+    .only_empty(&["fieldMask"])
+    .never_deleted(),
     WriteType::new(ORGANISATION_UNIT, &[], &["code", "attributeValues"])
         .only_empty(&["image"])
         .references_loaded()
@@ -193,6 +218,12 @@ const PARENT_LISTS: &[(&str, &str, &str, &str)] = &[
         "org.hisp.dhis.program.ProgramStage",
         "programStageSections",
     ),
+    (
+        "programSection",
+        "program",
+        PROGRAM_CLASS,
+        "programSections",
+    ),
 ];
 
 /// Of a data set. It does not extend `BaseIdentifiableObject`.
@@ -221,6 +252,16 @@ const PROGRAM_RULE_VARIABLE: &str = "programRuleVariable";
 const DATA_APPROVAL_WORKFLOW: &str = "dataApprovalWorkflow";
 const DOCUMENT: &str = "document";
 const DATA_ELEMENT: &str = "dataElement";
+const TRACKED_ENTITY_ATTRIBUTE: &str = "trackedEntityAttribute";
+/// Those of `QueryOperator` that an attribute can block, in Java's order.
+const BLOCKABLE_OPERATORS: [&str; 10] = [
+    "LIKE", "SW", "EW", "IEQ", "NE", "NEQ", "NIEQ", "NLIKE", "ILIKE", "NILIKE",
+];
+/// `QueryOperator#getTrackerOperators`
+const TRACKER_OPERATORS: [&str; 11] = [
+    "EQ", "GT", "GE", "LT", "LE", "LIKE", "IN", "SW", "EW", "NULL", "NNULL",
+];
+const BLOCKED_OPERATORS: &str = "blockedSearchOperators";
 const PREDICTOR: &str = "predictor";
 const VALIDATION_RULE: &str = "validationRule";
 /// Of a validation rule: numbers, in a table of their own.
@@ -654,6 +695,8 @@ enum Column {
     PeriodType,
     /// `DeviceRenderTypeMap`: how each device shows a section.
     RenderTypes,
+    /// A set of [`BLOCKABLE_OPERATORS`], as a JSON array.
+    Operators,
     /// A text that is JSON (`jbPlainString`).
     JsonText,
 }
@@ -673,6 +716,7 @@ impl Column {
             | Column::Expression
             | Column::PeriodType
             | Column::RenderTypes
+            | Column::Operators
             | Column::JsonText
             | Column::Date => Stored::Text(None),
             Column::Reference => Stored::Reference(None),
@@ -948,6 +992,7 @@ impl Target {
                 Some("java.util.Set") if mapped.hibernate_type.as_deref() == Some("jsbString") => {
                     Column::EmptySet
                 }
+                Some("java.util.Set") if field_name == BLOCKED_OPERATORS => Column::Operators,
                 Some("java.util.Set") if field_name == ENVIRONMENTS => Column::Constants,
                 Some("org.hisp.dhis.visualization.ReportingParams") => Column::ReportParams,
                 _ if mapped.hibernate_type.as_deref() == Some("enum-string")
@@ -974,6 +1019,7 @@ impl Target {
                         | Column::EmptySet
                         | Column::Constants
                         | Column::RenderTypes
+                        | Column::Operators
                         | Column::Expression
                         | Column::PeriodType
                 );
@@ -1398,6 +1444,18 @@ fn environments(raw: &RawValue) -> Result<Value, NotPorted> {
     Ok(serde_json::json!(given))
 }
 
+fn operators(raw: &RawValue) -> Result<Value, NotPorted> {
+    let bad = NotPorted("payload: operators");
+    let given: Vec<String> = serde_json::from_str(raw.get()).map_err(|_| bad)?;
+    if !(given.iter()).all(|o| BLOCKABLE_OPERATORS.contains(&o.as_str())) {
+        return Err(bad);
+    }
+    let ordered = BLOCKABLE_OPERATORS
+        .iter()
+        .filter(|o| given.iter().any(|g| g == *o));
+    Ok(ordered.map(|o| Value::from(*o)).collect())
+}
+
 /// `DeviceRenderTypeMap<SectionRenderingObject>`
 fn render_types(raw: &RawValue) -> Result<Value, NotPorted> {
     let bad = NotPorted("payload: render type");
@@ -1786,6 +1844,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 Column::Date => Stored::Date(day(raw)?),
                 Column::Style if is_null => Stored::Text(None),
                 Column::Style => Stored::Json(style(raw)?),
+                Column::Operators => Stored::Json(operators(raw)?),
                 Column::RenderTypes if is_null => Stored::Text(None),
                 Column::RenderTypes => Stored::Json(render_types(raw)?),
                 Column::JsonText => Stored::Text(json_text(raw)?),
@@ -1912,6 +1971,11 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 }
                 // `@JsonProperty(access = READ_ONLY)`
                 Some(_) if name == "level" && target.schema.singular == ORGANISATION_UNIT => {}
+                // `@Transient`: whether the database has the index
+                Some(p) if p.name == "trigramIndexed" && !p.persisted => {
+                    serde_json::from_str::<bool>(raw.get())
+                        .map_err(|_| NotPorted("payload: not a boolean"))?;
+                }
                 // stored by no type that has it; the getter returns a constant
                 Some(p)
                     if ["dimensionItemType", "dimensionType"].contains(&p.name.as_str())
@@ -1942,6 +2006,12 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
     }
     if !out.translations.is_empty() && !target.has("translations") {
         return Err(NotPorted("type without translations"));
+    }
+    // `TrackedEntityAttribute#getPattern`
+    if target.schema.singular == TRACKED_ENTITY_ATTRIBUTE
+        && !matches!(out.values.get("pattern"), Some(Stored::Text(Some(_))))
+    {
+        (out.values).insert("pattern", Stored::Text(Some(String::new())));
     }
     if target.schema.singular == REPORT {
         // `ReportObjectBundleHook#isJasperDesignChange`
@@ -1990,7 +2060,7 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 let all = serde_json::json!(ALL_ENVIRONMENTS);
                 out.values.insert(f.name, Stored::Json(all));
             }
-            None if f.kind == Column::EmptySet => {
+            None if matches!(f.kind, Column::EmptySet | Column::Operators) => {
                 let none = Stored::Json(Value::Array(Vec::new()));
                 out.values.insert(f.name, none);
             }
@@ -2300,6 +2370,10 @@ async fn write_items(
 
 fn db(e: sqlx::Error) -> NotPorted {
     tracing::debug!("metadata write: {e}");
+    // two writes at the same time: PostgreSQL ends one, which Java then does
+    if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("40P01") {
+        return NotPorted("database deadlock");
+    }
     NotPorted("database")
 }
 
@@ -2804,7 +2878,9 @@ impl ObjectState {
                 Some(Stored::Bool(b)) => b.to_string(),
                 Some(Stored::Json(_)) if target.write_type.style_not_audited => continue,
                 // the serializer of the audits knows no property of a constant
-                Some(Stored::Json(Value::Array(v))) if f.kind == Column::Constants => {
+                Some(Stored::Json(Value::Array(v)))
+                    if matches!(f.kind, Column::Constants | Column::Operators) =>
+                {
                     format!("[{}]", vec!["{}"; v.len()].join(","))
                 }
                 Some(Stored::Json(v)) => v.to_string(),
@@ -3540,6 +3616,43 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// `TrackedEntityAttributeObjectBundleHook`. The pattern of generated values is Java's to read.
+    async fn check_tracked_entity_attribute(
+        &mut self,
+        payload: &Payload,
+        persisted: Option<&Persisted>,
+    ) -> Result<(), NotPorted> {
+        if self.target.schema.singular != TRACKED_ENTITY_ATTRIBUTE {
+            return Ok(());
+        }
+        if payload.values.get("generated") != Some(&Stored::Bool(false)) {
+            return Err(NotPorted("payload: generated values"));
+        }
+        if let Some(Stored::Text(Some(preferred))) = payload.values.get("preferredSearchOperator") {
+            let blocked = match payload.values.get(BLOCKED_OPERATORS) {
+                Some(Stored::Json(Value::Array(o))) => o.iter().any(|o| o == preferred),
+                _ => true,
+            };
+            if blocked || !TRACKER_OPERATORS.contains(&preferred.as_str()) {
+                return Err(NotPorted("payload: search operator"));
+            }
+        }
+        if let Some(persisted) = persisted {
+            let generated: bool = sqlx::query_scalar(
+                "select coalesce(generated, false) or textpattern is not null \
+                 from trackedentityattribute where trackedentityattributeid = $1",
+            )
+            .bind(persisted.id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            if generated {
+                return Err(NotPorted("stored: generated values"));
+            }
+        }
+        Ok(())
+    }
+
     /// `DocumentObjectBundleHook`. One that is not external is a file, which Java marks as used.
     fn check_document(&self, payload: &Payload) -> Result<(), NotPorted> {
         if self.target.schema.singular != DOCUMENT {
@@ -3859,6 +3972,7 @@ impl Writer<'_> {
         self.check_organisation_unit(&mut payload, &uid, None)
             .await?;
         self.check_document(&payload)?;
+        self.check_tracked_entity_attribute(&payload, None).await?;
         self.check_option_set(&mut payload, None).await?;
         let option_set = self.check_option(&mut payload, &uid, None).await?;
         self.check_category_combo(&payload, None)?;
@@ -3904,6 +4018,9 @@ impl Writer<'_> {
         a.add(self.target.column("created")?, created, "::timestamp")?;
         if let Some(column) = self.target.optional_column("createdBy") {
             a.add(column, user_id, "")?;
+        }
+        if self.target.schema.singular == USER_GROUP {
+            a.add("uuid", uuid::Uuid::new_v4().to_string(), "::uuid")?;
         }
         let sql = format!(
             "insert into {} ({}, {}) values (nextval('hibernate_sequence'), {}) returning {}",
@@ -4006,6 +4123,8 @@ impl Writer<'_> {
         self.check_organisation_unit(&mut payload, uid, Some(persisted))
             .await?;
         self.check_document(&payload)?;
+        self.check_tracked_entity_attribute(&payload, Some(persisted))
+            .await?;
         self.check_sql_view(uid).await?;
         self.check_option_set(&mut payload, Some(persisted)).await?;
         let option_set = self
@@ -4784,7 +4903,13 @@ impl Writer<'_> {
         if self.target.write_type.unique_members && moves {
             return Err(NotPorted("list order of unique members"));
         }
-        let changed = new_set.symmetric_difference(&old_set).copied().collect();
+        let changed: Vec<i64> = new_set.symmetric_difference(&old_set).copied().collect();
+        if !changed.is_empty() && self.target.schema.singular == USER_GROUP && c.field == "members"
+        {
+            // `DefaultAclService#userGroupInfoCache`: for an hour Java would let those in who have
+            // just been taken out. No message empties it.
+            return Err(NotPorted("members of a user group"));
+        }
         // a list is written anew, as positions may have changed
         let (gone, added): (Vec<i64>, Vec<i64>) = if c.index_column.is_some() {
             (old, new)
@@ -5037,7 +5162,10 @@ impl Writer<'_> {
     async fn state(&mut self, persisted: &Persisted) -> Result<ObjectState, NotPorted> {
         let (object, without_attribute_values) = self.members(persisted).await?;
         // read from a payload it would be null
-        if object.0.iter().any(|(_, v)| v.get() == r#""""#) {
+        let pattern = |name: &str| {
+            name == "pattern" && self.target.schema.singular == TRACKED_ENTITY_ATTRIBUTE
+        };
+        if (object.0.iter()).any(|(name, v)| v.get() == r#""""# && !pattern(name)) {
             return Err(NotPorted("metadata audit: empty string stored"));
         }
         let mut stored = payload(self.target, &object)?;
