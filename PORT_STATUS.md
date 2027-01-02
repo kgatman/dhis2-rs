@@ -23,7 +23,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 1718 | 0 | 1385 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 1707 | 0 | 1396 |
 | — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -748,12 +748,12 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   indicators, data elements, validation rules, predictors, program indicators, options, category
   options and organisation units, and the group sets of indicators, data elements, options, category
   options and organisation units; also indicators, category options, data elements, options, option sets, categories, category combos, legend sets, data entry
-  forms, organisation unit levels, external map layers, SQL views, reports, program indicators, program stages with their data elements (Java's: sections and notification templates that change, the next schedule date, numbers in a render type), data sets with their elements (Java's: input periods and compulsory operands; a `PATCH` leaves the sections as they are, as in Java), program rules, their variables and actions (those with a notification template are Java's), documents (links; files are Java's), data approval workflows, sections of data sets, programs and program stages, tracked entity types and attributes, relationship types, notification templates of validation rules and data sets, user groups (who is in them is Java's), organisation units (moves, geometry and images are Java's), validation rules and predictors. Rust takes only what will
+  forms, organisation unit levels, external map layers, SQL views, reports, program indicators, programs with their attributes, organisation units and user roles (Java's: category mappings, and stages, sections and notification templates that change; the stage of an event program gets its sharing, as in Java), program stages with their data elements (Java's: sections and notification templates that change, the next schedule date, numbers in a render type), data sets with their elements (Java's: input periods and compulsory operands; a `PATCH` leaves the sections as they are, as in Java), program rules, their variables and actions (those with a notification template are Java's), documents (links; files are Java's), data approval workflows, sections of data sets, programs and program stages, tracked entity types and attributes, relationship types, notification templates of validation rules and data sets, user groups (who is in them is Java's), organisation units (moves, geometry and images are Java's), validation rules and predictors. Rust takes only what will
   succeed (ADR 0011).
 - One list of references (the members) per type. Java's: unknown, repeated or unreadable references,
   the deletion of an organisation unit group with members, or of a data element group with a member that has an option set (with metadata audits on, an error 500 there after the deletion), or of a group with a member that the user may not update, any deletion of an
   organisation unit group set, an indicator (`OrgUnitProfile`), a category option, a data element, an
-  option, an option set, a category, a category combo, a legend set, a data set or a program stage (whose form goes with it), an organisation unit, an organisation unit level, a SQL view, a user group, a program rule, a section of a program stage, a tracked entity attribute, a relationship type, a data approval workflow, a program indicator, a validation rule or a predictor, of anything that something else still refers to, a predictor without `organisationUnitLevels` (an error 500 there), a program indicator with category mappings, a new reference for an indicator or a program indicator that had a style (with metadata audits on), a report with a Jasper design, a SQL view in a job that updates it, a category with more options than `metadata.categories.max_options`, a geometry, an
+  option, an option set, a category, a category combo, a legend set, a data set, a program or a program stage (whose form goes with it), an organisation unit, an organisation unit level, a SQL view, a user group, a program rule, a section of a program stage, a tracked entity attribute, a relationship type, a data approval workflow, a program indicator, a validation rule or a predictor, of anything that something else still refers to, a predictor without `organisationUnitLevels` (an error 500 there), a program indicator with category mappings, a new reference for an indicator or a program indicator that had a style (with metadata audits on), a report with a Jasper design, a SQL view in a job that updates it, a category with more options than `metadata.categories.max_options`, a geometry, an
   empty `style`, a date with a time, an option set whose options or their positions change, an option in
   a `MULTI_TEXT` set or with the name or code of another one there, and data elements with a field mask, aggregation levels or value
   type options, with a new value type or `MULTI_TEXT`.
@@ -789,7 +789,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Attribute values: texts, whole numbers and booleans of attributes that are assigned to the type,
   readable and not unique. Other value types and empty values are Java's.
 - `ci/e2e/compare-datastore.py`: some 190 cases and 4,700 queries for each data store, after the scenarios below.
-- `ci/e2e/compare-writes.sh`: 5156 scenarios (`corpus/writes/`; all but the constants' generated by
+- `ci/e2e/compare-writes.sh`: 5431 scenarios (`corpus/writes/`; all but the constants' generated by
   `generate.py`), each once with Java and once through the gateway: answer, rows, audits, and what
   Java then returns, of the members too.
 - Findings: `PUT` always makes the creator the owner, whatever the payload says; sharing without

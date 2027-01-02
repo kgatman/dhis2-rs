@@ -3543,6 +3543,30 @@ note = "ProgramStageController#replaceTranslations"
 
 [[route]]
 methods = ["POST"]
+path = "/api/programs"
+backend = "rust"
+note = "ProgramController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/programs/{uid}"
+backend = "rust"
+note = "ProgramController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programs/{uid}/sharing"
+backend = "rust"
+note = "ProgramController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programs/{uid}/translations"
+backend = "rust"
+note = "ProgramController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
 path = "/api/dataSets"
 backend = "rust"
 note = "DataSetController#postJsonObject"
@@ -4388,3 +4412,15 @@ methods = ["POST", "DELETE"]
 path = "/api/programStages/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "ProgramStageController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/programs/{uid}/{property}"
+backend = "rust"
+note = "ProgramController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programs/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ProgramController#addCollectionItem, #deleteCollectionItem"

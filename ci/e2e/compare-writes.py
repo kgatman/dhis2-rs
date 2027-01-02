@@ -84,7 +84,7 @@ def sql(query):
 
 
 # Java deletes their form with them
-FORM_COLUMNS = {"dataSets": "dataentryform", "programStages": "dataentryformid"}
+FORM_COLUMNS = {"dataSets": "dataentryform", "programStages": "dataentryformid", "programs": "dataentryformid"}
 # Java answers 200 to their deletion, but saves them again with what they are part of
 KEPT = {"programStageSections": ("programstagesection", ["_dataelements", "_programindicators"])}
 
@@ -134,6 +134,8 @@ def row(s, uid):
         r["datasetid"] = sql(f"select uid from dataset where datasetid = {r['datasetid']}")
     if s["table"] == "programstagesection" and r["programstageid"]:  # so is this
         r["programstageid"] = sql(f"select uid from programstage where programstageid = {r['programstageid']}")
+    if s["table"] == "programstage" and r["programid"]:
+        r["programid"] = sql(f"select uid from program where programid = {r['programid']}")
     if r.get("optionsetid"):
         r["optionsetid"] = sql(f"select uid from optionset where optionsetid = {r['optionsetid']}")
     if isinstance(r.get("translations"), list):  # a set
@@ -271,6 +273,7 @@ def seen_by_java(s, uid, made_up=None, written_by_java=True):
                 if s.get("random ids"):
                     made_up.extend(v["id"] for v in stage_elements if "id" in v and v["id"] not in made_up)
             if s.get("random ids"):
+                made_up.extend(v["id"] for v in body.get("programTrackedEntityAttributes", []) if "id" in v and v["id"] not in made_up)
                 made_up.extend(v["id"] for v in body.get("trackedEntityTypeAttributes", []) if "id" in v and v["id"] not in made_up)
             # Java makes up their ids; row() has their names
             for combo in (body, *body.get("categoryCombos", [])):
@@ -381,7 +384,7 @@ def run(s, send, by_java=True):
         assert re.fullmatch("[a-zA-Z][a-zA-Z0-9]{10}", generated), generated
     # of a constraint's message: ids and times
     masked = re.sub(r"Failing row contains \([^)]*\)", "Failing row contains (…)", text)
-    masked = re.sub(r"(\(datasetid, dataelementid\))=\(\d+", r"\1=(…", masked)
+    masked = re.sub(r"(\((?:datasetid, dataelementid|programid, trackedentityattributeid)\))=\(\d+", r"\1=(…", masked)
     if masked != text:  # as long as those are
         text = masked
         headers.pop("content-length", None)
@@ -555,6 +558,7 @@ def create_attributes():
             ("Crp0Attr086", "TEXT", False, "validationRule", "--------"),
             ("Crp0Attr084", "TEXT", False, "dataSet", "--------"),
             ("Crp0Attr083", "TEXT", False, "programStage", "--------"),
+            ("Crp0Attr082", "TEXT", False, "program", "--------"),
             ("Crp0Attr089", "TEXT", False, "legendSet", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,
