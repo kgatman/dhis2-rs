@@ -3543,6 +3543,24 @@ note = "TrackedEntityTypeController#replaceTranslations"
 
 [[route]]
 methods = ["POST"]
+path = "/api/dataSetNotificationTemplates"
+backend = "rust"
+note = "DataSetNotificationTemplateController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/dataSetNotificationTemplates/{uid}"
+backend = "rust"
+note = "DataSetNotificationTemplateController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataSetNotificationTemplates/{uid}/translations"
+backend = "rust"
+note = "DataSetNotificationTemplateController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
 path = "/api/trackedEntityAttributes"
 backend = "rust"
 note = "TrackedEntityAttributeController#postJsonObject"
@@ -4250,6 +4268,18 @@ methods = ["POST", "DELETE"]
 path = "/api/validationNotificationTemplates/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "ValidationNotificationTemplateController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/dataSetNotificationTemplates/{uid}/{property}"
+backend = "rust"
+note = "DataSetNotificationTemplateController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataSetNotificationTemplates/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "DataSetNotificationTemplateController#addCollectionItem, #deleteCollectionItem"
 
 [[route]]
 methods = ["POST", "PUT", "DELETE"]

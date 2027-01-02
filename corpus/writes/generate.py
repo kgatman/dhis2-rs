@@ -278,6 +278,18 @@ class Type:
             self.build_validation_rules()
         if self.name == "programIndicators":
             self.build_program_indicators()
+        if self.name == "dataSetNotificationTemplates":
+            channels = {"deliveryChannels": ["SMS", "EMAIL"]}
+            add("patch nothing, with channels", "PATCH", [], channels, warm=True)
+            add("patch something else, with channels", "PATCH", [put("name", f"Patched {self.uid()}")], channels)
+            add("patch the channels", "PATCH", [put("deliveryChannels", ["HTTP"])], channels, warm=True)
+            add("patch: remove the channels", "PATCH", [{"op": "remove", "path": "/deliveryChannels"}], channels, warm=True)
+            add("replace, the same channels", "PUT", channels, channels)
+            add("replace, no channels", "PUT", {}, channels)
+            add("replace, first channels", "PUT", channels, {})
+            add("set the translations, with channels", "PUT", {"translations": TRANSLATIONS}, channels, sub="/translations")
+            add("create with a channel twice", "POST", {"deliveryChannels": ["SMS", "SMS"]})
+            add("create with channels null", "POST", {"deliveryChannels": None}, by="java")
         if self.name == "trackedEntityTypes":
             self.build_tracked_entity_types()
         if self.name == "reports":
@@ -1126,6 +1138,15 @@ TYPES = [
          free=True, never_deleted=True, has=("sharing", "attributes", "shortName"),
          invalid=(("featureType", "NOSUCH"), ("trackedEntityTypesLabel", "x"), ("minAttributesRequiredToSearch", "x"), ("name", "Corpus entity type 1"),
                   ("shortName", "x" * 51))),
+    Type("dataSetNotificationTemplates", "datasetnotificationtemplate", "CrpWrDSN", {"messageTemplate": "M"},
+         {"subjectTemplate": "S", "relativeScheduledDays": 2, "dataSetNotificationTrigger": "SCHEDULED_DAYS", "notificationRecipient": "USER_GROUP",
+          "recipientUserGroup": {"id": "Crp0Grp0001"}, "sendStrategy": "COLLECTIVE_SUMMARY", "notifyUsersInHierarchyOnly": True,
+          "notifyParentOrganisationUnitOnly": False, "deliveryChannels": ["SMS", "EMAIL", "HTTP"]},
+         zero=("relativeScheduledDays", "sendStrategy", "deliveryChannels", "notifyUsersInHierarchyOnly", "recipientUserGroup"), never_deleted=True,
+         boxed=("deliveryChannels",), free=True, invalid=(("messageTemplate", None), ("subjectTemplate", "x" * 101), ("sendStrategy", "NOSUCH"), ("deliveryChannels", ["NOSUCH"]),
+                  ("recipientUserGroup", {"id": "Crp0Nosuch1"})),
+         members=("dataSets", ["(select datasetnotificationtemplateid, datasetid::text as e from datasetnotification_datasets union all select datasetnotificationtemplateid, deliverychannel from datasetnotificationtemplate_deliverychannel) m", "datasetnotificationtemplateid", "e"],
+                  "dataSets", ("Crp0DSet000", "Crp0DSet002", "Crp0DSet001"))),
     Type("programSections", "programsection", "CrpWrPSc", {"program": {"id": "Crp0Prog010"}, "sortOrder": 7},
          {"description": "about", "sortOrder": 3, "formName": "form", "renderType": {"MOBILE": {"type": "MATRIX"}, "DESKTOP": {"type": "LISTING"}},
           "style": {"color": "#fff"}},
