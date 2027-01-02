@@ -92,3 +92,6 @@ if [[ -n "${KEEP_STACK:-}" ]]; then
 fi
 python3 "$repo/ci/e2e/compare-writes.py" "$java" "$gateway" "$db" "$gw" "$config/logs/dhis-audit.log" | tee "$logs/compare-writes.log"
 python3 "$repo/ci/e2e/compare-datastore.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-datastore.log"
+python3 "$repo/ci/e2e/compare-settings.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-settings.log"
+python3 "$repo/ci/e2e/compare-http.py" "$java" "$gateway" | tee "$logs/compare-http.log"
+python3 "$repo/ci/e2e/compare-tracker.py" "$java" "$gateway" "$gw" | tee "$logs/compare-tracker.log"

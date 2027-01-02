@@ -20,6 +20,7 @@ dhis-core-model.workspace = true
 dhis-db.workspace = true
 dhis-query.workspace = true
 dhis-schema.workspace = true
+dhis-tracker.workspace = true
 form_urlencoded.workspace = true
 http.workspace = true
 http-body-util.workspace = true

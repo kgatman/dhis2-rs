@@ -10,3 +10,4 @@ pub mod schema_controller;
 pub mod settings_controller;
 pub mod system_controller;
 pub mod system_info;
+pub mod tracker;

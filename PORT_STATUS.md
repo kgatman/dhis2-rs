@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2488 | 0 | 615 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2487 | 0 | 616 |
 | — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -676,6 +676,19 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Java changes the order of the members when it restarts, so their order is not compared.
 - `ci/e2e/compare-settings.py`: some 2,500 requests with no settings, with settings written by Java,
   and with values in the database that Java would refuse.
+
+## Reading tracker data
+
+- `GET /api/tracker/events/{uid}` (`tracker/events_export_controller.rs`) for events of programs
+  without registration. The `fields` parameter, which has other rules than that of metadata, and
+  geometries are in `dhis-tracker`, for all exports.
+- Who sees an event: who can read its program and stage and the data of both, has its organisation unit in
+  the search scope (in the capture scope if the program is protected or closed), and can read the
+  data of its category options. Values of data elements the user cannot read are left out.
+- As in Java, users without any organisation unit, superusers too, get a 400 that speaks of a bug.
+- Java's: events of tracked entities, relationships where there are any, identifiers other than
+  UIDs, several category options (their order is that of a set), and transformers in `fields`.
+- `ci/e2e/compare-tracker.py`: some 320 requests of six users, with data that Java imports.
 
 ## The data stores
 
