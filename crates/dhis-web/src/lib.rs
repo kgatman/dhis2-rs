@@ -64,6 +64,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(controller::metadata_object::routes())
         .merge(controller::metadata_object::write::routes())
         .merge(controller::metadata_object::sharing::routes())
+        .merge(controller::subscriber_controller::routes())
         .merge(controller::datastore_controller::routes())
         .merge(controller::settings_controller::routes())
         .merge(controller::tracker::events_export_controller::routes())

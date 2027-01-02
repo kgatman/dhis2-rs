@@ -3402,3 +3402,461 @@ methods = ["GET", "HEAD"]
 path = "/api/analytics"
 backend = "rust"
 note = "AnalyticsController#getJson"
+
+# --- Subscribers -----------------------------------------------------------------------------
+# ci/e2e/compare-csv.py. Types whose objects cannot be subscribed to.
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/aggregateDataExchanges/{uid}/subscriber"
+backend = "rust"
+note = "AggregateDataExchangeController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/analyticsTableHooks/{uid}/subscriber"
+backend = "rust"
+note = "AnalyticsTableHookController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/apiToken/{uid}/subscriber"
+backend = "rust"
+note = "ApiTokenController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/apiTokens/{uid}/subscriber"
+backend = "rust"
+note = "ApiTokenController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/attributes/{uid}/subscriber"
+backend = "rust"
+note = "AttributeController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categories/{uid}/subscriber"
+backend = "rust"
+note = "CategoryController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryCombos/{uid}/subscriber"
+backend = "rust"
+note = "CategoryComboController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryOptionCombos/{uid}/subscriber"
+backend = "rust"
+note = "CategoryOptionComboController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryOptionGroupSets/{uid}/subscriber"
+backend = "rust"
+note = "CategoryOptionGroupSetController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryOptionGroups/{uid}/subscriber"
+backend = "rust"
+note = "CategoryOptionGroupController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryOptions/{uid}/subscriber"
+backend = "rust"
+note = "CategoryOptionController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/constants/{uid}/subscriber"
+backend = "rust"
+note = "ConstantController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dashboardItems/{uid}/subscriber"
+backend = "rust"
+note = "DashboardItemController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dashboards/{uid}/subscriber"
+backend = "rust"
+note = "DashboardController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataApprovalLevels/{uid}/subscriber"
+backend = "rust"
+note = "DataApprovalLevelController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataApprovalWorkflows/{uid}/subscriber"
+backend = "rust"
+note = "DataApprovalWorkflowController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataElementGroupSets/{uid}/subscriber"
+backend = "rust"
+note = "DataElementGroupSetController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataElementGroups/{uid}/subscriber"
+backend = "rust"
+note = "DataElementGroupController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataElements/{uid}/subscriber"
+backend = "rust"
+note = "DataElementController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataEntryForms/{uid}/subscriber"
+backend = "rust"
+note = "DataEntryFormController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataSetNotificationTemplates/{uid}/subscriber"
+backend = "rust"
+note = "DataSetNotificationTemplateController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataSets/{uid}/subscriber"
+backend = "rust"
+note = "DataSetController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dimensions/{uid}/subscriber"
+backend = "rust"
+note = "DimensionController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/documents/{uid}/subscriber"
+backend = "rust"
+note = "DocumentController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/eventFilters/{uid}/subscriber"
+backend = "rust"
+note = "EventFilterController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/eventHooks/{uid}/subscriber"
+backend = "rust"
+note = "EventHookController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/expressionDimensionItems/{uid}/subscriber"
+backend = "rust"
+note = "ExpressionDimensionItemController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/externalMapLayers/{uid}/subscriber"
+backend = "rust"
+note = "ExternalMapLayerController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/identifiableObjects/{uid}/subscriber"
+backend = "rust"
+note = "IdentifiableObjectController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/indicatorGroupSets/{uid}/subscriber"
+backend = "rust"
+note = "IndicatorGroupSetController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/indicatorGroups/{uid}/subscriber"
+backend = "rust"
+note = "IndicatorGroupController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/indicatorTypes/{uid}/subscriber"
+backend = "rust"
+note = "IndicatorTypeController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/indicators/{uid}/subscriber"
+backend = "rust"
+note = "IndicatorController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/interpretations/{uid}/subscriber"
+backend = "rust"
+note = "InterpretationController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/jobConfigurations/{uid}/subscriber"
+backend = "rust"
+note = "JobConfigurationController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/legendSets/{uid}/subscriber"
+backend = "rust"
+note = "LegendSetController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/messageConversations/{uid}/subscriber"
+backend = "rust"
+note = "MessageConversationController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/messages/{uid}/subscriber"
+backend = "rust"
+note = "ProgramMessageController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/optionGroupSets/{uid}/subscriber"
+backend = "rust"
+note = "OptionGroupSetController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/optionGroups/{uid}/subscriber"
+backend = "rust"
+note = "OptionGroupController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/optionSets/{uid}/subscriber"
+backend = "rust"
+note = "OptionSetController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/options/{uid}/subscriber"
+backend = "rust"
+note = "OptionController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/organisationUnitGroupSets/{uid}/subscriber"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/organisationUnitGroups/{uid}/subscriber"
+backend = "rust"
+note = "OrganisationUnitGroupController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/organisationUnitLevels/{uid}/subscriber"
+backend = "rust"
+note = "OrganisationUnitLevelController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/organisationUnits/{uid}/subscriber"
+backend = "rust"
+note = "OrganisationUnitController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/predictorGroups/{uid}/subscriber"
+backend = "rust"
+note = "PredictorGroupController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/predictors/{uid}/subscriber"
+backend = "rust"
+note = "PredictorController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programIndicatorGroups/{uid}/subscriber"
+backend = "rust"
+note = "ProgramIndicatorGroupController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programIndicators/{uid}/subscriber"
+backend = "rust"
+note = "ProgramIndicatorController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programNotificationTemplates/{uid}/subscriber"
+backend = "rust"
+note = "ProgramNotificationTemplateController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programRuleActions/{uid}/subscriber"
+backend = "rust"
+note = "ProgramRuleActionController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programRuleVariables/{uid}/subscriber"
+backend = "rust"
+note = "ProgramRuleVariableController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programRules/{uid}/subscriber"
+backend = "rust"
+note = "ProgramRuleController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programSections/{uid}/subscriber"
+backend = "rust"
+note = "ProgramSectionController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programStageSections/{uid}/subscriber"
+backend = "rust"
+note = "ProgramStageSectionController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programStageWorkingLists/{uid}/subscriber"
+backend = "rust"
+note = "ProgramStageWorkingListController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programStages/{uid}/subscriber"
+backend = "rust"
+note = "ProgramStageController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programs/{uid}/subscriber"
+backend = "rust"
+note = "ProgramController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/relationshipTypes/{uid}/subscriber"
+backend = "rust"
+note = "RelationshipTypeController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/reports/{uid}/subscriber"
+backend = "rust"
+note = "ReportController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/routes/{uid}/subscriber"
+backend = "rust"
+note = "RouteController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/sections/{uid}/subscriber"
+backend = "rust"
+note = "SectionController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/sms/inbound/{uid}/subscriber"
+backend = "rust"
+note = "SmsInboundController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/sms/outbound/{uid}/subscriber"
+backend = "rust"
+note = "SmsOutboundController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/smsCommands/{uid}/subscriber"
+backend = "rust"
+note = "SmsCommandController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/sqlViews/{uid}/subscriber"
+backend = "rust"
+note = "SqlViewController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/trackedEntityAttributes/{uid}/subscriber"
+backend = "rust"
+note = "TrackedEntityAttributeController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/trackedEntityInstanceFilters/{uid}/subscriber"
+backend = "rust"
+note = "TrackedEntityFilterController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/trackedEntityTypes/{uid}/subscriber"
+backend = "rust"
+note = "TrackedEntityTypeController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/userGroups/{uid}/subscriber"
+backend = "rust"
+note = "UserGroupController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/userRoles/{uid}/subscriber"
+backend = "rust"
+note = "UserRoleController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/users/{uid}/subscriber"
+backend = "rust"
+note = "UserController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/validationNotificationTemplates/{uid}/subscriber"
+backend = "rust"
+note = "ValidationNotificationTemplateController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/validationRuleGroups/{uid}/subscriber"
+backend = "rust"
+note = "ValidationRuleGroupController#subscribe, #unsubscribe"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/validationRules/{uid}/subscriber"
+backend = "rust"
+note = "ValidationRuleController#subscribe, #unsubscribe"
