@@ -112,7 +112,8 @@ def fresh(text, prepared, started):
 
 
 EXPRESSIONS = {"leftSide": "leftexpressionid", "rightSide": "rightexpressionid",
-               "generator": "generatorexpressionid", "sampleSkipTest": "skiptestexpressionid"}
+               "generator": "generatorexpressionid", "sampleSkipTest": "skiptestexpressionid",
+               "fromConstraint": "from_relationshipconstraintid", "toConstraint": "to_relationshipconstraintid"}
 
 
 def row(s, uid):
@@ -133,7 +134,8 @@ def row(s, uid):
         r["translations"].sort(key=json.dumps)
     for side in EXPRESSIONS.values():  # an expression belongs to one object
         if r.get(side):
-            r[side] = json.loads(sql(f"select to_jsonb(e) - 'expressionid' from expression e where expressionid = {r[side]}"))
+            table = "relationshipconstraint" if "constraint" in side else "expression"
+            r[side] = json.loads(sql(f"select to_jsonb(e) - '{table}id' from {table} e where {table}id = {r[side]}"))
     if "members table" in s:  # [table, key column, element column, index column]
         table, key, element, *index = s["members table"]
         where = f"{key} = (select {s.get('id column', key)} from {s['table']} where uid = '{uid}')"
@@ -166,7 +168,13 @@ def audits(s, uid, started, last):
     else:
         raise AssertionError(f"no {last} audit of {uid}")
     for r in rows:
-        r["data"] = json.loads(gzip.decompress(bytes.fromhex(r["data"])))
+        data = gzip.decompress(bytes.fromhex(r["data"]))
+        try:
+            r["data"] = json.loads(data)
+        except ValueError:  # Java cannot audit a program it has not loaded
+            if r["audittype"] != "DELETE" or s["type"] != "relationshipTypes":
+                raise
+            r["data"] = {"cut off": True}
     lines = []
     with open(audit_log, "rb") as f:
         f.seek(log.start)
@@ -176,6 +184,8 @@ def audits(s, uid, started, last):
             continue
         m = re.fullmatch(r"(\* INFO  \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d,\d{3}) (\{.*\}) (\(AbstractAuditConsumer.java \[.*\]\))\n", line)
         entry = json.loads(m[2])
+        if entry["auditType"] == "DELETE" and s["type"] == "relationshipTypes":
+            entry.setdefault("data", {"cut off": True})
         if entry["createdAt"] >= since:
             # the members of `attributes` and `data` are in the order of a hash map
             lines.append({"members": list(entry), **entry})
@@ -189,7 +199,7 @@ def audits(s, uid, started, last):
             if name in s.get("sets", []) or name in ENUM_SETS:
                 value.sort(key=json.dumps)
         # a PUT's audit shows a `created` of its own
-        if s["type"] not in TWO_TIMES:
+        if s["type"] not in TWO_TIMES and "cut off" not in entry:
             entry["created = lastUpdated"] = entry["created"] == entry["lastUpdated"]
     return {"rows": rows, "lines": lines}
 
@@ -359,6 +369,9 @@ def run(s, send):
     target = generated or uid
     made_up = []
     out = {"status": status, "headers": headers, "body": text, "row": row(s, target),
+           "constraints left over": s["type"] == "relationshipTypes" and sql(
+               "select count(*) from relationshipconstraint where relationshipconstraintid not in "
+               "(select unnest(array[from_relationshipconstraintid, to_relationshipconstraintid]) from relationshiptype)"),
            # of the types that have expressions: those that belong to nothing any more
            "left over": s["type"] in ("validationRules", "predictors") and sql(
                "select count(*) from expression where expressionid not in (select unnest(array[leftexpressionid, rightexpressionid]) "
