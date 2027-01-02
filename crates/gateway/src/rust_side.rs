@@ -138,7 +138,8 @@ impl RustSide {
         });
 
         let mut set_cookies = Vec::new();
-        if let Some(auth) = &self.auth {
+        let public = dhis_web::is_public(&normalized_path, head.uri.path());
+        if let Some(auth) = self.auth.as_ref().filter(|_| !public) {
             match auth.authenticate(&head.headers, probe).await {
                 AuthOutcome::Authenticated {
                     mut user,

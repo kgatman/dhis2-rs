@@ -72,6 +72,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             state.clone(),
             crate::http::security_headers::layer,
         ))
+        // outside Java's security filter chain, so without its headers
+        .merge(
+            controller::login_config_controller::routes()
+                .layer(axum::middleware::from_fn(crate::http::etag::layer)),
+        )
         .with_state(state)
 }
 
@@ -103,6 +108,8 @@ pub fn needs_identity(normalized_path: &str) -> bool {
         || controller::settings_controller::is_path(normalized_path)
         || ["/api/me", "/api/sharing/search"].contains(&normalized_path)
 }
+
+pub use controller::login_config_controller::is_public;
 
 /// Extracts the authenticated user; without one (the gateway did not authenticate), the request
 /// goes back to Java.

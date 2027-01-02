@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2489 | 0 | 614 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2488 | 0 | 615 |
 | — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -669,6 +669,10 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   of its own, and the user settings in the session: it would not notice what Rust writes.
 - Java's too: confidential settings that have a value (encrypted), settings of another user unless
   `useFallback=false` asks for what is stored, and values that Java cannot read.
+- `GET /api/loginConfig` (`login_config_controller.rs`) is answered without a login, as in Java:
+  the gateway authenticates nobody for it (`dhis_web::is_public`). The version and the login
+  providers are fixed when Java starts; Rust asks it for them once. Java's with a reCAPTCHA site
+  key of one's own (encrypted).
 - Java changes the order of the members when it restarts, so their order is not compared.
 - `ci/e2e/compare-settings.py`: some 2,500 requests with no settings, with settings written by Java,
   and with values in the database that Java would refuse.
