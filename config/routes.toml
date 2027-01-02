@@ -44,6 +44,7 @@ note = "SystemController#getUuid (JSON; XML falls back)"
 # non-superuser, fields=/presets/exclusions/errors); shadow: 43 matched, 0 mismatched. JVM/build
 # values are mirrored from Java (ADR 0005). JSONP/XML and non-PostgreSQL
 # analytics fall back to Java.
+
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/system/info"
@@ -55,6 +56,7 @@ note = "SystemController#getSystemInfo"
 # reflected-file-download header; firewall rejections); shadow: 197 matched, 0 mismatched. Session
 # state (authorities, user settings) comes from the delegated /api/me call. Non-JSON Accept,
 # prefix-resolved setting keys and keys needing JSON escaping fall back to Java.
+
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/me"
@@ -102,6 +104,7 @@ note = "MeController#getSetting"
 # after the capture (schema/references/properties order compared as sets, rules.toml); shadow:
 # 1216 matched, 0 mismatched. The three move together: Java keeps the last generated links in
 # shared objects and getSchemaProperty shows them. XML falls back.
+
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/schemas"
@@ -125,6 +128,7 @@ note = "SchemaController#getSchemaProperty"
 # corpus/phase2/constants.jsonl: 259/259 (superusers, a non-superuser with user and group
 # sharing). Non-superusers need the session's identity (ADR 0009): sessions the gateway did not
 # see created and token requests fall back to Java (G8).
+
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/constants"
@@ -320,21 +324,9 @@ note = "ConstantController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/constants/{uid}/{property}"
-backend = "rust"
-note = "ConstantController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/dataElements/{uid}"
 backend = "rust"
 note = "DataElementController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/dataElements/{uid}/{property}"
-backend = "rust"
-note = "DataElementController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -344,21 +336,9 @@ note = "DataElementGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/dataElementGroups/{uid}/{property}"
-backend = "rust"
-note = "DataElementGroupController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/options/{uid}"
 backend = "rust"
 note = "OptionController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/options/{uid}/{property}"
-backend = "rust"
-note = "OptionController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -368,21 +348,9 @@ note = "OptionSetController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/optionSets/{uid}/{property}"
-backend = "rust"
-note = "OptionSetController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/legendSets/{uid}"
 backend = "rust"
 note = "LegendSetController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/legendSets/{uid}/{property}"
-backend = "rust"
-note = "LegendSetController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -392,21 +360,9 @@ note = "CategoryOptionController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/categoryOptions/{uid}/{property}"
-backend = "rust"
-note = "CategoryOptionController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/categories/{uid}"
 backend = "rust"
 note = "CategoryController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/categories/{uid}/{property}"
-backend = "rust"
-note = "CategoryController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -416,21 +372,9 @@ note = "CategoryComboController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/categoryCombos/{uid}/{property}"
-backend = "rust"
-note = "CategoryComboController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/indicators/{uid}"
 backend = "rust"
 note = "IndicatorController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/indicators/{uid}/{property}"
-backend = "rust"
-note = "IndicatorController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -440,21 +384,9 @@ note = "IndicatorTypeController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/indicatorTypes/{uid}/{property}"
-backend = "rust"
-note = "IndicatorTypeController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/organisationUnits/{uid}"
 backend = "rust"
 note = "OrganisationUnitController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/organisationUnits/{uid}/{property}"
-backend = "rust"
-note = "OrganisationUnitController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -464,21 +396,9 @@ note = "OrganisationUnitGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/organisationUnitGroups/{uid}/{property}"
-backend = "rust"
-note = "OrganisationUnitGroupController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/userGroups/{uid}"
 backend = "rust"
 note = "UserGroupController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/userGroups/{uid}/{property}"
-backend = "rust"
-note = "UserGroupController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -486,15 +406,8 @@ path = "/api/userRoles/{uid}"
 backend = "rust"
 note = "UserRoleController#getObject"
 
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/userRoles/{uid}/{property}"
-backend = "rust"
-note = "UserRoleController#getObjectProperty"
-
 # AbstractGistReadOnlyController#getObjectGist and #getObjectPropertyGist for the same types.
 # diffcheck corpus/phase2/gist-objects.jsonl.
-
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/constants/{uid}/gist"
@@ -677,6 +590,7 @@ note = "UserRoleController#getObjectPropertyGist"
 
 # The same five handlers for groups, group sets, option combos, organisation unit levels and
 # attributes. diffcheck corpus/phase2/more-types-{objects,lists,gist}.jsonl.
+
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/categoryOptionCombos"
@@ -694,12 +608,6 @@ methods = ["GET", "HEAD"]
 path = "/api/categoryOptionCombos/{uid}"
 backend = "rust"
 note = "CategoryOptionComboController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/categoryOptionCombos/{uid}/{property}"
-backend = "rust"
-note = "CategoryOptionComboController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -733,12 +641,6 @@ note = "CategoryOptionGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/categoryOptionGroups/{uid}/{property}"
-backend = "rust"
-note = "CategoryOptionGroupController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/categoryOptionGroups/{uid}/gist"
 backend = "rust"
 note = "CategoryOptionGroupController#getObjectGist"
@@ -766,12 +668,6 @@ methods = ["GET", "HEAD"]
 path = "/api/categoryOptionGroupSets/{uid}"
 backend = "rust"
 note = "CategoryOptionGroupSetController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/categoryOptionGroupSets/{uid}/{property}"
-backend = "rust"
-note = "CategoryOptionGroupSetController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -805,12 +701,6 @@ note = "DataElementGroupSetController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/dataElementGroupSets/{uid}/{property}"
-backend = "rust"
-note = "DataElementGroupSetController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/dataElementGroupSets/{uid}/gist"
 backend = "rust"
 note = "DataElementGroupSetController#getObjectGist"
@@ -838,12 +728,6 @@ methods = ["GET", "HEAD"]
 path = "/api/indicatorGroups/{uid}"
 backend = "rust"
 note = "IndicatorGroupController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/indicatorGroups/{uid}/{property}"
-backend = "rust"
-note = "IndicatorGroupController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -877,12 +761,6 @@ note = "IndicatorGroupSetController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/indicatorGroupSets/{uid}/{property}"
-backend = "rust"
-note = "IndicatorGroupSetController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/indicatorGroupSets/{uid}/gist"
 backend = "rust"
 note = "IndicatorGroupSetController#getObjectGist"
@@ -910,12 +788,6 @@ methods = ["GET", "HEAD"]
 path = "/api/optionGroups/{uid}"
 backend = "rust"
 note = "OptionGroupController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/optionGroups/{uid}/{property}"
-backend = "rust"
-note = "OptionGroupController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -949,12 +821,6 @@ note = "OptionGroupSetController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/optionGroupSets/{uid}/{property}"
-backend = "rust"
-note = "OptionGroupSetController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/optionGroupSets/{uid}/gist"
 backend = "rust"
 note = "OptionGroupSetController#getObjectGist"
@@ -982,12 +848,6 @@ methods = ["GET", "HEAD"]
 path = "/api/organisationUnitGroupSets/{uid}"
 backend = "rust"
 note = "OrganisationUnitGroupSetController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/organisationUnitGroupSets/{uid}/{property}"
-backend = "rust"
-note = "OrganisationUnitGroupSetController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1021,12 +881,6 @@ note = "OrganisationUnitLevelController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/organisationUnitLevels/{uid}/{property}"
-backend = "rust"
-note = "OrganisationUnitLevelController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/organisationUnitLevels/{uid}/gist"
 backend = "rust"
 note = "OrganisationUnitLevelController#getObjectGist"
@@ -1054,12 +908,6 @@ methods = ["GET", "HEAD"]
 path = "/api/attributes/{uid}"
 backend = "rust"
 note = "AttributeController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/attributes/{uid}/{property}"
-backend = "rust"
-note = "AttributeController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1093,12 +941,6 @@ note = "DataSetController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/dataSets/{uid}/{property}"
-backend = "rust"
-note = "DataSetController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/dataSets/{uid}/gist"
 backend = "rust"
 note = "DataSetController#getObjectGist"
@@ -1126,12 +968,6 @@ methods = ["GET", "HEAD"]
 path = "/api/sections/{uid}"
 backend = "rust"
 note = "SectionController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/sections/{uid}/{property}"
-backend = "rust"
-note = "SectionController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1165,12 +1001,6 @@ note = "ProgramStageController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/programStages/{uid}/{property}"
-backend = "rust"
-note = "ProgramStageController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/programStages/{uid}/gist"
 backend = "rust"
 note = "ProgramStageController#getObjectGist"
@@ -1198,12 +1028,6 @@ methods = ["GET", "HEAD"]
 path = "/api/programStageSections/{uid}"
 backend = "rust"
 note = "ProgramStageSectionController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/programStageSections/{uid}/{property}"
-backend = "rust"
-note = "ProgramStageSectionController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1237,12 +1061,6 @@ note = "ProgramSectionController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/programSections/{uid}/{property}"
-backend = "rust"
-note = "ProgramSectionController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/programSections/{uid}/gist"
 backend = "rust"
 note = "ProgramSectionController#getObjectGist"
@@ -1270,12 +1088,6 @@ methods = ["GET", "HEAD"]
 path = "/api/programRules/{uid}"
 backend = "rust"
 note = "ProgramRuleController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/programRules/{uid}/{property}"
-backend = "rust"
-note = "ProgramRuleController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1309,12 +1121,6 @@ note = "ProgramRuleVariableController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/programRuleVariables/{uid}/{property}"
-backend = "rust"
-note = "ProgramRuleVariableController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/programRuleVariables/{uid}/gist"
 backend = "rust"
 note = "ProgramRuleVariableController#getObjectGist"
@@ -1342,12 +1148,6 @@ methods = ["GET", "HEAD"]
 path = "/api/programRuleActions/{uid}"
 backend = "rust"
 note = "ProgramRuleActionController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/programRuleActions/{uid}/{property}"
-backend = "rust"
-note = "ProgramRuleActionController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1381,12 +1181,6 @@ note = "ProgramIndicatorController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/programIndicators/{uid}/{property}"
-backend = "rust"
-note = "ProgramIndicatorController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/programIndicators/{uid}/gist"
 backend = "rust"
 note = "ProgramIndicatorController#getObjectGist"
@@ -1414,12 +1208,6 @@ methods = ["GET", "HEAD"]
 path = "/api/programIndicatorGroups/{uid}"
 backend = "rust"
 note = "ProgramIndicatorGroupController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/programIndicatorGroups/{uid}/{property}"
-backend = "rust"
-note = "ProgramIndicatorGroupController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1453,12 +1241,6 @@ note = "TrackedEntityTypeController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/trackedEntityTypes/{uid}/{property}"
-backend = "rust"
-note = "TrackedEntityTypeController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/trackedEntityTypes/{uid}/gist"
 backend = "rust"
 note = "TrackedEntityTypeController#getObjectGist"
@@ -1486,12 +1268,6 @@ methods = ["GET", "HEAD"]
 path = "/api/relationshipTypes/{uid}"
 backend = "rust"
 note = "RelationshipTypeController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/relationshipTypes/{uid}/{property}"
-backend = "rust"
-note = "RelationshipTypeController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1525,12 +1301,6 @@ note = "TrackedEntityTypeController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/programs/{uid}/{property}"
-backend = "rust"
-note = "ProgramController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/programs/{uid}/gist"
 backend = "rust"
 note = "TrackedEntityTypeController#getObjectGist"
@@ -1558,12 +1328,6 @@ methods = ["GET", "HEAD"]
 path = "/api/trackedEntityAttributes/{uid}"
 backend = "rust"
 note = "TrackedEntityTypeController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/trackedEntityAttributes/{uid}/{property}"
-backend = "rust"
-note = "TrackedEntityAttributeController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1597,12 +1361,6 @@ note = "PredictorController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/predictors/{uid}/{property}"
-backend = "rust"
-note = "PredictorController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/predictors/{uid}/gist"
 backend = "rust"
 note = "PredictorController#getObjectGist"
@@ -1630,12 +1388,6 @@ methods = ["GET", "HEAD"]
 path = "/api/predictorGroups/{uid}"
 backend = "rust"
 note = "PredictorGroupController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/predictorGroups/{uid}/{property}"
-backend = "rust"
-note = "PredictorGroupController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1669,12 +1421,6 @@ note = "DataEntryFormController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/dataEntryForms/{uid}/{property}"
-backend = "rust"
-note = "DataEntryFormController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/dataEntryForms/{uid}/gist"
 backend = "rust"
 note = "DataEntryFormController#getObjectGist"
@@ -1702,12 +1448,6 @@ methods = ["GET", "HEAD"]
 path = "/api/dataApprovalLevels/{uid}"
 backend = "rust"
 note = "DataApprovalLevelController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/dataApprovalLevels/{uid}/{property}"
-backend = "rust"
-note = "DataApprovalLevelController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1741,12 +1481,6 @@ note = "DataApprovalWorkflowController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/dataApprovalWorkflows/{uid}/{property}"
-backend = "rust"
-note = "DataApprovalWorkflowController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/dataApprovalWorkflows/{uid}/gist"
 backend = "rust"
 note = "DataApprovalWorkflowController#getObjectGist"
@@ -1774,12 +1508,6 @@ methods = ["GET", "HEAD"]
 path = "/api/dataSetNotificationTemplates/{uid}"
 backend = "rust"
 note = "DataSetNotificationTemplateController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/dataSetNotificationTemplates/{uid}/{property}"
-backend = "rust"
-note = "DataSetNotificationTemplateController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1813,12 +1541,6 @@ note = "ProgramNotificationTemplateController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/programNotificationTemplates/{uid}/{property}"
-backend = "rust"
-note = "ProgramNotificationTemplateController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/programNotificationTemplates/{uid}/gist"
 backend = "rust"
 note = "ProgramNotificationTemplateController#getObjectGist"
@@ -1846,12 +1568,6 @@ methods = ["GET", "HEAD"]
 path = "/api/externalMapLayers/{uid}"
 backend = "rust"
 note = "ExternalMapLayerController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/externalMapLayers/{uid}/{property}"
-backend = "rust"
-note = "ExternalMapLayerController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1885,12 +1601,6 @@ note = "ValidationRuleGroupController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/validationRuleGroups/{uid}/{property}"
-backend = "rust"
-note = "ValidationRuleGroupController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/validationRuleGroups/{uid}/gist"
 backend = "rust"
 note = "ValidationRuleGroupController#getObjectGist"
@@ -1918,12 +1628,6 @@ methods = ["GET", "HEAD"]
 path = "/api/validationRules/{uid}"
 backend = "rust"
 note = "ValidationRuleController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/validationRules/{uid}/{property}"
-backend = "rust"
-note = "ValidationRuleController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -1957,12 +1661,6 @@ note = "SqlViewController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/sqlViews/{uid}/{property}"
-backend = "rust"
-note = "SqlViewController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/sqlViews/{uid}/gist"
 backend = "rust"
 note = "SqlViewController#getObjectGist"
@@ -1990,12 +1688,6 @@ methods = ["GET", "HEAD"]
 path = "/api/documents/{uid}"
 backend = "rust"
 note = "DocumentController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/documents/{uid}/{property}"
-backend = "rust"
-note = "DocumentController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -2029,12 +1721,6 @@ note = "ExpressionDimensionItemController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/expressionDimensionItems/{uid}/{property}"
-backend = "rust"
-note = "ExpressionDimensionItemController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/expressionDimensionItems/{uid}/gist"
 backend = "rust"
 note = "ExpressionDimensionItemController#getObjectGist"
@@ -2062,12 +1748,6 @@ methods = ["GET", "HEAD"]
 path = "/api/users/{uid}"
 backend = "rust"
 note = "UserController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/users/{uid}/{property}"
-backend = "rust"
-note = "UserController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -2101,12 +1781,6 @@ note = "ReportController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/reports/{uid}/{property}"
-backend = "rust"
-note = "ReportController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/reports/{uid}/gist"
 backend = "rust"
 note = "ReportController#getObjectGist"
@@ -2134,12 +1808,6 @@ methods = ["GET", "HEAD"]
 path = "/api/eventFilters/{uid}"
 backend = "rust"
 note = "EventFilterController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/eventFilters/{uid}/{property}"
-backend = "rust"
-note = "EventFilterController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -2173,12 +1841,6 @@ note = "TrackedEntityFilterController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/trackedEntityInstanceFilters/{uid}/{property}"
-backend = "rust"
-note = "TrackedEntityFilterController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/trackedEntityInstanceFilters/{uid}/gist"
 backend = "rust"
 note = "TrackedEntityFilterController#getObjectGist"
@@ -2206,12 +1868,6 @@ methods = ["GET", "HEAD"]
 path = "/api/programStageWorkingLists/{uid}"
 backend = "rust"
 note = "ProgramStageWorkingListController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/programStageWorkingLists/{uid}/{property}"
-backend = "rust"
-note = "ProgramStageWorkingListController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -2245,12 +1901,6 @@ note = "DashboardController#getObject"
 
 [[route]]
 methods = ["GET", "HEAD"]
-path = "/api/dashboards/{uid}/{property}"
-backend = "rust"
-note = "DashboardController#getObjectProperty"
-
-[[route]]
-methods = ["GET", "HEAD"]
 path = "/api/dashboards/{uid}/gist"
 backend = "rust"
 note = "DashboardController#getObjectGist"
@@ -2278,12 +1928,6 @@ methods = ["GET", "HEAD"]
 path = "/api/dashboardItems/{uid}"
 backend = "rust"
 note = "DashboardItemController#getObject"
-
-[[route]]
-methods = ["GET", "HEAD"]
-path = "/api/dashboardItems/{uid}/{property}"
-backend = "rust"
-note = "DashboardItemController#getObjectProperty"
 
 [[route]]
 methods = ["GET", "HEAD"]
@@ -2663,162 +2307,6 @@ backend = "rust"
 note = "OrganisationUnitGroupSetController#replaceTranslations"
 
 [[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/indicatorGroups/{uid}/{property}"
-backend = "rust"
-note = "IndicatorGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/indicatorGroups/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "IndicatorGroupController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/dataElementGroups/{uid}/{property}"
-backend = "rust"
-note = "DataElementGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/dataElementGroups/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "DataElementGroupController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/validationRuleGroups/{uid}/{property}"
-backend = "rust"
-note = "ValidationRuleGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/validationRuleGroups/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "ValidationRuleGroupController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/predictorGroups/{uid}/{property}"
-backend = "rust"
-note = "PredictorGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/predictorGroups/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "PredictorGroupController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/programIndicatorGroups/{uid}/{property}"
-backend = "rust"
-note = "ProgramIndicatorGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/programIndicatorGroups/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "ProgramIndicatorGroupController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/indicatorGroupSets/{uid}/{property}"
-backend = "rust"
-note = "IndicatorGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/indicatorGroupSets/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "IndicatorGroupSetController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/dataElementGroupSets/{uid}/{property}"
-backend = "rust"
-note = "DataElementGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/dataElementGroupSets/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "DataElementGroupSetController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/optionGroups/{uid}/{property}"
-backend = "rust"
-note = "OptionGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/optionGroups/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "OptionGroupController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/optionGroupSets/{uid}/{property}"
-backend = "rust"
-note = "OptionGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/optionGroupSets/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "OptionGroupSetController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/categoryOptionGroups/{uid}/{property}"
-backend = "rust"
-note = "CategoryOptionGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/categoryOptionGroups/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "CategoryOptionGroupController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/categoryOptionGroupSets/{uid}/{property}"
-backend = "rust"
-note = "CategoryOptionGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/categoryOptionGroupSets/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "CategoryOptionGroupSetController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/organisationUnitGroups/{uid}/{property}"
-backend = "rust"
-note = "OrganisationUnitGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/organisationUnitGroups/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "OrganisationUnitGroupController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/organisationUnitGroupSets/{uid}/{property}"
-backend = "rust"
-note = "OrganisationUnitGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/organisationUnitGroupSets/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "OrganisationUnitGroupSetController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
 methods = ["POST"]
 path = "/api/indicators"
 backend = "rust"
@@ -2841,18 +2329,6 @@ methods = ["PUT"]
 path = "/api/indicators/{uid}/translations"
 backend = "rust"
 note = "IndicatorController#replaceTranslations"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/indicators/{uid}/{property}"
-backend = "rust"
-note = "IndicatorController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/indicators/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "IndicatorController#addCollectionItem, #deleteCollectionItem"
 
 [[route]]
 methods = ["POST"]
@@ -2879,18 +2355,6 @@ backend = "rust"
 note = "CategoryOptionController#replaceTranslations"
 
 [[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/categoryOptions/{uid}/{property}"
-backend = "rust"
-note = "CategoryOptionController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/categoryOptions/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "CategoryOptionController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
 methods = ["POST"]
 path = "/api/dataElements"
 backend = "rust"
@@ -2913,18 +2377,6 @@ methods = ["PUT"]
 path = "/api/dataElements/{uid}/translations"
 backend = "rust"
 note = "DataElementController#replaceTranslations"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/dataElements/{uid}/{property}"
-backend = "rust"
-note = "DataElementController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/dataElements/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "DataElementController#addCollectionItem, #deleteCollectionItem"
 
 [[route]]
 methods = ["POST"]
@@ -2999,18 +2451,6 @@ backend = "rust"
 note = "CategoryController#replaceTranslations"
 
 [[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/categories/{uid}/{property}"
-backend = "rust"
-note = "CategoryController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/categories/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "CategoryController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
 methods = ["POST"]
 path = "/api/categoryCombos"
 backend = "rust"
@@ -3033,18 +2473,6 @@ methods = ["PUT"]
 path = "/api/categoryCombos/{uid}/translations"
 backend = "rust"
 note = "CategoryComboController#replaceTranslations"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/categoryCombos/{uid}/{property}"
-backend = "rust"
-note = "CategoryComboController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/categoryCombos/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "CategoryComboController#addCollectionItem, #deleteCollectionItem"
 
 [[route]]
 methods = ["POST"]
@@ -3227,18 +2655,6 @@ backend = "rust"
 note = "ProgramIndicatorController#replaceTranslations"
 
 [[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/programIndicators/{uid}/{property}"
-backend = "rust"
-note = "ProgramIndicatorController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/programIndicators/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "ProgramIndicatorController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
 methods = ["POST"]
 path = "/api/validationRules"
 backend = "rust"
@@ -3261,18 +2677,6 @@ methods = ["PUT"]
 path = "/api/validationRules/{uid}/translations"
 backend = "rust"
 note = "ValidationRuleController#replaceTranslations"
-
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/validationRules/{uid}/{property}"
-backend = "rust"
-note = "ValidationRuleController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/validationRules/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "ValidationRuleController#addCollectionItem, #deleteCollectionItem"
 
 [[route]]
 methods = ["POST"]
@@ -3298,18 +2702,6 @@ path = "/api/predictors/{uid}/translations"
 backend = "rust"
 note = "PredictorController#replaceTranslations"
 
-[[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/predictors/{uid}/{property}"
-backend = "rust"
-note = "PredictorController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/predictors/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "PredictorController#addCollectionItem, #deleteCollectionItem"
-
 # --- User data store -------------------------------------------------------------------------
 # ci/e2e/compare-datastore.py. Encrypted values and refusals are Java's.
 [[route]]
@@ -3333,6 +2725,7 @@ note = "UserDatastoreController#getKeysInNamespace, #getEntry, #addEntry, #putUs
 # --- Data store ------------------------------------------------------------------------------
 # ci/e2e/compare-datastore.py. Superusers' requests only, as Java alone knows the protected
 # namespaces; `metaData` and `/protections` are Java's.
+
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/dataStore"
@@ -3354,6 +2747,7 @@ note = "DatastoreController#getKeysInNamespace, #getEntry, #addEntry, #putEntry,
 # --- Settings --------------------------------------------------------------------------------
 # ci/e2e/compare-settings.py. Writes are Java's: it keeps settings in memory and would not notice
 # those of Rust.
+
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/systemSettings"
@@ -3379,6 +2773,7 @@ backend = "rust"
 note = "UserSettingsController#getUserSettingByKey"
 
 # Without a login, as in Java.
+
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/loginConfig"
@@ -3388,6 +2783,7 @@ note = "LoginConfigController#getConfig"
 # --- Tracker ---------------------------------------------------------------------------------
 # ci/e2e/compare-tracker.py. Events of programs without registration; those of tracked entities
 # are Java's.
+
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/tracker/events/{uid}"
@@ -3397,6 +2793,7 @@ note = "EventsExportController#getEventByUid"
 # --- Analytics -------------------------------------------------------------------------------
 # ci/e2e/compare-analytics.py. Totals of data elements by period and organisation unit, from the
 # tables Java makes; any other query is Java's.
+
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/analytics"
@@ -3405,6 +2802,7 @@ note = "AnalyticsController#getJson"
 
 # --- Subscribers -----------------------------------------------------------------------------
 # ci/e2e/compare-csv.py. Types whose objects cannot be subscribed to.
+
 [[route]]
 methods = ["POST", "DELETE"]
 path = "/api/aggregateDataExchanges/{uid}/subscriber"
@@ -3934,18 +3332,6 @@ backend = "rust"
 note = "DocumentController#replaceTranslations"
 
 [[route]]
-methods = ["POST", "PUT", "DELETE"]
-path = "/api/dataApprovalWorkflows/{uid}/{property}"
-backend = "rust"
-note = "DataApprovalWorkflowController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
-
-[[route]]
-methods = ["POST", "DELETE"]
-path = "/api/dataApprovalWorkflows/{uid}/{property}/{itemId}"
-backend = "rust"
-note = "DataApprovalWorkflowController#addCollectionItem, #deleteCollectionItem"
-
-[[route]]
 methods = ["POST"]
 path = "/api/programRules"
 backend = "rust"
@@ -4066,6 +3452,704 @@ backend = "rust"
 note = "ProgramStageSectionController#replaceTranslations"
 
 [[route]]
+methods = ["POST"]
+path = "/api/userGroups"
+backend = "rust"
+note = "UserGroupController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/userGroups/{uid}"
+backend = "rust"
+note = "UserGroupController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/userGroups/{uid}/sharing"
+backend = "rust"
+note = "UserGroupController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/userGroups/{uid}/translations"
+backend = "rust"
+note = "UserGroupController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/programSections"
+backend = "rust"
+note = "ProgramSectionController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/programSections/{uid}"
+backend = "rust"
+note = "ProgramSectionController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programSections/{uid}/sharing"
+backend = "rust"
+note = "ProgramSectionController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/programSections/{uid}/translations"
+backend = "rust"
+note = "ProgramSectionController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/trackedEntityAttributes"
+backend = "rust"
+note = "TrackedEntityAttributeController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/trackedEntityAttributes/{uid}"
+backend = "rust"
+note = "TrackedEntityAttributeController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/trackedEntityAttributes/{uid}/sharing"
+backend = "rust"
+note = "TrackedEntityAttributeController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/trackedEntityAttributes/{uid}/translations"
+backend = "rust"
+note = "TrackedEntityAttributeController#replaceTranslations"
+
+# They match whatever follows a uid: after all routes that name it, since the first match wins.
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/constants/{uid}/{property}"
+backend = "rust"
+note = "ConstantController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataElements/{uid}/{property}"
+backend = "rust"
+note = "DataElementController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataElementGroups/{uid}/{property}"
+backend = "rust"
+note = "DataElementGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/options/{uid}/{property}"
+backend = "rust"
+note = "OptionController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/optionSets/{uid}/{property}"
+backend = "rust"
+note = "OptionSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/legendSets/{uid}/{property}"
+backend = "rust"
+note = "LegendSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categoryOptions/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categories/{uid}/{property}"
+backend = "rust"
+note = "CategoryController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categoryCombos/{uid}/{property}"
+backend = "rust"
+note = "CategoryComboController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/indicators/{uid}/{property}"
+backend = "rust"
+note = "IndicatorController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/indicatorTypes/{uid}/{property}"
+backend = "rust"
+note = "IndicatorTypeController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/organisationUnits/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/organisationUnitGroups/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/userGroups/{uid}/{property}"
+backend = "rust"
+note = "UserGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/userRoles/{uid}/{property}"
+backend = "rust"
+note = "UserRoleController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categoryOptionCombos/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionComboController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categoryOptionGroups/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/categoryOptionGroupSets/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionGroupSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataElementGroupSets/{uid}/{property}"
+backend = "rust"
+note = "DataElementGroupSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/indicatorGroups/{uid}/{property}"
+backend = "rust"
+note = "IndicatorGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/indicatorGroupSets/{uid}/{property}"
+backend = "rust"
+note = "IndicatorGroupSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/optionGroups/{uid}/{property}"
+backend = "rust"
+note = "OptionGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/optionGroupSets/{uid}/{property}"
+backend = "rust"
+note = "OptionGroupSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/organisationUnitGroupSets/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/organisationUnitLevels/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitLevelController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/attributes/{uid}/{property}"
+backend = "rust"
+note = "AttributeController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSets/{uid}/{property}"
+backend = "rust"
+note = "DataSetController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sections/{uid}/{property}"
+backend = "rust"
+note = "SectionController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStages/{uid}/{property}"
+backend = "rust"
+note = "ProgramStageController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageSections/{uid}/{property}"
+backend = "rust"
+note = "ProgramStageSectionController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programSections/{uid}/{property}"
+backend = "rust"
+note = "ProgramSectionController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRules/{uid}/{property}"
+backend = "rust"
+note = "ProgramRuleController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleVariables/{uid}/{property}"
+backend = "rust"
+note = "ProgramRuleVariableController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programRuleActions/{uid}/{property}"
+backend = "rust"
+note = "ProgramRuleActionController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicators/{uid}/{property}"
+backend = "rust"
+note = "ProgramIndicatorController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programIndicatorGroups/{uid}/{property}"
+backend = "rust"
+note = "ProgramIndicatorGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityTypes/{uid}/{property}"
+backend = "rust"
+note = "TrackedEntityTypeController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/relationshipTypes/{uid}/{property}"
+backend = "rust"
+note = "RelationshipTypeController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programs/{uid}/{property}"
+backend = "rust"
+note = "ProgramController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityAttributes/{uid}/{property}"
+backend = "rust"
+note = "TrackedEntityAttributeController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictors/{uid}/{property}"
+backend = "rust"
+note = "PredictorController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/predictorGroups/{uid}/{property}"
+backend = "rust"
+note = "PredictorGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataEntryForms/{uid}/{property}"
+backend = "rust"
+note = "DataEntryFormController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalLevels/{uid}/{property}"
+backend = "rust"
+note = "DataApprovalLevelController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataApprovalWorkflows/{uid}/{property}"
+backend = "rust"
+note = "DataApprovalWorkflowController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataSetNotificationTemplates/{uid}/{property}"
+backend = "rust"
+note = "DataSetNotificationTemplateController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programNotificationTemplates/{uid}/{property}"
+backend = "rust"
+note = "ProgramNotificationTemplateController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/externalMapLayers/{uid}/{property}"
+backend = "rust"
+note = "ExternalMapLayerController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRuleGroups/{uid}/{property}"
+backend = "rust"
+note = "ValidationRuleGroupController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/validationRules/{uid}/{property}"
+backend = "rust"
+note = "ValidationRuleController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/sqlViews/{uid}/{property}"
+backend = "rust"
+note = "SqlViewController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/documents/{uid}/{property}"
+backend = "rust"
+note = "DocumentController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/expressionDimensionItems/{uid}/{property}"
+backend = "rust"
+note = "ExpressionDimensionItemController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/users/{uid}/{property}"
+backend = "rust"
+note = "UserController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/reports/{uid}/{property}"
+backend = "rust"
+note = "ReportController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/eventFilters/{uid}/{property}"
+backend = "rust"
+note = "EventFilterController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/trackedEntityInstanceFilters/{uid}/{property}"
+backend = "rust"
+note = "TrackedEntityFilterController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/programStageWorkingLists/{uid}/{property}"
+backend = "rust"
+note = "ProgramStageWorkingListController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboards/{uid}/{property}"
+backend = "rust"
+note = "DashboardController#getObjectProperty"
+
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dashboardItems/{uid}/{property}"
+backend = "rust"
+note = "DashboardItemController#getObjectProperty"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/indicatorGroups/{uid}/{property}"
+backend = "rust"
+note = "IndicatorGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/indicatorGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "IndicatorGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/dataElementGroups/{uid}/{property}"
+backend = "rust"
+note = "DataElementGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataElementGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "DataElementGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/validationRuleGroups/{uid}/{property}"
+backend = "rust"
+note = "ValidationRuleGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/validationRuleGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ValidationRuleGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/predictorGroups/{uid}/{property}"
+backend = "rust"
+note = "PredictorGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/predictorGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "PredictorGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/programIndicatorGroups/{uid}/{property}"
+backend = "rust"
+note = "ProgramIndicatorGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programIndicatorGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ProgramIndicatorGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/indicatorGroupSets/{uid}/{property}"
+backend = "rust"
+note = "IndicatorGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/indicatorGroupSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "IndicatorGroupSetController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/dataElementGroupSets/{uid}/{property}"
+backend = "rust"
+note = "DataElementGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataElementGroupSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "DataElementGroupSetController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/optionGroups/{uid}/{property}"
+backend = "rust"
+note = "OptionGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/optionGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "OptionGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/optionGroupSets/{uid}/{property}"
+backend = "rust"
+note = "OptionGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/optionGroupSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "OptionGroupSetController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/categoryOptionGroups/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryOptionGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "CategoryOptionGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/categoryOptionGroupSets/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryOptionGroupSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "CategoryOptionGroupSetController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/organisationUnitGroups/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/organisationUnitGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "OrganisationUnitGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/organisationUnitGroupSets/{uid}/{property}"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/organisationUnitGroupSets/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "OrganisationUnitGroupSetController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/indicators/{uid}/{property}"
+backend = "rust"
+note = "IndicatorController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/indicators/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "IndicatorController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/categoryOptions/{uid}/{property}"
+backend = "rust"
+note = "CategoryOptionController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryOptions/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "CategoryOptionController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/dataElements/{uid}/{property}"
+backend = "rust"
+note = "DataElementController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataElements/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "DataElementController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/categories/{uid}/{property}"
+backend = "rust"
+note = "CategoryController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categories/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "CategoryController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/categoryCombos/{uid}/{property}"
+backend = "rust"
+note = "CategoryComboController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/categoryCombos/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "CategoryComboController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/programIndicators/{uid}/{property}"
+backend = "rust"
+note = "ProgramIndicatorController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programIndicators/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ProgramIndicatorController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/validationRules/{uid}/{property}"
+backend = "rust"
+note = "ValidationRuleController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/validationRules/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ValidationRuleController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/predictors/{uid}/{property}"
+backend = "rust"
+note = "PredictorController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/predictors/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "PredictorController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/dataApprovalWorkflows/{uid}/{property}"
+backend = "rust"
+note = "DataApprovalWorkflowController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/dataApprovalWorkflows/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "DataApprovalWorkflowController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
 methods = ["POST", "PUT", "DELETE"]
 path = "/api/sections/{uid}/{property}"
 backend = "rust"
@@ -4088,3 +4172,39 @@ methods = ["POST", "DELETE"]
 path = "/api/programStageSections/{uid}/{property}/{itemId}"
 backend = "rust"
 note = "ProgramStageSectionController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/userGroups/{uid}/{property}"
+backend = "rust"
+note = "UserGroupController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/userGroups/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "UserGroupController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/programSections/{uid}/{property}"
+backend = "rust"
+note = "ProgramSectionController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/programSections/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "ProgramSectionController#addCollectionItem, #deleteCollectionItem"
+
+[[route]]
+methods = ["POST", "PUT", "DELETE"]
+path = "/api/trackedEntityAttributes/{uid}/{property}"
+backend = "rust"
+note = "TrackedEntityAttributeController#addCollectionItemsJson, #replaceCollectionItemsJson, #deleteCollectionItemsJson"
+
+[[route]]
+methods = ["POST", "DELETE"]
+path = "/api/trackedEntityAttributes/{uid}/{property}/{itemId}"
+backend = "rust"
+note = "TrackedEntityAttributeController#addCollectionItem, #deleteCollectionItem"

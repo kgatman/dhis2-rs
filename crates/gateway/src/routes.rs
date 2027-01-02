@@ -275,6 +275,20 @@ pub fn candidate_paths(path: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// A route behind one that matches the same paths would never be used, nor could it be rolled back.
+    #[test]
+    fn no_route_hides_another() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/routes.toml");
+        let table = RouteTable::load(Path::new(file)).unwrap();
+        for rule in table.rules() {
+            for method in &rule.methods {
+                let (_, found) = table.route(method, &rule.pattern);
+                let found = found.map(|r| &r.pattern);
+                assert_eq!(found, Some(&rule.pattern), "{method} {}", rule.pattern);
+            }
+        }
+    }
+
     const TABLE: &str = r#"
 [[route]]
 methods = ["GET"]

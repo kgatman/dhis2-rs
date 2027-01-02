@@ -5,7 +5,7 @@
 # database.
 #
 # Same environment variables as compare-java.sh, and E2E_SUBNET (e.g. 10.231.79): the first three
-# numbers of the stack's network, where the default one is taken. Its own compose project.
+# numbers of the stack's network, where the default one is taken. Its own compose project, E2E_PROJECT.
 # PART="writes 1/3" compares a third of the writes only, PART=other all but the writes.
 # KEEP_STACK=1 leaves everything running, and prints how to compare again and how to clean up.
 set -euo pipefail
@@ -14,7 +14,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 core="${DHIS2_CORE_DIR:-$repo/../dhis2-core}/dhis-2"
 e2e="$core/dhis-test-e2e"
 image=${GATEWAY_IMAGE:-dhis2-rust/gateway:local}
-project=dhis2rs-writes
+project=${E2E_PROJECT:-dhis2rs-writes}
 gw=$project-gateway
 logs="$repo/target/e2e"
 mkdir -p "$logs"
@@ -99,4 +99,14 @@ if [[ "${PART:-}" != writes* ]]; then
   python3 "$repo/ci/e2e/compare-http.py" "$java" "$gateway" | tee "$logs/compare-http.log"
   python3 "$repo/ci/e2e/compare-tracker.py" "$java" "$gateway" "$gw" | tee "$logs/compare-tracker.log"
   python3 "$repo/ci/e2e/compare-analytics.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-analytics.log"
+  if [[ -z "${KEEP_STACK:-}" ]]; then
+    docker stop "$gw" > /dev/null  # it then logs who answered what
+    summary=$(docker logs "$gw" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | sed -n 's/.*route summary route=//p')
+    status=0
+    while read -r route; do
+      grep -F "GET $route rust=" <<< "$summary" | grep -qvF ' rust=0 ' \
+        || { echo "Rust answered nothing on $route" >&2; status=1; }
+    done < "$repo/ci/e2e/routes-of-other.txt"
+    exit "$status"
+  fi
 fi

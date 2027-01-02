@@ -1,0 +1,13 @@
+/api/analytics
+/api/dataStore
+/api/dataStore/{namespace}
+/api/dataStore/{namespace}/{key}
+/api/loginConfig
+/api/systemSettings
+/api/systemSettings/{key}
+/api/tracker/events/{uid}
+/api/userDataStore
+/api/userDataStore/{namespace}
+/api/userDataStore/{namespace}/{key}
+/api/userSettings
+/api/userSettings/{key}

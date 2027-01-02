@@ -78,6 +78,13 @@ try:
         if not same(case, a, b):
             bad += 1
             print("FAIL", *case, "\n    java   ", ascii(a)[:700], "\n    gateway", ascii(b)[:700])
+            try:  # where a long object differs
+                x, y = json.loads(a[3]), json.loads(b[3])
+                for k in sorted(x.keys() | y.keys()):
+                    if sorted(json.dumps(x.get(k))) != sorted(json.dumps(y.get(k))):
+                        print("    ", k, ascii(x.get(k))[:1500], "\n      ", ascii(y.get(k))[:1500])
+            except (ValueError, AttributeError):
+                pass
 finally:
     for path in MADE:
         request(java, "DELETE", path)
