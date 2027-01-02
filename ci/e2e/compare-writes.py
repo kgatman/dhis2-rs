@@ -128,6 +128,8 @@ def row(s, uid):
     (r.get("blockedsearchoperators") or []).sort()  # so is this
     if s["table"] == "usergroup":  # made up
         r["uuid"] = bool(r["uuid"])
+    if s["table"] == "section":  # created anew for each run
+        r["datasetid"] = sql(f"select uid from dataset where datasetid = {r['datasetid']}")
     if r.get("optionsetid"):
         r["optionsetid"] = sql(f"select uid from optionset where optionsetid = {r['optionsetid']}")
     if isinstance(r.get("translations"), list):  # a set
@@ -146,7 +148,7 @@ def row(s, uid):
             order += ", optionvalueid"
         r["members"] = json.loads(sql(
             f"select coalesce(json_agg({element} order by {order}), '[]') from {table} where {where}"))
-        if s.get("method") == "DELETE" and s.get("others"):  # created for this scenario, each time anew
+        if s.get("method") == "DELETE" and s.get("others") and s["path"].endswith(uid):  # created for this scenario, each time anew
             other = s["others"][0]["table"]
             r["members"] = [sql(f"select uid from {other} where {other}id = {m}") for m in r["members"]]
         if index:
@@ -405,13 +407,15 @@ def run(s, send, by_java=True):
     if s["type"] in KEPT:
         time.sleep(0.7)  # for the audits, of which none is known to be the last
         delete_kept(s, target)
+    cleaned = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
     if s["type"] == "dataSets" and (out["row"] or {}).get("dataentryform"):
         # which Java would delete as well
         detached = request(java, "PATCH", f"/api/dataSets/{target}", [{"op": "remove", "path": "/dataEntryForm"}],
                            "admin", {"Content-Type": "application/json-patch+json"})
         assert detached[0] == 200, (s["name"], "form detached", detached)
     cleanup, _, answer = request(java, "DELETE", f"/api/{s['type']}/{target}")
-    # Java deletes a data set whose elements have category combos, but cannot audit it
+    # Java deletes a data set, but cannot audit it if any set has one of its elements with a category
+    # combo: that depends on the scenarios at the same time
     unaudited = s["type"] == "dataSets" and "CategoryCombo" in answer and "no Session" in answer
     assert cleanup in (200, 404) or unaudited, (s["name"], "deleted afterwards", cleanup, answer[:300])
     deleted = cleanup == 200
@@ -420,6 +424,9 @@ def run(s, send, by_java=True):
         if status == 404 or status == 500 and not deleted:  # Java fails to audit a deletion
             last = None
         out["audits"] = audits(s, target, started, last)
+        if s["type"] == "dataSets":
+            for entries, time_of in ((out["audits"]["rows"], "createdat"), (out["audits"]["lines"], "createdAt")):
+                entries[:] = [e for e in entries if e[time_of] < cleaned]
         if made_up:
             for entry in out["audits"]["rows"] + out["audits"]["lines"]:
                 for made in ("legends", "analyticsPeriodBoundaries"):

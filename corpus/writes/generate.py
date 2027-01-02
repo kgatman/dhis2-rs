@@ -677,6 +677,33 @@ class Type:
             more(f"items: add to {name}", "POST", None, {name: refs(a)}, sub=f"/{name}/{b}", warm=True)
             more(f"items: take out of {name}", "DELETE", None, {name: refs(a, b)}, sub=f"/{name}/{b}", warm=True)
             more(f"items: replace {name}", "PUT", {"identifiableObjects": refs(b)}, {name: refs(a)}, sub=f"/{name}", warm=True)
+        # its sections lose what it no longer has
+        def with_sections(name, method, body=None, given=None, sections=None, **more):
+            n = self.uid()[-3:]
+            uids = [f"CrpWrSc{i}{n}" for i in "vw"]
+            sections = sections or ({"dataElements": refs(elements[1], elements[0]), "indicators": refs("Crp0Ind0001", "Crp0Ind0000")}, {})
+            more["after"] = [["/api/sections", {"id": u, "name": f"Section {u}", "dataSet": {"id": self.uid()}, "sortOrder": i} | v]
+                             for i, (u, v) in enumerate(zip(uids, sections))]
+            lists = {"members table": ["sectiondataelements", "sectionid", "dataelementid", "sort_order"]}
+            more["others"] = [{"type": "sections", "table": "section", "uid": u} | lists for u in uids]
+            add(name, method, body, given or full_set, **{"audited": "UPDATE"} | more)
+        full_set = few | {"indicators": refs("Crp0Ind0000", "Crp0Ind0001")}
+        with_sections("replace with the same, with sections", "PUT", full_set)
+        with_sections("replace with the same, with sections known to Java", "PUT", full_set, warm=True)
+        with_sections("replace, an element less, with sections", "PUT", full_set | of(1), warm=True)
+        with_sections("replace, an indicator less, with sections", "PUT", full_set | {"indicators": refs("Crp0Ind0001")}, warm=True)
+        with_sections("replace, nothing left, with sections", "PUT", {}, warm=True)
+        with_sections("replace, nothing left, with sections, as another user", "PUT", {}, user="corpussuper")
+        with_sections("replace, other elements, with sections", "PUT", of(2), warm=True)
+        with_sections("replace, a style, with sections", "PUT", full_set | {"style": {"color": "#000"}}, full_set | {"style": {"color": "#fff"}})
+        with_sections("patch something else, with sections", "PATCH", [put("name", f"Patched {self.uid()}")], warm=True)
+        with_sections("patch the elements, with sections", "PATCH", [put(key, of(1)[key])], warm=True)
+        with_sections("set the sharing, with sections", "PUT", {"public": "r-r-----"}, sub="/sharing")
+        with_sections("set the translations, with sections", "PUT", {"translations": TRANSLATIONS}, sub="/translations")
+        with_sections("items: an indicator less, with sections", "DELETE", None, sub="/indicators/Crp0Ind0000", warm=True, audited=None)
+        greyed = {"dataElements": refs(elements[0]), "greyedFields": [{"dataElement": {"id": elements[0]}, "categoryOptionCombo": {"id": "Crp0COCm000"}}]}
+        with_sections("replace, with a greyed field", "PUT", full_set, sections=(greyed, {}))
+        with_sections("replace, without the element of a greyed field", "PUT", of(1), sections=(greyed, {}), warm=True)
         # what stays with Java
         period = {"dataInputPeriods": [{"period": {"id": "202401"}, "openingDate": "2024-01-01T00:00:00.000"}]}
         operand = {"compulsoryDataElementOperands": [{"dataElement": {"id": elements[0]}}]}

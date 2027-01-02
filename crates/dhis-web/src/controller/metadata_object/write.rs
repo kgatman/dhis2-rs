@@ -297,6 +297,7 @@ const DATA_ELEMENT_CLASS: &str = "org.hisp.dhis.dataelement.DataElement";
 
 /// Of a data set. It does not extend `BaseIdentifiableObject`.
 const SECTION: &str = "section";
+const SECTION_CLASS: &str = "org.hisp.dhis.dataset.Section";
 const USER: &str = "user";
 const USER_GROUP: &str = "userGroup";
 const ACCESS_CONTROL_PATH: &str = "/api/sharing";
@@ -2631,6 +2632,7 @@ async fn write_items(
         version: None,
         data_elements: Vec::new(),
         loaded_groups: Vec::new(),
+        sections: Vec::new(),
         max_members: None,
         option_combo_limits: None,
         option_combos: Vec::new(),
@@ -2730,6 +2732,7 @@ async fn write(
         version: None,
         data_elements: Vec::new(),
         loaded_groups: Vec::new(),
+        sections: Vec::new(),
         max_members: max_members(state, schema)?,
         option_combo_limits: option_combo_limits(state, schema)?,
         option_combos: Vec::new(),
@@ -2768,6 +2771,7 @@ async fn write(
     let programs = std::mem::take(&mut w.programs);
     let version = w.version;
     let data_elements = std::mem::take(&mut w.data_elements);
+    let sections = std::mem::take(&mut w.sections);
     let (old_legends, new_legends) = (
         std::mem::take(&mut w.old_legends),
         std::mem::take(&mut w.new_legends),
@@ -2884,6 +2888,16 @@ async fn write(
         (invalidation.publish_collection(&schema.klass, TYPE_ATTRIBUTES, &[id])).await;
         for (change, id) in &boundaries {
             (invalidation.publish(*change, TYPE_ATTRIBUTE_CLASS, *id)).await;
+        }
+    }
+    if !sections.is_empty() {
+        for id in &sections {
+            invalidation
+                .publish(Change::Update, SECTION_CLASS, *id)
+                .await;
+        }
+        for list in ["dataElements", "indicators"] {
+            (invalidation.publish_collection(SECTION_CLASS, list, &sections)).await;
         }
     }
     if !data_elements.is_empty() {
@@ -3442,6 +3456,8 @@ struct Writer<'a> {
     version: Option<(i64, bool)>,
     /// The data elements that are or were in a data set: Java caches the sets of each.
     data_elements: Vec<i64>,
+    /// The sections of a data set that have been saved with it.
+    sections: Vec<i64>,
     /// User groups Java has loaded before it changes the object: it audits references to those.
     loaded_groups: Vec<String>,
     max_members: Option<usize>,
@@ -3471,6 +3487,7 @@ impl Writer<'_> {
             version: None,
             data_elements: Vec::new(),
             loaded_groups: Vec::new(),
+            sections: Vec::new(),
             max_members: None,
             option_combo_limits: None,
             option_combos: Vec::new(),
@@ -3495,6 +3512,13 @@ impl Writer<'_> {
 
     /// [`Self::lock`], whoever may read the object.
     async fn lock_unchecked(&mut self, uid: &str) -> Result<Persisted, NotPorted> {
+        let persisted = self.lock_with_any(uid).await?;
+        self.check_only_empty(persisted.id).await?;
+        Ok(persisted)
+    }
+
+    /// Even if it has something Rust does not write, which therefore has to stay as it is.
+    async fn lock_with_any(&mut self, uid: &str) -> Result<Persisted, NotPorted> {
         let optional = |field| match self.target.optional_column(field) {
             Some(column) => format!("e.{column}"),
             None => "null".into(),
@@ -3514,7 +3538,6 @@ impl Writer<'_> {
             .await
             .map_err(db)?;
         let (id, sharing, creator) = row.ok_or(NotPorted("object not found"))?;
-        self.check_only_empty(id).await?;
         let sharing = acl_sharing(sharing.as_deref()).ok_or(NotPorted("sharing"))?;
         Ok(Persisted {
             id,
@@ -4032,7 +4055,7 @@ impl Writer<'_> {
         self.check_version(payload, persisted).await
     }
 
-    /// `VersionedObjectObjectBundleHook`, and what else a data set that is updated needs.
+    /// `VersionedObjectObjectBundleHook`
     async fn check_data_set(
         &mut self,
         payload: &mut Payload,
@@ -4040,18 +4063,6 @@ impl Writer<'_> {
     ) -> Result<(), NotPorted> {
         if self.target.schema.singular != DATA_SET {
             return Ok(());
-        }
-        if let Some(persisted) = persisted {
-            // `DataSetObjectBundleHook` writes each section anew
-            let sections: bool =
-                sqlx::query_scalar("select exists (select from section where datasetid = $1)")
-                    .bind(persisted.id)
-                    .fetch_one(&mut *self.tx)
-                    .await
-                    .map_err(db)?;
-            if sections {
-                return Err(NotPorted("data set with sections"));
-            }
         }
         self.check_version(payload, persisted).await
     }
@@ -4538,6 +4549,9 @@ impl Writer<'_> {
                 .await
                 .map_err(db)?;
             self.programs.push(before);
+        }
+        if schema.singular == DATA_SET && !patch {
+            self.prune_sections(persisted.id, &payload).await?;
         }
         let old_expressions = self.expressions(persisted.id).await?;
         self.store_expressions(&mut payload).await?;
@@ -5440,6 +5454,67 @@ impl Writer<'_> {
             self.boundaries.push((Change::Insert, new.into()));
             self.data_elements.push(data_element);
         }
+        Ok(())
+    }
+
+    /// `DataSetObjectBundleHook`: takes what a data set no longer has out of its sections, and saves
+    /// all of them. Not for a patch, which comes without the sections.
+    async fn prune_sections(&mut self, id: i64, payload: &Payload) -> Result<(), NotPorted> {
+        let sections: Vec<(i64, String)> = sqlx::query_as(
+            "select sectionid, uid from section where datasetid = $1 order by sortorder, sectionid",
+        )
+        .bind(id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        if sections.is_empty() {
+            return Ok(());
+        }
+        let removed: Vec<String> = sqlx::query_scalar(
+            "select i.uid from datasetindicators d join indicator i using (indicatorid) \
+             where d.datasetid = $1 and i.uid <> all($2)",
+        )
+        .bind(id)
+        .bind(&payload.members)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        let schema = registered::by_singular(SECTION).ok_or(NotPorted("not registered"))?;
+        let target = Arc::new(Target::of(schema)?);
+        let elements = &payload.set_elements;
+        let stays = |list: &str, uid: &String| match list {
+            "dataElements" => elements.iter().any(|e| e.data_element == *uid),
+            _ => !removed.contains(uid),
+        };
+        let mut audits = Vec::new();
+        let mut w = self.of(&target);
+        for (section, uid) in &sections {
+            let persisted = w.lock_with_any(uid).await?;
+            let mut state = w.state_with_attributes(&persisted).await?;
+            // not the greyed fields
+            state.only_members = true;
+            let first = target.collection.iter().map(|c| c.field);
+            for (c, field) in target.collections().zip(first.map(Some).chain([None; 2])) {
+                let list = match field {
+                    Some(_) => state.members.get_or_insert_default(),
+                    None => state.more_members.entry(c.field).or_default(),
+                };
+                let before = list.len();
+                list.retain(|uid| stays(c.name, uid));
+                if list.len() < before {
+                    let list = list.clone();
+                    w.set_collection(c, *section, &list).await?;
+                }
+            }
+            if w.audited {
+                let object = state.clone();
+                let mut entry = Entry::new(AuditType::Update, state, &object);
+                entry.of = Some((target.clone(), uid.clone()));
+                audits.push(entry);
+            }
+        }
+        self.audits.append(&mut audits);
+        self.sections = sections.into_iter().map(|(id, _)| id).collect();
         Ok(())
     }
 
