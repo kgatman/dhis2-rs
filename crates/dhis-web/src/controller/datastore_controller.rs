@@ -1,16 +1,22 @@
-//! Ported from `org.hisp.dhis.webapi.controller.UserDatastoreController` (partial).
+//! Ported from `DatastoreController` and `UserDatastoreController` of
+//! `org.hisp.dhis.webapi.controller` (partial): the same endpoints for two stores.
 //!
-//! | Java handler | Mapping | Status |
+//! | Java handler | Mapping below `/api/dataStore` and `/api/userDataStore` | Status |
 //! |---|---|---|
-//! | `getNamespaces` | `GET /api/userDataStore` | ported |
-//! | `getKeysInNamespace`, `getKeysInNamespaceLegacy` | `GET /api/userDataStore/{namespace}[/keys]` | ported |
-//! | `getEntries` | `GET /api/userDataStore/{namespace}?fields=` | ported, see [`super::datastore_query`] |
-//! | `getEntry`, `addEntry`, `putUserValue`, `deleteEntry` | `/api/userDataStore/{namespace}/{key}` | ported |
-//! | `deleteNamespace` | `DELETE /api/userDataStore/{namespace}` | ported |
+//! | `getNamespaces` | `GET` | ported |
+//! | `getKeysInNamespace`, `getKeysInNamespaceLegacy` | `GET /{namespace}[/keys]` | ported |
+//! | `getEntries` | `GET /{namespace}?fields=` | ported, see [`super::datastore_query`] |
+//! | `getEntry`, `addEntry`, `putEntry`, `putUserValue`, `deleteEntry` | `/{namespace}/{key}` | ported |
+//! | `deleteNamespace` | `DELETE /{namespace}` | ported |
+//! | `getEntryMetaData` | `GET /{namespace}/{key}/metaData` | Java |
+//! | `getNamespaceProtection`, `getNamespaceProtections` | `GET /protections` | Java |
 //!
-//! Entries belong to one user; there is neither sharing nor a namespace protection. Nothing is
-//! audited and no deletion recorded. Java's: encrypted values, an entry without a value, and all
-//! that Java refuses, except for what is not there.
+//! The entries of the user data store belong to one user, without sharing. Those of the other one
+//! have sharing, and apps can protect a namespace. Which ones they protect only Java knows, but
+//! neither applies to superusers: those of everyone else are Java's.
+//!
+//! Nothing is audited and no deletion recorded. Java's too: encrypted values, an entry without a
+//! value, and all that Java refuses, except for what is not there.
 //!
 //! Measured against Java at the pinned ref (ci/e2e/compare-datastore.py).
 
@@ -28,7 +34,7 @@ use dhis_core_model::uid::generate_uid;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use http_body_util::BodyExt;
 use serde::de::IgnoredAny;
-use sqlx::PgConnection;
+use sqlx::{AssertSqlSafe, PgConnection};
 
 use super::datastore_query::{DatastoreQuery, Table};
 use super::me_controller::json_only;
@@ -40,43 +46,100 @@ use crate::http::{fallback, json_response};
 use crate::params::Params;
 use crate::{AppState, Authenticated};
 
-const TABLE: Table = Table {
-    key: "userkey",
-    value: "jbvalue",
+/// One of the two stores.
+#[derive(Debug, PartialEq)]
+struct Store {
+    path: &'static str,
+    class: &'static str,
+    table: &'static str,
+    id: &'static str,
+    key: &'static str,
+    /// Each entry is its user's.
+    by_user: bool,
+}
+
+const SHARED: Store = Store {
+    path: "/api/dataStore",
+    class: "org.hisp.dhis.datastore.DatastoreEntry",
+    table: "keyjsonvalue",
+    id: "keyjsonvalueid",
+    key: "namespacekey",
+    by_user: false,
 };
-const PATH: &str = "/api/userDataStore";
-const CLASS: &str = "org.hisp.dhis.userdatastore.UserDatastoreEntry";
+
+const OF_USERS: Store = Store {
+    path: "/api/userDataStore",
+    class: "org.hisp.dhis.userdatastore.UserDatastoreEntry",
+    table: "userkeyjsonvalue",
+    id: "userkeyjsonvalueid",
+    key: "userkey",
+    by_user: true,
+};
+
+impl Store {
+    fn of(path: &str) -> Option<&'static Store> {
+        [&SHARED, &OF_USERS].into_iter().find(|store| {
+            (path.strip_prefix(store.path)).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+        })
+    }
+
+    /// The table and the first condition; `$1` is the owner, null where there is none.
+    fn entries_of_owner(&self) -> String {
+        let owner = match self.by_user {
+            true => "userid = $1",
+            false => "$1::bigint is null",
+        };
+        format!("from {} where {owner}", self.table)
+    }
+
+    fn created(&self, namespace: &str, key: &str) -> String {
+        match self.by_user {
+            true => format!("Key '{key}' in namespace '{namespace}' created."),
+            false => format!("Key created: '{key}'"),
+        }
+    }
+
+    fn deleted(&self, namespace: &str, key: &str) -> String {
+        match self.by_user {
+            true => format!("Key '{key}' deleted from the namespace '{namespace}'."),
+            false => format!("Key '{key}' deleted from namespace '{namespace}'"),
+        }
+    }
+}
 
 pub fn routes() -> Router<Arc<AppState>> {
-    Router::new()
-        .route("/api/userDataStore", get(get_namespaces))
-        .route(
-            "/api/userDataStore/{namespace}",
-            get(get_keys).delete(delete_namespace),
-        )
-        .route(
-            "/api/userDataStore/{namespace}/{key}",
-            get(get_entry)
-                .post(add_entry)
-                .put(put_entry)
-                .delete(delete_entry),
-        )
+    [&SHARED, &OF_USERS]
+        .into_iter()
+        .fold(Router::new(), |router, Store { path, .. }| {
+            router
+                .route(path, get(get_namespaces))
+                .route(
+                    &format!("{path}/{{namespace}}"),
+                    get(get_keys).delete(delete_namespace),
+                )
+                .route(
+                    &format!("{path}/{{namespace}}/{{key}}"),
+                    get(get_entry)
+                        .post(add_entry)
+                        .put(put_entry)
+                        .delete(delete_entry),
+                )
+        })
 }
 
 /// Whether the path is one of this controller, which has to know who the user is.
 pub fn is_path(normalized_path: &str) -> bool {
-    (normalized_path.strip_prefix(PATH))
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    Store::of(normalized_path).is_some()
 }
 
 fn db(e: sqlx::Error) -> NotPorted {
-    tracing::warn!(error = %e, "user data store query failed");
+    tracing::warn!(error = %e, "data store query failed");
     NotPorted("database")
 }
 
 /// What Java refuses because of a value of the client's: it gives the reason.
 fn refused(e: sqlx::Error) -> NotPorted {
-    tracing::debug!(error = %e, "user data store change refused");
+    tracing::debug!(error = %e, "data store change refused");
     NotPorted("database refuses the value")
 }
 
@@ -108,6 +171,7 @@ fn done(status: StatusCode, message: &str) -> Response {
 
 /// What matters of a request besides its path and body.
 struct Asked {
+    store: &'static Store,
     /// Whether JSON may be answered.
     json: bool,
     params: Params,
@@ -117,6 +181,7 @@ struct Asked {
 impl Asked {
     fn of(req: &Request) -> Self {
         Self {
+            store: Store::of(req.uri().path()).unwrap_or(&OF_USERS),
             json: json_only(req),
             params: Params::parse(req.uri().query()),
             headers: req.headers().clone(),
@@ -133,14 +198,21 @@ fn single<'a>(params: &'a Params, name: &str) -> Result<Option<&'a str>, NotPort
     }
 }
 
-/// `getUser`: whose entries, and the id of the one who asks.
+/// Whose entries (`getUser`), if they are anyone's, and the id of the one who asks.
 async fn users(
     connection: &mut PgConnection,
     user: &CurrentUser,
-    params: &Params,
-) -> Result<(i64, i64), NotPorted> {
+    asked: &Asked,
+) -> Result<(Option<i64>, i64), NotPorted> {
     let identity = (user.identity.as_ref()).ok_or(NotPorted("session identity unknown"))?;
-    let other = single(params, "username")?.filter(|name| !name.trim().is_empty());
+    if !asked.store.by_user && user.is_super() != Some(true) {
+        return Err(NotPorted("namespace protection"));
+    }
+    let params = &asked.params;
+    let other = match asked.store.by_user {
+        true => single(params, "username")?.filter(|name| !name.trim().is_empty()),
+        false => None,
+    };
     if other.is_some() && user.is_super() != Some(true) {
         return Err(NotPorted("entries of another user"));
     }
@@ -156,7 +228,7 @@ async fn users(
             .map_err(db)?
             .ok_or(NotPorted("unknown user"))?;
     }
-    Ok((ids[0], ids[1]))
+    Ok((asked.store.by_user.then_some(ids[0]), ids[1]))
 }
 
 /// A list of texts, or `None` for a namespace without entries.
@@ -169,24 +241,28 @@ async fn list(
     if !asked.json {
         return Err(NotPorted("content negotiation"));
     }
-    let params = &asked.params;
     let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
     let mut connection = pool.acquire().await.map_err(db)?;
-    let (owner, _) = users(&mut connection, user, params).await?;
-    let found: Vec<String> = match namespace {
-        None => {
-            sqlx::query_scalar("select distinct namespace from userkeyjsonvalue where userid = $1")
-                .bind(owner)
+    let (owner, _) = users(&mut connection, user, asked).await?;
+    let from = asked.store.entries_of_owner();
+    let sql = match namespace {
+        None => format!("select distinct namespace {from}"),
+        Some(_) => {
+            let updated = match asked.store.by_user {
+                true => None,
+                false => single(&asked.params, "lastUpdated")?,
+            };
+            if updated.is_some_and(|date| !date.is_empty()) {
+                return Err(NotPorted("keys updated since"));
+            }
+            format!("select {} {from} and namespace = $2", asked.store.key)
         }
-        Some(namespace) => sqlx::query_scalar(
-            "select userkey from userkeyjsonvalue where userid = $1 and namespace = $2",
-        )
-        .bind(owner)
-        .bind(namespace),
+    };
+    let mut query = sqlx::query_scalar(AssertSqlSafe(sql)).bind(owner);
+    if let Some(namespace) = namespace {
+        query = query.bind(namespace);
     }
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(db)?;
+    let found: Vec<String> = query.fetch_all(&mut *connection).await.map_err(db)?;
     Ok(no_store(match namespace {
         Some(namespace) if found.is_empty() => no_namespace(namespace),
         _ => json_response(json::to_string(&found)),
@@ -206,9 +282,13 @@ async fn entries(
     let query = DatastoreQuery::parse(&asked.params)?;
     let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
     let mut connection = pool.acquire().await.map_err(db)?;
-    let (owner, _) = users(&mut connection, user, &asked.params).await?;
-    let from = "from userkeyjsonvalue where userid = $1 and namespace = $2";
-    let json = (query.answer(&mut connection, &TABLE, from, Some(owner), namespace)).await?;
+    let (owner, _) = users(&mut connection, user, asked).await?;
+    let from = format!("{} and namespace = $2", asked.store.entries_of_owner());
+    let table = Table {
+        key: asked.store.key,
+        value: "jbvalue",
+    };
+    let json = (query.answer(&mut connection, &table, &from, owner, namespace)).await?;
     Ok(no_store(json_response(json)))
 }
 
@@ -239,10 +319,13 @@ async fn get_keys(
         return fallback("path variable");
     };
     let asked = Asked::of(&req);
+    if !asked.store.by_user && namespace == "protections" {
+        return fallback("namespace protections");
+    }
     if !asked.params.all("fields").is_empty() {
         return answer(entries(&state, &user, &namespace, &asked).await);
     }
-    answer(list(&state, &user, Some(&namespace), &Asked::of(&req)).await)
+    answer(list(&state, &user, Some(&namespace), &asked).await)
 }
 
 async fn get_entry(
@@ -270,20 +353,25 @@ async fn entry(
     if !asked.json {
         return Err(NotPorted("content negotiation"));
     }
-    let params = &asked.params;
     let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
     let mut connection = pool.acquire().await.map_err(db)?;
-    let (owner, _) = users(&mut connection, user, params).await?;
-    let row: Option<(Option<String>, Option<bool>)> = sqlx::query_as(
-        "select jbvalue::text, encrypted from userkeyjsonvalue \
-         where userid = $1 and namespace = $2 and userkey = $3",
-    )
-    .bind(owner)
-    .bind(namespace)
-    .bind(key)
-    .fetch_optional(&mut *connection)
-    .await
-    .map_err(db)?;
+    let (owner, _) = users(&mut connection, user, asked).await?;
+    let sql = format!(
+        "select jbvalue::text, {} {} and namespace = $2 and {} = $3",
+        match asked.store.by_user {
+            true => "encrypted",
+            false => "coalesce(encrypted, false)",
+        },
+        asked.store.entries_of_owner(),
+        asked.store.key
+    );
+    let row: Option<(Option<String>, Option<bool>)> = sqlx::query_as(AssertSqlSafe(sql))
+        .bind(owner)
+        .bind(namespace)
+        .bind(key)
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(db)?;
     match row {
         None => Ok(no_entry(namespace, key)),
         Some((Some(value), Some(false))) => Ok(json_response(value)),
@@ -421,27 +509,25 @@ fn jsonb_path(path: &str) -> String {
 fn update_sql(value: bool, path: bool, roll: bool) -> &'static str {
     match (value, path, roll) {
         (false, ..) => {
-            "update userkeyjsonvalue set jbvalue = jsonb_set(jbvalue, cast($3 as text[]), \
-             'null', false) where userkeyjsonvalueid = $1"
+            "update {table} set jbvalue = jsonb_set(jbvalue, cast($3 as text[]), \
+             'null', false) where {id} = $1"
         }
-        (true, false, false) => {
-            "update userkeyjsonvalue set jbvalue = cast($2 as jsonb) where userkeyjsonvalueid = $1"
-        }
+        (true, false, false) => "update {table} set jbvalue = cast($2 as jsonb) where {id} = $1",
         (true, true, false) => {
-            "update userkeyjsonvalue set jbvalue = jsonb_set(jbvalue, cast($3 as text[]), \
-             cast($2 as jsonb), false) where userkeyjsonvalueid = $1"
+            "update {table} set jbvalue = jsonb_set(jbvalue, cast($3 as text[]), \
+             cast($2 as jsonb), false) where {id} = $1"
         }
         (true, false, true) => {
-            "update userkeyjsonvalue set jbvalue = case jsonb_typeof(jbvalue) \
+            "update {table} set jbvalue = case jsonb_typeof(jbvalue) \
                when 'null' then to_jsonb(array[cast($2 as jsonb)]) \
                when 'array' then case when $4::int < 0 or jsonb_array_length(jbvalue) >= $4::int \
                  then (jbvalue - 0) || to_jsonb(array[cast($2 as jsonb)]) \
                  else jbvalue || to_jsonb(array[cast($2 as jsonb)]) end \
                else cast($2 as jsonb) end \
-             where userkeyjsonvalueid = $1"
+             where {id} = $1"
         }
         (true, true, true) => {
-            "update userkeyjsonvalue set jbvalue = \
+            "update {table} set jbvalue = \
              case jsonb_typeof(jsonb_extract_path(jbvalue, variadic cast($3 as text[]))) \
                when 'array' then jsonb_set(jbvalue, cast($3 as text[]), \
                  case when $4::int < 0 or jsonb_array_length(jsonb_extract_path(jbvalue, variadic cast($3 as text[]))) >= $4::int \
@@ -453,7 +539,7 @@ fn update_sql(value: bool, path: bool, roll: bool) -> &'static str {
                when 'object' then jsonb_set(jbvalue, cast($3 as text[]), cast($2 as jsonb)) \
                when 'boolean' then jsonb_set(jbvalue, cast($3 as text[]), cast($2 as jsonb)) \
                else jsonb_set(jbvalue, cast($3 as text[]), to_jsonb(array[cast($2 as jsonb)])) end \
-             where userkeyjsonvalueid = $1"
+             where {id} = $1"
         }
     }
 }
@@ -484,26 +570,30 @@ async fn write(
     }
     let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
     let mut tx = pool.begin().await.map_err(db)?;
-    let (owner, by) = users(&mut tx, user, params).await?;
-    let found: Vec<i64> = sqlx::query_scalar(
-        "select userkeyjsonvalueid from userkeyjsonvalue where userid = $1 and namespace = $2 \
-         and ($3::text is null or userkey = $3) order by userkeyjsonvalueid for update",
-    )
-    .bind(owner)
-    .bind(namespace)
-    .bind(key)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(db)?;
+    let (owner, by) = users(&mut tx, user, asked).await?;
+    let store = asked.store;
+    let sql = format!(
+        "select {id} {} and namespace = $2 and ($3::text is null or {} = $3) order by {id} for update",
+        store.entries_of_owner(),
+        store.key,
+        id = store.id
+    );
+    let found: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(sql))
+        .bind(owner)
+        .bind(namespace)
+        .bind(key)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
 
     let (announce, ids, response) = match (change, key) {
         (Write::Delete, None) if found.is_empty() => return Ok(no_namespace(namespace)),
         (Write::Delete, Some(key)) if found.is_empty() => return Ok(no_entry(namespace, key)),
         (Write::Delete, key) => {
-            delete(&mut tx, &found).await?;
+            delete(&mut tx, store, &found).await?;
             let message = match key {
                 None => format!("Namespace deleted: '{namespace}'"),
-                Some(key) => format!("Key '{key}' deleted from the namespace '{namespace}'."),
+                Some(key) => store.deleted(namespace, key),
             };
             (Change::Delete, found, done(StatusCode::OK, &message))
         }
@@ -516,9 +606,12 @@ async fn write(
             };
             let path = single(params, "path")?.filter(|path| !path.is_empty());
             if value.is_none() && path.is_none() {
-                delete(&mut tx, &found).await?;
+                delete(&mut tx, store, &found).await?;
             } else {
-                sqlx::query(update_sql(value.is_some(), path.is_some(), roll.is_some()))
+                let sql = update_sql(value.is_some(), path.is_some(), roll.is_some())
+                    .replace("{table}", store.table)
+                    .replace("{id}", store.id);
+                sqlx::query(AssertSqlSafe(sql))
                     .bind(found[0])
                     .bind(value)
                     .bind(path.map(jsonb_path))
@@ -536,8 +629,17 @@ async fn write(
                 Write::Put(value) => value,
                 Write::Delete => None,
             };
-            let id = insert(&mut tx, owner, by, namespace, key, value).await?;
-            let message = format!("Key '{key}' in namespace '{namespace}' created.");
+            let id = insert(
+                &mut tx,
+                store,
+                owner,
+                by,
+                &user_uid(user)?,
+                [namespace, key],
+                value,
+            )
+            .await?;
+            let message = store.created(namespace, key);
             (
                 Change::Insert,
                 vec![id],
@@ -547,13 +649,14 @@ async fn write(
     };
     tx.commit().await.map_err(db)?;
     for id in ids {
-        invalidation.publish(announce, CLASS, id).await;
+        invalidation.publish(announce, store.class, id).await;
     }
     Ok(response)
 }
 
-async fn delete(tx: &mut PgConnection, ids: &[i64]) -> Result<(), NotPorted> {
-    sqlx::query("delete from userkeyjsonvalue where userkeyjsonvalueid = any($1)")
+async fn delete(tx: &mut PgConnection, store: &Store, ids: &[i64]) -> Result<(), NotPorted> {
+    let sql = format!("delete from {} where {} = any($1)", store.table, store.id);
+    sqlx::query(AssertSqlSafe(sql))
         .bind(ids)
         .execute(tx)
         .await
@@ -561,30 +664,51 @@ async fn delete(tx: &mut PgConnection, ids: &[i64]) -> Result<(), NotPorted> {
     Ok(())
 }
 
+fn user_uid(user: &CurrentUser) -> Result<String, NotPorted> {
+    let identity = (user.identity.as_ref()).ok_or(NotPorted("session identity unknown"))?;
+    Ok(identity.uid.to_string())
+}
+
 async fn insert(
     tx: &mut PgConnection,
-    owner: i64,
+    store: &Store,
+    owner: Option<i64>,
     by: i64,
-    namespace: &str,
-    key: &str,
+    by_uid: &str,
+    [namespace, key]: [&str; 2],
     value: Option<String>,
 ) -> Result<i64, NotPorted> {
-    sqlx::query_scalar(
-        "insert into userkeyjsonvalue (userkeyjsonvalueid, uid, created, lastupdated, \
-         lastupdatedby, userid, namespace, userkey, encrypted, jbvalue) values \
-         (nextval('hibernate_sequence'), $1, $2::timestamp, $2::timestamp, $3, $4, $5, $6, false, \
-         cast($7 as jsonb)) returning userkeyjsonvalueid",
-    )
-    .bind(generate_uid())
-    .bind(time::format_iso_millis(time::now_millis()))
-    .bind(by)
-    .bind(owner)
-    .bind(namespace)
-    .bind(key)
-    .bind(value)
-    .fetch_one(tx)
-    .await
-    .map_err(refused)
+    let (sharing_column, sharing) = match store.by_user {
+        true => ("", None),
+        // `HibernateIdentifiableObjectStore#save`, for a user who may share with everyone
+        false => (
+            ", sharing",
+            Some(serde_json::json!({
+                "owner": by_uid, "public": "rw------", "users": {}, "userGroups": {}
+            })),
+        ),
+    };
+    let sql = format!(
+        "insert into {} ({id}, uid, created, lastupdated, lastupdatedby, userid, namespace, {}, \
+         encrypted, jbvalue{sharing_column}) values (nextval('hibernate_sequence'), $1, \
+         $2::timestamp, $2::timestamp, $3, $4, $5, $6, false, cast($7 as jsonb){}) returning {id}",
+        store.table,
+        store.key,
+        if sharing.is_some() { ", $8::jsonb" } else { "" },
+        id = store.id
+    );
+    let mut query = sqlx::query_scalar(AssertSqlSafe(sql))
+        .bind(generate_uid())
+        .bind(time::format_iso_millis(time::now_millis()))
+        .bind(by)
+        .bind(owner.unwrap_or(by))
+        .bind(namespace)
+        .bind(key)
+        .bind(value);
+    if let Some(sharing) = sharing {
+        query = query.bind(sharing.to_string());
+    }
+    query.fetch_one(tx).await.map_err(refused)
 }
 
 #[cfg(test)]
@@ -602,6 +726,6 @@ mod tests {
     #[test]
     fn which_paths() {
         assert!(is_path("/api/userDataStore") && is_path("/api/userDataStore/a/b"));
-        assert!(!is_path("/api/userDataStores") && !is_path("/api/dataStore"));
+        assert!(!is_path("/api/userDataStores") && !is_path("/api/dataStores"));
     }
 }

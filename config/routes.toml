@@ -2969,3 +2969,24 @@ methods = ["GET", "HEAD", "POST", "PUT", "DELETE"]
 path = "/api/userDataStore/{namespace}/{key}"
 backend = "rust"
 note = "UserDatastoreController#getKeysInNamespace, #getEntry, #addEntry, #putUserValue, #deleteEntry"
+
+# --- Data store ------------------------------------------------------------------------------
+# ci/e2e/compare-datastore.py. Superusers' requests only, as Java alone knows the protected
+# namespaces; `metaData` and `/protections` are Java's.
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/dataStore"
+backend = "rust"
+note = "DatastoreController#getNamespaces"
+
+[[route]]
+methods = ["GET", "HEAD", "DELETE"]
+path = "/api/dataStore/{namespace}"
+backend = "rust"
+note = "DatastoreController#getKeysInNamespaceLegacy, #getEntries, #deleteNamespace"
+
+[[route]]
+methods = ["GET", "HEAD", "POST", "PUT", "DELETE"]
+path = "/api/dataStore/{namespace}/{key}"
+backend = "rust"
+note = "DatastoreController#getKeysInNamespace, #getEntry, #addEntry, #putEntry, #deleteEntry"
