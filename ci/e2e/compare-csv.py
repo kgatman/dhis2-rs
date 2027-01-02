@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compares lists, objects and single properties as CSV and single properties as JSON, through the
-gateway and with Java, for every metadata type whose lists are in Rust. Only reads.
+gateway and with Java, for every metadata type whose lists are in Rust; and subscribing to objects
+of the types where that is refused. Nothing is changed.
 
     compare-csv.py <java url> <gateway url> <gateway container>
 
@@ -16,7 +17,7 @@ USERS = {"admin": "district", "corpuseditor": "Corpus123!"}
 sessions, local = {}, threading.local()
 
 
-def request(base, path, user="admin", accept=None):
+def request(base, path, user="admin", accept=None, method="GET"):
     c = getattr(local, base.netloc, None)
     if c is None:
         c = http.client.HTTPConnection(base.hostname, base.port, timeout=60)
@@ -24,7 +25,7 @@ def request(base, path, user="admin", accept=None):
     h = {"Cookie": sessions[user]} if user in sessions else {"Authorization": "Basic " + base64.b64encode(f"{user}:{USERS[user]}".encode()).decode()}
     if accept:
         h["Accept"] = accept
-    c.request("GET", quote(path, safe="/?&=*:,[]()!~;%"), None, h)
+    c.request(method, quote(path, safe="/?&=*:,[]()!~;%"), None, h)
     r = c.getresponse()
     text = r.read().decode().replace(base.netloc, "<host>")
     for k, v in r.getheaders():
@@ -102,20 +103,23 @@ def cases_of(kind):
 
 
 def compare(case):
-    user, path, accept = case
-    a = request(java, path, user, accept)
-    b = request(gateway, path, user, accept)
+    user, path, accept, *method = case
+    a = request(java, path, user, accept, *method)
+    b = request(gateway, path, user, accept, *method)
     return case, a, b, same(path, a, b)
 
 
 began = time.time()
 with ThreadPoolExecutor(6) as pool:
     cases = [c for cs in pool.map(cases_of, TYPES) for c in cs]
+    paths = re.findall(r'path = "(/api/\S+/subscriber)"\nbackend = "rust"', routes)
+    assert len(paths) >= 76
+    cases += [(user, path.replace("{uid}", uid), None, method) for path in paths for uid in ("abcdefghij1", "nope") for user in USERS for method in ("POST", "DELETE")]
     results = list(pool.map(compare, cases))
 # some objects are printed with their identity, which differs each time
 failed = [r for r in results if not r[3] and not ("@" in r[1][2] and re.sub(r"@[0-9a-f]+", "@", r[1][2]) == re.sub(r"@[0-9a-f]+", "@", r[2][2]))]
-for (user, path, accept), a, b, _ in failed:
-    print("FAIL", user, path, accept or "")
+for (user, path, *more), a, b, _ in failed:
+    print("FAIL", user, path, *(m for m in more if m))
     print("    java   ", a[0], a[1], ascii(a[2])[:400])
     print("    gateway", b[0], b[1], ascii(b[2])[:400])
 time.sleep(1)

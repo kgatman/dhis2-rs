@@ -9,6 +9,7 @@ pub mod metadata_controller;
 pub mod metadata_object;
 pub mod schema_controller;
 pub mod settings_controller;
+pub mod subscriber_controller;
 pub mod system_controller;
 pub mod system_info;
 pub mod tracker;

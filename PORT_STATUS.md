@@ -23,7 +23,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2007 | 0 | 1096 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 1855 | 0 | 1248 |
 | — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -378,7 +378,10 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   attributes as columns of a list, every error (a page of HTML for a `.csv` path), several types in
   `Accept` with CSV among them, and presets for the `items` of a dimension, which Rust left empty
   before.
-- `ci/e2e/compare-csv.py`: 11,098 of 11,098 equal, 9,136 answered by Rust, in 18 seconds.
+- `ci/e2e/compare-csv.py`: 11,706 of 11,706 equal, 9,440 answered by Rust, in about 20 seconds.
+
+- Subscribing (`POST` and `DELETE /{type}/{uid}/subscriber`) is refused for all but five types, and
+  Rust says so for the 76 others that need no authority. Compared as two users in `compare-csv.py`.
 
 ## Gist extras (session 3)
 
