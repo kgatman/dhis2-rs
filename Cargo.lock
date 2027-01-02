@@ -525,6 +525,12 @@ dependencies = [
 [[package]]
 name = "dhis-aggregate"
 version = "0.1.0"
+dependencies = [
+ "dhis-core-model",
+ "jiff",
+ "sqlx",
+ "tracing",
+]
 
 [[package]]
 name = "dhis-analytics"
@@ -657,6 +663,7 @@ dependencies = [
  "axum",
  "bytes",
  "dhis-acl",
+ "dhis-aggregate",
  "dhis-analytics",
  "dhis-auth",
  "dhis-config",

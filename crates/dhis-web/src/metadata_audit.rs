@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use dhis_aggregate::data_entry::Value;
 use dhis_config::{ConfigurationKey as K, DhisConfigurationProvider};
 use dhis_core_model::java::{json, time};
 use sqlx::PgConnection;
@@ -42,14 +43,20 @@ impl Sinks {
         config: &DhisConfigurationProvider,
         audit_type: AuditType,
     ) -> Result<Option<Self>, &'static str> {
+        Self::in_matrix(config, K::AUDIT_METADATA_MATRIX, audit_type)
+    }
+
+    fn in_matrix(
+        config: &DhisConfigurationProvider,
+        matrix: K,
+        audit_type: AuditType,
+    ) -> Result<Option<Self>, &'static str> {
         if !config.is_enabled(K::AUDIT_ENABLED) {
             return Ok(None);
         }
         // AuditMatrixConfigurer: these three are the default. Java does not start with others
         // than `AuditType`s here.
-        let matrix = config
-            .get_property(K::AUDIT_METADATA_MATRIX)
-            .unwrap_or_default();
+        let matrix = config.get_property(matrix).unwrap_or_default();
         if !matrix.is_empty() && !matrix.split(';').any(|t| t.trim() == audit_type.name()) {
             return Ok(None);
         }
@@ -170,19 +177,109 @@ impl Audit<'_> {
     /// undo the write: what goes wrong is only reported.
     pub fn log(&self, sinks: &Sinks) {
         let Some(file) = &sinks.log else { return };
-        let line = self.line(&time::local_date_time_now(), time::now_millis());
-        if let Err(error) = append(file, &line) {
-            tracing::error!(file = %file.display(), %error, audit = line.trim_end(), "audit not logged");
-        }
+        write_line(
+            file,
+            &self.line(&time::local_date_time_now(), time::now_millis()),
+        );
     }
 
     /// `PATTERN_LAYOUT` of `Log4JLogConfigInitializer`: `* %-5p %d{ISO8601} %m (%F [%t])%n`.
     fn line(&self, created_at: &str, now: i64) -> String {
-        format!(
-            "* INFO  {} {} (AbstractAuditConsumer.java [dhis2-rust])\n",
-            time::format_iso_millis(now).replace('.', ","),
-            self.to_json(created_at)
+        line(&self.to_json(created_at), now)
+    }
+}
+
+fn line(json: &str, now: i64) -> String {
+    format!(
+        "* INFO  {} {json} (AbstractAuditConsumer.java [dhis2-rust])\n",
+        time::format_iso_millis(now).replace('.', ",")
+    )
+}
+
+fn write_line(file: &Path, line: &str) {
+    if let Err(error) = append(file, line) {
+        tracing::error!(file = %file.display(), %error, audit = line.trim_end(), "audit not logged");
+    }
+}
+
+/// `DataEntryAuditService`: one audit for each data value written.
+#[derive(Debug)]
+pub struct AggregateAudits(Option<Sinks>);
+
+impl AggregateAudits {
+    /// As for metadata: an error says why only Java can.
+    pub fn configured(config: &DhisConfigurationProvider) -> Result<Self, &'static str> {
+        Sinks::in_matrix(config, K::AUDIT_AGGREGATE_MATRIX, AuditType::Update).map(Self)
+    }
+
+    fn attributes(value: &Value) -> String {
+        let text = |text: &str| Some(json::string_literal(text));
+        let members = [
+            ("dataElement", text(&value.data_element)),
+            ("period", text(&value.period.iso)),
+            ("source", text(&value.org_unit)),
+            ("categoryOptionCombo", text(&value.category_option_combo)),
+            ("attributeOptionCombo", text(&value.attribute_option_combo)),
+            ("followup", value.follow_up.map(|b| b.to_string())),
+            ("deleted", value.deleted.map(|b| b.to_string())),
+            // Java reads the audit it has sent to itself, where an empty text is none
+            (
+                "value",
+                (value.value.as_deref())
+                    .filter(|v| !v.is_empty())
+                    .and_then(text),
+            ),
+        ];
+        let members = members.into_iter();
+        object(
+            &members
+                .filter_map(|(name, value)| Some((name.to_string(), value?)))
+                .collect(),
         )
+    }
+
+    pub async fn insert(
+        &self,
+        created_by: &str,
+        values: &[Value],
+        tx: &mut PgConnection,
+    ) -> Result<(), sqlx::Error> {
+        if !self.0.as_ref().is_some_and(|sinks| sinks.database) {
+            return Ok(());
+        }
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gzip.write_all(b"{}").map_err(sqlx::Error::Io)?;
+        sqlx::query(
+            "insert into audit (audittype, auditscope, createdat, createdby, attributes, data) \
+             select 'UPDATE', 'AGGREGATE', $1::timestamp, $2, a::jsonb, $3 from unnest($4::text[]) a",
+        )
+        .bind(time::local_date_time_now())
+        .bind(created_by)
+        .bind(gzip.finish().map_err(sqlx::Error::Io)?)
+        .bind(values.iter().map(Self::attributes).collect::<Vec<_>>())
+        .execute(tx)
+        .await?;
+        Ok(())
+    }
+
+    /// As `Audit::log`.
+    pub fn log(&self, created_by: &str, values: &[Value]) {
+        let Some(file) = self.0.as_ref().and_then(|sinks| sinks.log.as_ref()) else {
+            return;
+        };
+        let (created_at, now) = (time::local_date_time_now(), time::now_millis());
+        let lines: String = values
+            .iter()
+            .map(|value| {
+                let json = format!(
+                    r#"{{"auditType":"UPDATE","auditScope":"AGGREGATE","createdAt":"{created_at}","createdBy":{},"attributes":{},"data":{{}}}}"#,
+                    json::string_literal(created_by),
+                    Self::attributes(value)
+                );
+                line(&json, now)
+            })
+            .collect();
+        write_line(file, &lines);
     }
 }
 

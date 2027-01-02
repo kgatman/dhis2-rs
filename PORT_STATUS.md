@@ -23,7 +23,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 1672 | 0 | 1431 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 1660 | 0 | 1443 |
 | — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -740,6 +740,16 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Java's: encrypted values, an entry without a value, and what Java refuses,
   except a namespace or key that is not there.
 
+## Data values
+
+- `/api/dataValues` (`data_value_controller.rs`, `dhis-aggregate`): `GET`, `POST` with parameters, a form or
+  JSON, `DELETE`, and the follow-ups. Rust makes all of Java's checks of access, keys, time and values,
+  and takes only what passes them (ADR 0011); what does not, Java refuses. The history in `datavalueaudit` is written by a trigger of the database.
+- Java's: files, two-week periods and those that begin in November, other calendars than ISO, a value that is
+  not there or has only a comment, and values that are times, addresses or coordinates.
+- As in Java, an empty `value` parameter deletes the value, but an empty `value` in JSON leaves it as it was.
+- `ci/e2e/compare-datavalues.py`: some 370 cases: answer, values, history, periods, audits, and what Java then returns.
+
 ## Creating, replacing and deleting metadata
 
 - `POST`, `PUT`, `PATCH` (members of the object itself) and `DELETE` of one object, `PUT` of its
@@ -748,7 +758,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
   indicators, data elements, validation rules, predictors, program indicators, options, category
   options and organisation units, and the group sets of indicators, data elements, options, category
   options and organisation units; also indicators, category options, data elements, options, option sets, categories, category combos, legend sets, data entry
-  forms, organisation unit levels, user roles (Java's: other authorities for a role that somebody has, whose sessions Java ends, and the deletion of a role in use), dashboards (Java's: each `PATCH`, which it answers with an error), external map layers, SQL views, reports, event filters, tracked entity filters and program stage working lists (Java's: criteria that Java would refuse, `null` for a list in them, and the old `eventFilters` of a tracked entity filter), expression dimension items (arithmetic on numbers, data elements and operands; other expressions are Java's), program indicators, programs with their attributes, organisation units and user roles (Java's: category mappings, and stages, sections and notification templates that change; the stage of an event program gets its sharing, as in Java), program stages with their data elements (Java's: sections and notification templates that change, the next schedule date, numbers in a render type), data sets with their elements (Java's: input periods and compulsory operands; a `PATCH` leaves the sections as they are, as in Java), program rules, their variables and actions (those with a notification template are Java's), documents (links; files are Java's), data approval workflows, sections of data sets, programs and program stages, tracked entity types and attributes, relationship types, notification templates of validation rules and data sets, user groups (who is in them is Java's), organisation units (moves, geometry and images are Java's), validation rules and predictors. Rust takes only what will
+  forms, organisation unit levels, user roles (Java's: other authorities for a role that somebody has, whose sessions Java ends, and the deletion of a role in use), dashboards (Java's: each `PATCH`, which it answers with an error), external map layers, SQL views, reports, event filters, tracked entity filters and program stage working lists (Java's: criteria that Java would refuse, `null` for a list in them, and the old `eventFilters` of a tracked entity filter), expression dimension items (arithmetic on numbers, data elements and operands; other expressions are Java's), program indicators, programs with their attributes, organisation units and user roles (Java's: category mappings, and stages, sections and notification templates that change; the stage of an event program gets its sharing, as in Java), program stages with their data elements (Java's: sections and notification templates that change, the next schedule date, numbers in a render type), data sets with their elements (Java's: input periods and compulsory operands; a `PATCH` leaves the sections as they are, as in Java), program rules, their variables and actions (those with a notification template are Java's), documents (links; files are Java's), data approval workflows and levels (Java's: a level that is not the last one, as the others then get new numbers, and the deletion of one in use), sections of data sets, programs and program stages, tracked entity types and attributes, relationship types, notification templates of validation rules and data sets, user groups (who is in them is Java's), organisation units (moves, geometry and images are Java's), validation rules and predictors. Rust takes only what will
   succeed (ADR 0011).
 - One list of references (the members) per type. Java's: unknown, repeated or unreadable references,
   the deletion of an organisation unit group with members, or of a data element group with a member that has an option set (with metadata audits on, an error 500 there after the deletion), or of a group with a member that the user may not update, any deletion of an
@@ -789,7 +799,7 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Attribute values: texts, whole numbers and booleans of attributes that are assigned to the type,
   readable and not unique. Other value types and empty values are Java's.
 - `ci/e2e/compare-datastore.py`: some 190 cases and 4,700 queries for each data store, after the scenarios below.
-- `ci/e2e/compare-writes.sh`: 6174 scenarios (`corpus/writes/`; all but the constants' generated by
+- `ci/e2e/compare-writes.sh`: 6238 scenarios (`corpus/writes/`; all but the constants' generated by
   `generate.py`), each once with Java and once through the gateway: answer, rows, audits, and what
   Java then returns, of the members too.
 - Findings: `PUT` always makes the creator the owner, whatever the payload says; sharing without

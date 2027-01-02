@@ -2744,6 +2744,27 @@ path = "/api/dataStore/{namespace}/{key}"
 backend = "rust"
 note = "DatastoreController#getKeysInNamespace, #getEntry, #addEntry, #putEntry, #deleteEntry"
 
+# --- Data values -----------------------------------------------------------------------------
+# ci/e2e/compare-datavalues.py. Files are Java's.
+
+[[route]]
+methods = ["GET", "HEAD", "POST", "DELETE"]
+path = "/api/dataValues"
+backend = "rust"
+note = "DataValueController#getDataValue, #saveDataValue, #saveDataValueWithBody, #deleteDataValue"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataValues/followup"
+backend = "rust"
+note = "DataValueController#setDataValueFollowUp"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataValues/followups"
+backend = "rust"
+note = "DataValueController#setDataValuesFollowUp"
+
 # --- Settings --------------------------------------------------------------------------------
 # ci/e2e/compare-settings.py. Writes are Java's: it keeps settings in memory and would not notice
 # those of Rust.
@@ -3282,6 +3303,30 @@ methods = ["PUT"]
 path = "/api/programRuleVariables/{uid}/sharing"
 backend = "rust"
 note = "ProgramRuleVariableController#setSharing"
+
+[[route]]
+methods = ["POST"]
+path = "/api/dataApprovalLevels"
+backend = "rust"
+note = "DataApprovalLevelController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/dataApprovalLevels/{uid}"
+backend = "rust"
+note = "DataApprovalLevelController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataApprovalLevels/{uid}/sharing"
+backend = "rust"
+note = "DataApprovalLevelController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/dataApprovalLevels/{uid}/translations"
+backend = "rust"
+note = "DataApprovalLevelController#replaceTranslations"
 
 [[route]]
 methods = ["POST"]

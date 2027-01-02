@@ -66,6 +66,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(controller::metadata_object::sharing::routes())
         .merge(controller::subscriber_controller::routes())
         .merge(controller::datastore_controller::routes())
+        .merge(controller::data_value_controller::routes())
         .merge(controller::settings_controller::routes())
         .merge(controller::tracker::events_export_controller::routes())
         .merge(controller::analytics_controller::routes())
@@ -111,6 +112,7 @@ pub fn needs_identity(normalized_path: &str) -> bool {
         || controller::metadata_object::is_property_path(normalized_path)
         || controller::metadata_object::write::is_write_path(normalized_path)
         || controller::datastore_controller::is_path(normalized_path)
+        || controller::data_value_controller::is_path(normalized_path)
         || controller::settings_controller::is_path(normalized_path)
         || controller::tracker::events_export_controller::is_path(normalized_path)
         || normalized_path == controller::analytics_controller::PATH

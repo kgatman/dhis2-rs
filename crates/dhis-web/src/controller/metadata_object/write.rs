@@ -316,6 +316,7 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(DASHBOARD, &["restrictFilters"], &[])
         .positions_from(0)
         .deleted_with_members(),
+    WriteType::new(APPROVAL_LEVEL, &["level", "orgUnitLevel"], &[]).owner_replaced(),
     WriteType::new(OPTION_SET, &["version"], &["attributeValues"])
         .positions_from(0)
         .never_deleted(),
@@ -380,6 +381,7 @@ const USER: &str = "user";
 const USER_GROUP: &str = "userGroup";
 const USER_ROLE: &str = "userRole";
 const DASHBOARD: &str = "dashboard";
+const APPROVAL_LEVEL: &str = "dataApprovalLevel";
 const DASHBOARD_ITEM_CLASS: &str = "org.hisp.dhis.dashboard.DashboardItem";
 /// Of a dashboard item: what it can show, by class, each with its column.
 const ITEM_OBJECTS: [(&str, &str, &str); 5] = [
@@ -2851,6 +2853,10 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             "user" => {
                 ignored_reference(raw)?;
                 out.names_user = true;
+            }
+            // from the organisation unit level, whenever Java shows it
+            "orgUnitLevelName" if target.schema.singular == APPROVAL_LEVEL => {
+                string(raw)?;
             }
             // whether the user has it among theirs, not the property `favorites`
             "favorite" => {}
@@ -5341,6 +5347,7 @@ impl Writer<'_> {
         self.check_expression_item(&payload).await?;
         self.check_criteria(&payload).await?;
         self.check_role(Some(&payload), None).await?;
+        self.number_approval_level(&mut payload).await?;
         self.check_dashboard(&payload)?;
         if self.target.schema.singular == EXPRESSION_ITEM {
             // `ExpressionDimensionItemController#preCreateEntity`
@@ -6099,6 +6106,58 @@ impl Writer<'_> {
             .map_err(db)?;
         }
         Ok(())
+    }
+
+    /// `DataApprovalLevelService#prepareAddDataApproval`: the place of a new level among the others.
+    /// Only the last one leaves them as they are.
+    async fn number_approval_level(&mut self, payload: &mut Payload) -> Result<(), NotPorted> {
+        if self.target.schema.singular != APPROVAL_LEVEL {
+            return Ok(());
+        }
+        let Some(Stored::Int(unit_level)) = payload.values.get("orgUnitLevel").cloned() else {
+            return Err(NotPorted("payload: organisation unit level"));
+        };
+        let (levels, before): (i64, i64) = sqlx::query_as(
+            "select count(*), count(*) filter (where orgunitlevel < $1) from dataapprovallevel",
+        )
+        .bind(unit_level)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        let last: Option<i32> = sqlx::query_scalar(
+            "select orgunitlevel from dataapprovallevel order by level desc limit 1",
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        if before != levels || last.is_some_and(|last| last >= unit_level) {
+            return Err(NotPorted("approval levels: others get new numbers"));
+        }
+        let level = i32::try_from(levels + 1).map_err(|_| NotPorted("approval levels"))?;
+        payload.values.insert("level", Stored::Int(level));
+        Ok(())
+    }
+
+    /// Java numbers the remaining levels anew, and takes this one out of the workflows.
+    async fn check_level_deletion(&mut self, persisted: &Persisted) -> Result<(), NotPorted> {
+        if self.target.schema.singular != APPROVAL_LEVEL {
+            return Ok(());
+        }
+        let stays: bool = sqlx::query_scalar(
+            "select not exists (select 1 from dataapprovalworkflowlevels \
+             where dataapprovallevelid = $1) \
+             and not exists (select 1 from dataapproval where dataapprovallevelid = $1) \
+             and not exists (select 1 from (select level, row_number() over (order by level) n \
+             from dataapprovallevel where dataapprovallevelid <> $1) l where level <> n)",
+        )
+        .bind(persisted.id)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        match stays {
+            true => Ok(()),
+            false => Err(NotPorted("deletion: approval level in use or not the last")),
+        }
     }
 
     /// Java refuses to delete a role somebody has, and takes it out of the programs.
@@ -7148,6 +7207,7 @@ impl Writer<'_> {
             self.audit(AuditType::Delete, state);
         }
         self.check_role_deletion(persisted).await?;
+        self.check_level_deletion(persisted).await?;
         // the parts go with it
         let parts = match self.target.schema.singular.as_str() {
             TRACKED_ENTITY_TYPE => {
