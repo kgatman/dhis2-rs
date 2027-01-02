@@ -39,7 +39,7 @@ use http::{HeaderMap, HeaderValue, header};
 use super::me_controller::{json_only, settings_json, verbatim_key};
 use super::metadata_object::NotPorted;
 use crate::http::web_message::WebMessage;
-use crate::http::{RequestContext, fallback, json_response};
+use crate::http::{RequestContext, fallback, json_text_response};
 use crate::params::Params;
 use crate::{AppState, Authenticated};
 
@@ -177,7 +177,7 @@ fn value(
         .ok_or(NotPorted("setting value"))
 }
 
-async fn system_settings(state: &AppState) -> Result<Settings, NotPorted> {
+pub(super) async fn system_settings(state: &AppState) -> Result<Settings, NotPorted> {
     let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
     dhis_db::settings::system_settings(pool).await.map_err(db)
 }
@@ -196,7 +196,7 @@ async fn get_system_settings(
         Ok(s) => members(&s, system_definitions(), keys.as_deref(), keys.is_some()),
         Err(e) => Err(e),
     };
-    answer(body.map(|body| cached(json_response(body), NO_STORE)))
+    answer(body.map(|body| cached(json_text_response(body), NO_STORE)))
 }
 
 async fn get_system_setting(
@@ -245,7 +245,7 @@ async fn system_setting(
                 Some(locale) if !locale.is_empty() => locale.to_string(),
                 _ => ui_language(user)?,
             };
-            translation(state, key, &language).await?
+            in_locale(&translations(state).await?, key, &language)?.filter(|t| !t.is_empty())
         }
     };
     let value = match translation {
@@ -256,8 +256,8 @@ async fn system_setting(
         // the handler of translations writes a text, whatever the client prefers; for what cannot
         // be translated it does not say that it is one
         (Some(_), _) if definition.translatable => text_response(value.text()),
-        (Some(_), Wanted::Json) => json_response(value.text()),
-        (None, Wanted::Json) => json_response(format!("{{\"{key}\":{}}}", value.json())),
+        (Some(_), Wanted::Json) => json_text_response(value.text()),
+        (None, Wanted::Json) => json_text_response(format!("{{\"{key}\":{}}}", value.json())),
         (_, Wanted::Text) => text_response(value.text()),
     };
     Ok(cached(response, NO_STORE))
@@ -273,23 +273,29 @@ fn ui_language(user: &CurrentUser) -> Result<String, NotPorted> {
         .ok_or(NotPorted("no user settings snapshot"))
 }
 
-/// `getSystemSettingTranslation`, `None` for an empty one.
-pub(super) async fn translation(
-    state: &AppState,
+/// The translations of each setting: its JSON, and whether it is encrypted.
+pub(super) type Translations = BTreeMap<String, (Option<String>, bool)>;
+
+pub(super) async fn translations(state: &AppState) -> Result<Translations, NotPorted> {
+    let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
+    let rows: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+        "select namespacekey, jbvalue::text, coalesce(encrypted, false) from keyjsonvalue \
+         where namespace = $1",
+    )
+    .bind(TRANSLATIONS)
+    .fetch_all(pool)
+    .await
+    .map_err(db)?;
+    Ok((rows.into_iter()).map(|(k, v, e)| (k, (v, e))).collect())
+}
+
+/// `SystemSettingsTranslationService#getSystemSettingTranslation`
+pub(super) fn in_locale(
+    translations: &Translations,
     key: &str,
     locale: &str,
 ) -> Result<Option<String>, NotPorted> {
-    let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
-    let entry: Option<(Option<String>, bool)> = sqlx::query_as(
-        "select jbvalue::text, coalesce(encrypted, false) from keyjsonvalue \
-         where namespace = $1 and namespacekey = $2",
-    )
-    .bind(TRANSLATIONS)
-    .bind(key)
-    .fetch_optional(pool)
-    .await
-    .map_err(db)?;
-    let text = match entry {
+    let text = match translations.get(key) {
         None => return Ok(None),
         Some((Some(text), false)) => text,
         Some(_) => return Err(NotPorted("translations of a setting")),
@@ -298,9 +304,9 @@ pub(super) async fn translation(
     if !(locale.bytes()).all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
         return Err(NotPorted("locale of a setting"));
     }
-    let translations: BTreeMap<String, String> =
-        serde_json::from_str(&text).map_err(|_| NotPorted("translations of a setting"))?;
-    Ok(translations.get(locale).filter(|t| !t.is_empty()).cloned())
+    let of_key: BTreeMap<String, String> =
+        serde_json::from_str(text).map_err(|_| NotPorted("translations of a setting"))?;
+    Ok(of_key.get(locale).cloned())
 }
 
 /// Where the settings of a request for user settings are.
@@ -408,7 +414,7 @@ async fn get_user_settings(
         Ok(Ok(Source::Session)) => settings_json(&user, keys.as_deref()).map_err(NotPorted),
         Ok(Ok(Source::Stored(s))) => members(&s, user_definitions(), keys.as_deref(), false),
     };
-    answer(body.map(|body| cached(json_response(body), PRIVATE)))
+    answer(body.map(|body| cached(json_text_response(body), PRIVATE)))
 }
 
 async fn get_user_setting(

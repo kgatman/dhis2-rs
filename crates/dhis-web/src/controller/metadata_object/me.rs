@@ -32,8 +32,8 @@ pub(crate) struct MeRequest<'a> {
     pub fields: &'a str,
     /// The translation locale (`keyDbLocale`).
     pub locale: Locale,
-    /// The members of `settings`, values as JSON.
-    pub settings: Vec<(String, String)>,
+    /// `settings` as Java's JSON tree writes it, which Jackson passes on.
+    pub settings: String,
     pub impersonation: Impersonation,
 }
 
@@ -492,15 +492,7 @@ pub(crate) async fn current_user(
                     ],
                 }
             }
-            "settings" => Node::Map(
-                settings
-                    .take()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(k, v)| Ok((k, Node::Scalar(serde_json::from_str(&v)?))))
-                    .collect::<Result<_, serde_json::Error>>()
-                    .map_err(|_| NotPorted("user setting value"))?,
-            ),
+            "settings" => Node::Raw(settings.take().unwrap_or_default()),
             "programs" => {
                 related
                     .data_readable("org.hisp.dhis.program.Program", session_super)

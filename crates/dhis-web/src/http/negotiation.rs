@@ -86,11 +86,12 @@ pub fn choose(
         };
     }
     let accepted = parse_accept(headers)?;
+    // Java picks among all handlers of the path, CSV ones too, in ways of its own.
+    if accepted.iter().any(|a| a.specificity() == 1) {
+        return None;
+    }
     let first = accepted.first()?;
     // Only decide when the most specific accepted type picks a representation unambiguously.
-    if first.specificity() < 2 {
-        return offered.first().copied();
-    }
     offered.iter().copied().find(|r| matches(first, *r))
 }
 
@@ -125,6 +126,8 @@ mod tests {
         );
         // Java answers 406 (Tomcat HTML) for these; we let Java do it.
         assert_eq!(choose(&h(Some("text/csv")), None, BOTH), None);
+        assert_eq!(choose(&h(Some("text/*")), None, BOTH), None);
+        assert_eq!(choose(&h(Some("application/*")), None, BOTH), None);
         assert_eq!(choose(&h(Some("application/xml")), None, BOTH), None);
         let json = RequestContext {
             original_path: "/api/system/uid.json".into(),
