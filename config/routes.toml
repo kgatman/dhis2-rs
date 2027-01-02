@@ -3033,3 +3033,12 @@ methods = ["GET", "HEAD"]
 path = "/api/tracker/events/{uid}"
 backend = "rust"
 note = "EventsExportController#getEventByUid"
+
+# --- Analytics -------------------------------------------------------------------------------
+# ci/e2e/compare-analytics.py. Totals of data elements by period and organisation unit, from the
+# tables Java makes; any other query is Java's.
+[[route]]
+methods = ["GET", "HEAD"]
+path = "/api/analytics"
+backend = "rust"
+note = "AnalyticsController#getJson"
