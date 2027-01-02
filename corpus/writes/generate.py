@@ -87,7 +87,7 @@ class Type:
             if self.name == "documents" and (body or {}).get("attributeValues") == []:
                 del body["attributeValues"]
             body = {"id": uid} | self.base() | (body or {})
-        elif method == "PUT" and not sub:
+        elif method == "PUT" and not sub and not more.get("echo"):
             body = self.base() | (body or {})
         if isinstance(body, dict):
             body = {k: v for k, v in body.items() if v != "-"}
@@ -195,6 +195,10 @@ class Type:
             by="rust" if self.name == "dataElements" else "java")
         add("replace", "PUT", self.others | {"name": f"Other {self.uid()}"} | code(), code(), warm=True)
         add("replace with the same", "PUT")
+        changed = {k: v for k, v in self.others.items() if v is not None}
+        for what, body, more in (("everything Java shows", {}, {}), ("everything Java shows, changed", changed, {"warm": True}),
+                                 ("everything Java shows, as another user", changed, {"user": "corpussuper"})):
+            add("replace with " + what, "PUT", body, code(), echo=True, **more)
         add("replace with the same and translations", "PUT", {"translations": TRANSLATIONS})
         add("replace as another user", "PUT", self.others, user="corpussuper")
         add("replace with an owner", "PUT", self.others | {"sharing": {"public": "r-------", "owner": A}})
@@ -251,6 +255,19 @@ class Type:
             add("patch the periods", "PATCH", [put("relativePeriods", {"thisMonth": True})])
             add("set the sharing, with a visualization", "PUT", {"public": "r-------"}, self.others, sub="/sharing")
             add("set the translations, with a visualization", "PUT", {"translations": TRANSLATIONS}, self.others, sub="/translations")
+        if self.name == "organisationUnits":
+            family = {"warm": True, "sets": ["children"], "by turns": "organisation units",
+                      "inverse": [f"organisationUnits/{u}?fields=id,children[id],leaf" for u in ("Crp0OrgU004", "Crp0OrgU003")]}
+            under = {"parent": {"id": "Crp0OrgU004"}}
+            add("create, the parent's children", "POST", under, **family)
+            add("replace, the parent's children", "PUT", {"description": "new"} | under, under, **family)
+            add("replace, another parent", "PUT", under, by="java", **family)
+            add("patch the parent", "PATCH", [put("parent", under["parent"])], by="java", **family)
+            add("create without a parent", "POST", {"parent": None})
+            add("replace without the parent", "PUT", {"parent": "-"}, by="java")
+            add("create with another path", "POST", {"path": "/x"}, by="java")
+            add("create as Java shows it", "POST", {"path": f"/Crp0OrgU001/Crp0OrgU003/{self.uid()}", "level": 7, "leaf": True, "children": [], "ancestors": [], "dataSets": [], "programs": [],
+                "users": [], "organisationUnitGroups": [], "dimensionItemType": "ORGANISATION_UNIT"})
         if self.name == "programRuleActions":
             of = lambda kind, **v: {"programRuleActionType": kind} | {k: {"id": u} for k, u in v.items()}
             element, attribute = {"dataElement": "Crp0DEl0001"}, {"trackedEntityAttribute": "Crp0TEA0001"}
@@ -314,7 +331,10 @@ class Type:
             for what, v in (("a stage without one", stage | {"programStage": "-"}), ("an attribute without one", attribute | {"trackedEntityAttribute": "-"}),
                             ("no value type", self.others | {"valueType": None})):
                 add(f"create, {what}", "POST", v, by="java")
-            add("create with references it does not need", "POST", attribute | {"dataElement": {"id": "Crp0DEl0000"}}, by="java")
+            needless = attribute | {"dataElement": {"id": "Crp0DEl0000"}}
+            add("create with references it does not need", "POST", needless)
+            add("replace with references it does not need", "PUT", needless, needless)
+            add("create with an unknown reference it does not need", "POST", attribute | {"dataElement": {"id": "Crp0Nosuch1"}}, by="java")
         if self.name == "documents":
             value = lambda v: {"attributeValues": [{"value": v, "attribute": {"id": "Crp0Attr005"}}]}
             add("create with a unique value that exists", "POST", value("2024-01-02"), by="java")
@@ -964,6 +984,13 @@ TYPES = [
          zero=("cacheStrategy", "designContent", "reportParams", "relativePeriods"), never_deleted=True, has=("sharing",),
          invalid=(("type", "NOSUCH"), ("type", "JASPER_JDBC"), ("type", "-"), ("visualization", {"id": "Crp0Nosuch1"}),
                   ("relativePeriods", {"nosuch": True}), ("reportParams", {"parentOrganisationUnit": True}))),
+    Type("organisationUnits", "organisationunit", "CrpWrOrU",
+         {"openingDate": "2020-01-02T00:00:00.000", "parent": {"id": "Crp0OrgU003"}},
+         {"openingDate": "2019-12-31", "closedDate": "2024-02-29T00:00:00.000", "description": "about", "comment": "else", "url": "http://x/y",
+          "contactPerson": "someone", "address": "here", "email": "a.b@example.org", "phoneNumber": "not one"},
+         invalid=(("openingDate", None), ("openingDate", "2020"), ("closedDate", "2019-01-01"), ("parent", {"id": "Crp0Nosuch1"}), ("url", "x/y"),
+                  ("email", "a@b"), ("email", "a@example.nosuch"), ("geometry", {"type": "Point", "coordinates": [1, 2]})),
+         zero=("closedDate", "email"), never_deleted=True, attribute="Crp0Attr085", has=("attributes", "shortName")),
     Type("programRuleActions", "programruleaction", "CrpWrPRA",
          {"programRule": {"id": "Crp0PRul002"}, "programRuleActionType": "SHOWWARNING", "content": "Careful"},
          {"programRuleActionType": "HIDEFIELD", "dataElement": {"id": "Crp0DEl0000"}, "data": "1 + 1", "location": "feedback", "priority": 2,

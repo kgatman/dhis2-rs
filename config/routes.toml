@@ -3992,3 +3992,27 @@ methods = ["PUT"]
 path = "/api/programRuleActions/{uid}/translations"
 backend = "rust"
 note = "ProgramRuleActionController#replaceTranslations"
+
+[[route]]
+methods = ["POST"]
+path = "/api/organisationUnits"
+backend = "rust"
+note = "OrganisationUnitController#postJsonObject"
+
+[[route]]
+methods = ["PUT", "PATCH", "DELETE"]
+path = "/api/organisationUnits/{uid}"
+backend = "rust"
+note = "OrganisationUnitController#putJsonObject, #patchObject, #deleteObject"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/organisationUnits/{uid}/sharing"
+backend = "rust"
+note = "OrganisationUnitController#setSharing"
+
+[[route]]
+methods = ["PUT"]
+path = "/api/organisationUnits/{uid}/translations"
+backend = "rust"
+note = "OrganisationUnitController#replaceTranslations"

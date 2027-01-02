@@ -111,6 +111,10 @@ pub const WRITE_TYPES: &[WriteType] = &[
     WriteType::new(PROGRAM_RULE, &[], &["code", "attributeValues"])
         .references_loaded()
         .never_deleted(),
+    WriteType::new(ORGANISATION_UNIT, &[], &["code", "attributeValues"])
+        .only_empty(&["image"])
+        .references_loaded()
+        .never_deleted(),
     WriteType::new(PROGRAM_RULE_ACTION, &[], &["code", "attributeValues"])
         .text_if_absent(&[(EVALUATION_TIME, "ALWAYS")])
         .references_loaded()
@@ -164,6 +168,11 @@ const PROGRAM_INDICATOR: &str = "programIndicator";
 const BOUNDARIES: &str = "analyticsPeriodBoundaries";
 const BOUNDARY_CLASS: &str = "org.hisp.dhis.program.AnalyticsPeriodBoundary";
 const PROGRAM_CLASS: &str = "org.hisp.dhis.program.Program";
+/// Of an organisation unit: the database computes it, and the level from it, but Java audits both.
+const UNIT_PATH: &str = "path";
+const VERSION_CLASS: &str = "org.hisp.dhis.version.Version";
+const ORGANISATION_UNIT: &str = "organisationUnit";
+const ORGANISATION_UNIT_CLASS: &str = "org.hisp.dhis.organisationunit.OrganisationUnit";
 const PROGRAM_RULE_ACTION: &str = "programRuleAction";
 const PROGRAM_RULE_CLASS: &str = "org.hisp.dhis.programrule.ProgramRule";
 /// Of a program rule action.
@@ -810,6 +819,12 @@ impl Target {
                 continue;
             }
             let field_name = p.field_name.as_deref().unwrap_or(&p.name);
+            // columns the database computes
+            if schema.singular == ORGANISATION_UNIT
+                && ["path", "hierarchyLevel"].contains(&field_name)
+            {
+                continue;
+            }
             if field_name == BOUNDARIES
                 || field_name == LEVELS && schema.singular == VALIDATION_RULE
             {
@@ -851,7 +866,7 @@ impl Target {
                         m.inverse && m.element_class.as_deref() == Some(&schema.klass)
                     };
                     // that of a program is announced, see `Writer::programs`
-                    if klass != PROGRAM_CLASS
+                    if ![PROGRAM_CLASS, ORGANISATION_UNIT_CLASS].contains(&klass)
                         && other.entity.properties.values().any(has_other_side)
                     {
                         return Err(NotPorted("reference with another side"));
@@ -1006,6 +1021,8 @@ struct Payload {
     boundaries: Vec<Boundary>,
     levels: std::collections::BTreeSet<i32>,
     attribute_values: AttributeValues,
+    /// Whether it has a `user`.
+    names_user: bool,
 }
 
 impl Payload {
@@ -1642,6 +1659,7 @@ fn patched(target: &Target, mut object: Members, body: &[u8]) -> Result<Members,
 /// Rust does not store must not say anything.
 fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPorted> {
     let mut out = Payload::default();
+    let (mut items, mut dimension) = (None, None);
     for (name, raw) in members {
         let is_null = raw.get() == "null";
         if let Some(f) = target.fields.iter().find(|f| f.name == name) {
@@ -1748,7 +1766,11 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
             }
             "attributeValues" => return Err(NotPorted("payload: attribute values")),
             "user" if is_null => {}
-            "user" => return Err(NotPorted("payload: user")),
+            // `BaseIdentifiableObject#setUser`: the creator and the owner, which an update keeps
+            "user" => {
+                ignored_reference(raw)?;
+                out.names_user = true;
+            }
             "href" | "formName" => {
                 string(raw)?;
             }
@@ -1774,11 +1796,38 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 Some(p) if p.collection && p.persisted && !p.owner => {
                     references(raw)?;
                 }
+                Some(_) if name == UNIT_PATH && target.schema.singular == ORGANISATION_UNIT => {
+                    out.values.insert(UNIT_PATH, Stored::Text(string(raw)?));
+                }
+                // `@JsonProperty(access = READ_ONLY)`
+                Some(_) if name == "level" && target.schema.singular == ORGANISATION_UNIT => {}
+                // stored by no type that has it; the getter returns a constant
+                Some(p)
+                    if ["dimensionItemType", "dimensionType"].contains(&p.name.as_str())
+                        && !p.persisted
+                        && string(raw)?.is_some_and(|given| {
+                            p.constants.iter().flatten().any(|c| *c == given)
+                        }) => {}
+                // of a dimension: the members and the id by other names, checked below
+                Some(p) if p.name == "item" && !p.persisted => items = Some(references(raw)?),
+                Some(p) if p.name == "dimension" && !p.persisted => dimension = string(raw)?,
+                Some(p) if p.name == "allItems" && !p.persisted => {
+                    serde_json::from_str::<bool>(raw.get())
+                        .map_err(|_| NotPorted("payload: not a boolean"))?;
+                }
+                // nor are these, where a type only inherits them
+                Some(p) if p.name == "legendSets" && !p.persisted && raw.get() == "[]" => {}
                 // computed ones cannot be set
                 Some(p) if p.writable => return Err(NotPorted("payload: property")),
                 _ => {}
             },
         }
+    }
+    // whichever Java sets last
+    if items.is_some_and(|items| items != out.members)
+        || dimension.is_some_and(|dimension| out.uid != Some(dimension))
+    {
+        return Err(NotPorted("payload: other items or dimension"));
     }
     if !out.translations.is_empty() && !target.has("translations") {
         return Err(NotPorted("type without translations"));
@@ -1859,6 +1908,9 @@ fn payload(target: &Target, Members(members): &Members) -> Result<Payload, NotPo
                 let invalid = match &p.property_type {
                     PropertyType::Text | PropertyType::Identifier => false,
                     PropertyType::Other(kind) if kind == "URL" => !is_url,
+                    // of which Java asks nothing
+                    PropertyType::Other(kind) if kind == "PHONENUMBER" => false,
+                    PropertyType::Other(kind) if kind == "EMAIL" => !is_plain_email(s),
                     PropertyType::Other(kind) if kind == "CONSTANT" => false,
                     _ => return Err(NotPorted("payload: kind of text")),
                 };
@@ -2100,6 +2152,7 @@ async fn write_items(
         option_sets: Vec::new(),
         boundaries: Vec::new(),
         programs: Vec::new(),
+        version: None,
         max_members: None,
         option_combo_limits: None,
         option_combos: Vec::new(),
@@ -2192,6 +2245,7 @@ async fn write(
         option_sets: Vec::new(),
         boundaries: Vec::new(),
         programs: Vec::new(),
+        version: None,
         max_members: max_members(state, schema)?,
         option_combo_limits: option_combo_limits(state, schema)?,
         option_combos: Vec::new(),
@@ -2227,6 +2281,7 @@ async fn write(
     let option_sets = std::mem::take(&mut w.option_sets);
     let boundaries = std::mem::take(&mut w.boundaries);
     let programs = std::mem::take(&mut w.programs);
+    let version = w.version;
     let (old_legends, new_legends) = (
         std::mem::take(&mut w.old_legends),
         std::mem::take(&mut w.new_legends),
@@ -2330,6 +2385,13 @@ async fn write(
         }
         (invalidation.publish_collection(PROGRAM_CLASS, "programIndicators", &programs)).await;
     }
+    if let Some((id, new)) = version {
+        let change = if new { Change::Insert } else { Change::Update };
+        invalidation.publish(change, VERSION_CLASS, id).await;
+    }
+    if schema.singular == ORGANISATION_UNIT && !programs.is_empty() {
+        (invalidation.publish_collection(ORGANISATION_UNIT_CLASS, "children", &programs)).await;
+    }
     if schema.singular == PROGRAM_RULE_ACTION {
         (invalidation.publish_collection(PROGRAM_RULE_CLASS, "programRuleActions", &programs))
             .await;
@@ -2339,6 +2401,27 @@ async fn write(
         (invalidation.publish_collection(OPTION_SET_CLASS, "options", &[id])).await;
     }
     Ok(answer(operation, schema, &uid, parts))
+}
+
+/// Addresses `ValidationUtils#emailIsValid` is sure to accept. It knows more, all domains among it.
+fn is_plain_email(text: &str) -> bool {
+    let word = |s: &str, more: &str| {
+        let plain = |c: char| c.is_ascii_alphanumeric();
+        s.len() < 64
+            && s.starts_with(plain)
+            && s.ends_with(plain)
+            && s.chars().all(|c| plain(c) || more.contains(c))
+    };
+    let Some((name, domain)) = text.split_once('@') else {
+        return false;
+    };
+    let Some((domain, top)) = domain.rsplit_once('.') else {
+        return false;
+    };
+    word(name, ".-_")
+        && !name.contains("..")
+        && domain.split('.').all(|label| word(label, "-"))
+        && ["com", "org", "net", "int", "gov", "edu"].contains(&top)
 }
 
 /// `DocumentObjectBundleHook#URL_PATTERN`
@@ -2575,6 +2658,11 @@ impl ObjectState {
                 data.insert(name.into(), json::string_literal(value));
             }
         }
+        if let Some(Stored::Text(Some(path))) = self.values.get(UNIT_PATH) {
+            let level = path.matches('/').count();
+            data.insert(UNIT_PATH.into(), json::string_literal(path));
+            data.insert("hierarchyLevel".into(), level.to_string());
+        }
         for f in &target.fields {
             let value = match self.values.get(f.name) {
                 Some(Stored::Text(Some(_))) if f.kind == Column::PeriodType => {
@@ -2805,9 +2893,11 @@ struct Writer<'a> {
     option_sets: Vec<i64>,
     /// The period boundaries that are gone and those in their place.
     boundaries: Vec<(Change, i64)>,
-    /// The programs whose indicators have changed, or the program rules whose actions have: Java
-    /// caches both lists.
+    /// The programs whose indicators have changed, the program rules whose actions have, or the
+    /// organisation units whose children have: Java caches these lists.
     programs: Vec<i64>,
+    /// The row of `version` that was written, and whether it is new.
+    version: Option<(i64, bool)>,
     max_members: Option<usize>,
     /// The ids of the legends that are gone and of those in their place.
     old_legends: Vec<i64>,
@@ -2831,6 +2921,7 @@ impl Writer<'_> {
             option_sets: Vec::new(),
             boundaries: Vec::new(),
             programs: Vec::new(),
+            version: None,
             max_members: None,
             option_combo_limits: None,
             option_combos: Vec::new(),
@@ -3061,11 +3152,10 @@ impl Writer<'_> {
                 ),
                 _ => return Err(NotPorted("payload: source of the variable")),
             };
+        // they have to exist all the same
+        self.reference_ids(&payload.values).await?;
         for name in dropped {
-            // it has to exist all the same, which is checked for what is stored
-            if matches!(payload.values.get(name), Some(Stored::Reference(Some(_)))) {
-                return Err(NotPorted("payload: reference the source does not need"));
-            }
+            payload.values.insert(name, Stored::Reference(None));
         }
         if let Some((table, of)) = of {
             let sql = format!("select valuetype from {table} where uid = $1");
@@ -3235,6 +3325,85 @@ impl Writer<'_> {
                 return Err(NotPorted("payload: not in the program"));
             }
         }
+        Ok(())
+    }
+
+    async fn unit_path(&mut self, id: i64) -> Result<String, NotPorted> {
+        sqlx::query_scalar("select path from organisationunit where organisationunitid = $1")
+            .bind(id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)
+    }
+
+    /// `OrganisationUnitObjectBundleHook`. Java moves units: it asks for other rights then.
+    async fn check_organisation_unit(
+        &mut self,
+        payload: &mut Payload,
+        uid: &str,
+        persisted: Option<&Persisted>,
+    ) -> Result<(), NotPorted> {
+        if self.target.schema.singular != ORGANISATION_UNIT {
+            return Ok(());
+        }
+        let day = |name| match payload.values.get(name) {
+            Some(Stored::Date(day)) => Some(day.as_str()),
+            _ => None,
+        };
+        let opening = day("openingDate").ok_or(NotPorted("payload: required property missing"))?;
+        if day("closedDate").is_some_and(|closed| closed < opening) {
+            return Err(NotPorted("payload: closed before it opens"));
+        }
+        let parent = match payload.values.get("parent") {
+            Some(Stored::Reference(Some(uid))) => {
+                let id: Option<i64> = sqlx::query_scalar(
+                    "select organisationunitid from organisationunit where uid = $1",
+                )
+                .bind(uid)
+                .fetch_optional(&mut *self.tx)
+                .await
+                .map_err(db)?;
+                Some(id.ok_or(NotPorted("payload: unknown reference"))?)
+            }
+            _ => None,
+        };
+        if let Some(persisted) = persisted {
+            let before: Option<i64> = sqlx::query_scalar(
+                "select parentid from organisationunit where organisationunitid = $1",
+            )
+            .bind(persisted.id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db)?;
+            if before != parent {
+                return Err(NotPorted("organisation unit moved"));
+            }
+        } else {
+            self.programs.extend(parent);
+        }
+        let path = match (persisted, parent) {
+            (Some(persisted), _) => self.unit_path(persisted.id).await?,
+            (None, Some(parent)) => format!("{}/{uid}", self.unit_path(parent).await?),
+            (None, None) => format!("/{uid}"),
+        };
+        let given = (payload.values).insert(UNIT_PATH, Stored::Text(Some(path.clone())));
+        if let Some(Stored::Text(Some(given))) = given
+            && given != path
+        {
+            return Err(NotPorted("payload: path"));
+        }
+        // `VersionService#updateVersion`, after every change but those of sharing and translations
+        let version: (i64, bool) = sqlx::query_as(
+            "insert into version (versionid, versionkey, versionvalue) \
+             values (nextval('hibernate_sequence'), $1, $2) on conflict (versionkey) \
+             do update set versionvalue = excluded.versionvalue returning versionid, xmax = 0",
+        )
+        .bind(ORGANISATION_UNIT)
+        .bind(uuid::Uuid::new_v4().to_string())
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db)?;
+        self.version = Some(version);
         Ok(())
     }
 
@@ -3542,6 +3711,9 @@ impl Writer<'_> {
         if !dhis_acl::can_create(self.user, self.target.schema) {
             return Err(NotPorted("not allowed"));
         }
+        if payload.names_user {
+            return Err(NotPorted("payload: user"));
+        }
         let uid = payload.uid.take().unwrap_or_else(generate_uid);
         if !is_valid_uid(&uid) {
             return Err(NotPorted("payload: id"));
@@ -3551,6 +3723,8 @@ impl Writer<'_> {
         self.check_rule_variable(&mut payload, &uid).await?;
         self.check_rule(&payload, &uid).await?;
         self.check_rule_action(&payload, None).await?;
+        self.check_organisation_unit(&mut payload, &uid, None)
+            .await?;
         self.check_document(&payload)?;
         self.check_option_set(&mut payload, None).await?;
         let option_set = self.check_option(&mut payload, &uid, None).await?;
@@ -3694,6 +3868,8 @@ impl Writer<'_> {
         self.check_rule_variable(&mut payload, uid).await?;
         self.check_rule(&payload, uid).await?;
         self.check_rule_action(&payload, Some(persisted)).await?;
+        self.check_organisation_unit(&mut payload, uid, Some(persisted))
+            .await?;
         self.check_document(&payload)?;
         self.check_sql_view(uid).await?;
         self.check_option_set(&mut payload, Some(persisted)).await?;
@@ -4700,6 +4876,10 @@ impl Writer<'_> {
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db)?;
+        if self.target.schema.singular == ORGANISATION_UNIT {
+            let path = self.unit_path(persisted.id).await?;
+            (stored.values).insert(UNIT_PATH, Stored::Text(Some(path)));
+        }
         for (name, id) in self.expressions(persisted.id).await? {
             stored.values.insert(name, Stored::Row(id));
         }
@@ -5387,8 +5567,8 @@ mod tests {
                 "payload: date",
             ),
             (
-                r#"{"name":"a","shortName":"b","user":{"id":"x"}}"#,
-                "payload: user",
+                r#"{"name":"a","shortName":"b","user":7}"#,
+                "payload: reference",
             ),
             (
                 r#"{"name":"a\u0000","shortName":"b"}"#,
@@ -5399,6 +5579,21 @@ mod tests {
         }
         let long = format!(r#"{{"name":"a","shortName":"{}"}}"#, "😀".repeat(26));
         assert_eq!(read(&long).err(), Some("payload: invalid value"));
+        // for a creation: `Writer::insert` asks
+        let named = read(r#"{"name":"a","shortName":"b","user":{"id":"x"}}"#).unwrap();
+        assert!(named.names_user);
+        assert!(!read(r#"{"name":"a","shortName":"b"}"#).unwrap().names_user);
+        for (email, plain) in [
+            ("a.b@example.org", true),
+            ("a@b.example.com", true),
+            ("a@b", false),
+            ("a..b@example.org", false),
+            (".a@example.org", false),
+            ("a@example.nosuch", false),
+            ("a@-x.org", false),
+        ] {
+            assert_eq!(is_plain_email(email), plain, "{email}");
+        }
     }
 
     #[test]

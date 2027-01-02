@@ -32,6 +32,8 @@ from urllib.parse import urlsplit
 java, gateway = urlsplit(sys.argv[1]), urlsplit(sys.argv[2])
 db, gateway_container = sys.argv[3], sys.argv[4]
 audit_log = sys.argv[5] if len(sys.argv) > 5 else None
+# the types of which Java takes the time of creation and that of the update separately
+TWO_TIMES = ("options", "documents", "organisationUnits")
 PASSWORDS = {"admin": "district"}
 # objects of corpus/phase2/setup.sh to sort the written one among
 NEIGHBOURS = "Crp0Cnst001,Crp0Cnst002"
@@ -106,7 +108,7 @@ def row(s, uid):
     if not text:
         return None
     r = json.loads(text)
-    if s["type"] not in ("options", "documents"):  # Java takes the two times separately: equal or not by chance
+    if s["type"] not in TWO_TIMES:  # Java takes the two times separately: equal or not by chance
         r["created = lastupdated"] = r["created"] == r["lastupdated"]
     r.pop({"optionvalue": "optionvalueid", "dataapprovalworkflow": "workflowid"}.get(s["table"], s["table"] + "id"))
     (r.get("environments") or []).sort()  # a set
@@ -172,7 +174,7 @@ def audits(s, uid, started, last):
             if name in s.get("sets", []):
                 value.sort(key=json.dumps)
         # a PUT's audit shows a `created` of its own
-        if s["type"] not in ("options", "documents"):
+        if s["type"] not in TWO_TIMES:
             entry["created = lastUpdated"] = entry["created"] == entry["lastUpdated"]
     return {"rows": rows, "lines": lines}
 
@@ -309,7 +311,12 @@ def run(s, send):
     for combo in combos if audit_log else ():
         audits({"type": "options"}, combo, prepared, "CREATE")
     started = time.time()
-    status, headers, text = send(s["method"], s["path"], s.get("body"),
+    body = s.get("body")
+    if s.get("echo"):  # the whole object as Java shows it, which apps change and send back
+        status, _, text = request(java, "GET", f"/api/{s['type']}/{uid}")
+        assert status == 200, (s["name"], status, text[:300])
+        body = json.loads(text) | body
+    status, headers, text = send(s["method"], s["path"], body,
                                  s.get("user", "admin"), s.get("headers"))
     generated = None
     if s.get("generated id"):
@@ -460,6 +467,7 @@ def create_attributes():
             ("Crp0Attr098", "TEXT", False, "option", "--------"),
             ("Crp0Attr099", "TEXT", False, "optionSet", "--------"),
             ("Crp0Attr090", "TEXT", False, "category", "--------"),
+            ("Crp0Attr085", "TEXT", False, "organisationUnit", "--------"),
             ("Crp0Attr088", "TEXT", False, "sqlView", "--------"),
             ("Crp0Attr087", "TEXT", False, "programIndicator", "--------"),
             ("Crp0Attr086", "TEXT", False, "validationRule", "--------"),
@@ -501,6 +509,9 @@ if part := re.fullmatch(r"writes (\d+)/(\d+)", os.environ.get("PART", "")):
     scenarios = [s for s in scenarios if s.get("by turns", s["uid"]) in chosen]
 copy_objects()
 create_attributes()
+# without this row, units created at the same time all want to add it
+sql("insert into version (versionid, versionkey, versionvalue) values (nextval('hibernate_sequence'), 'organisationUnit', 'x') "
+    "on conflict do nothing")
 create_editor({o["type"] for s in scenarios for o in [s, *s.get("others", [])]})
 if os.environ.get("PART") == "other":
     sys.exit()

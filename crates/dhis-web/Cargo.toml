@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+uuid.workspace = true
 axum.workspace = true
 bytes.workspace = true
 dhis-acl.workspace = true
