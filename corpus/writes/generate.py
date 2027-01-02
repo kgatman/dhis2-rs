@@ -95,6 +95,9 @@ class Type:
             s["by turns"] = more.pop("by turns", "sections of " + self.data_set())
             lists = more.pop("data sets", [self.data_set()])
             s["inverse"] = [f"dataSets/{d}?fields=id,sections[id,name]" for d in lists]
+        if self.name == "programStages":
+            s["inverse"] = [f"programs/Crp0Prog01{n}?fields=id,programStages[id,name]" for n in (1, 2)]
+            s["sets"] = ["programStageDataElements", "programStageSections", "notificationTemplates"]
         if self.name == "programStageSections":
             s["inverse"] = ["programStages/Crp0PStg001?fields=id,programStageSections[id,name]"]
         creates = method == "POST" and not sub and "path" not in more
@@ -299,6 +302,8 @@ class Type:
             self.build_data_sets()
         if self.name == "trackedEntityTypes":
             self.build_tracked_entity_types()
+        if self.name == "programStages":
+            self.build_program_stages()
         if self.name == "reports":
             add("create without a design, for Jasper", "POST", {"type": "JASPER_JDBC", "designContent": "-"})
             add("create with the name only", "POST", {p: "-" for p in self.values})
@@ -609,6 +614,95 @@ class Type:
             path=f"/api/sharing?type=trackedEntityType&id={self.uid()}")
         add("delete with attributes", "DELETE", None, few, warm=True)
         add("delete with attributes as another user", "DELETE", None, few, user="corpussuper")
+
+    def build_program_stages(self):
+        """Java writes all data elements of a stage anew with each update."""
+        flags = ("allowprovidedelsewhere", "displayinreports", "allowfuturedate", "renderoptionsasradio", "skipsynchronization", "skipanalytics")
+        columns = ["uid", "code", "dataelementid", "compulsory", "sort_order", "rendertype", *flags, "created", "lastupdated", "lastupdatedby"]
+        key, elements = "programStageDataElements", ("Crp0DEl0000", "Crp0DEl0001", "Crp0DEl0002")
+        def add(name, method, body=None, given=None, ids=True, **more):
+            n = self.uid()[-3:]
+            def element(a):
+                i, v = (a, {}) if isinstance(a, int) else a
+                one = {"id": f"CrpWrSe{'abc'[i]}{n}", "dataElement": {"id": elements[i]}} | v
+                return {k: x for k, x in one.items() if x != "-"}
+            made = lambda v: [element(a) for a in v] if isinstance(v, list) else v
+            fill = lambda v: v | {key: made(v[key])} if isinstance(v, dict) and key in v else v
+            if isinstance(body, list):
+                body = [o | {"value": made(o["value"])} if o["path"] == "/" + key and "value" in o else o for o in body]
+            shown = ", ".join(f"'{c}', {c}" for c in (columns if ids else columns[1:]))
+            self.add(name, method, fill(body), fill(given), **{
+                "members table": ["programstagedataelement", "programstageid", f"jsonb_build_object({shown})", "dataelementid"]} | more)
+        of = lambda *a: {key: list(a)}
+        few = of((0, {"compulsory": True, "sortOrder": 1}), (1, {"displayInReports": True, "sortOrder": 2, "renderType": {"MOBILE": {"type": "DEFAULT"}}}))
+        add("create with elements", "POST", few)
+        add("create with elements, other values", "POST", self.others | few)
+        add("create with a full element", "POST", of((0, {"code": f"E {self.uid()}", "compulsory": False, "allowProvidedElsewhere": True, "displayInReports": True,
+            "allowFutureDate": True, "renderOptionsAsRadio": True, "skipSynchronization": True, "skipAnalytics": True, "sortOrder": -3,
+            "renderType": {"DESKTOP": {"type": "DROPDOWN"}, "MOBILE": {"type": "ICON"}}, "created": "2020-01-02T03:04:05.678",
+            "lastUpdated": "2020-01-02T03:04:05.678", "access": {"read": True}, "displayName": "x", "name": "y", "programStage": {"id": self.uid()},
+            "attributeValues": [], "translations": [], "sharing": {"users": {}, "userGroups": {}}})))
+        add("create with nulls in an element", "POST", of((0, {f: None for f in ("allowProvidedElsewhere", "displayInReports", "allowFutureDate",
+            "renderOptionsAsRadio", "sortOrder", "renderType", "code")})))
+        without = of((0, {"id": "-"}), (1, {"id": "-"}))
+        add("create with elements without ids", "POST", without, ids=False, **{"random ids": True})
+        for what, v in (("an unknown element", {"dataElement": {"id": "Crp0Nosuch1"}}), ("no element", {"dataElement": "-"}), ("a text for a flag", {"displayInReports": "x"}),
+                        ("compulsory null", {"compulsory": None}), ("skipAnalytics null", {"skipAnalytics": None}), ("another stage", {"programStage": {"id": "Crp0PStg001"}}),
+                        ("an unknown render type", {"renderType": {"MOBILE": {"type": "NOSUCH"}}}), ("a slider", {"renderType": {"MOBILE": {"type": "SLIDER", "min": 1}}})):
+            add(f"create with an element with {what}", "POST", of((0, v)), by="java")
+        add("create with an element twice", "POST", of(0, (1, {"dataElement": {"id": elements[0]}})), by="java")
+        add("create with elements null", "POST", {key: None}, by="java")
+        add("create with an element as corpuseditor", "POST", of(0), user="corpuseditor")
+        add("create with a private element as corpuseditor", "POST", of(1), user="corpuseditor", by="java")
+        add("create with a next schedule date", "POST", few | {"nextScheduleDate": {"id": elements[0]}}, by="java")
+        add("create without a program", "POST", {"program": "-"}, by="java")
+        add("create with sections", "POST", {"programStageSections": [{"id": "Crp0Nosuch1"}]}, by="java")
+        add("create with notification templates", "POST", {"notificationTemplates": [{"id": "Crp0Nosuch1"}]}, by="java")
+        add("replace, the same elements", "PUT", few, few, warm=True)
+        add("replace, elements without ids", "PUT", without, few, ids=False, **{"random ids": True})
+        add("replace, a changed element", "PUT", of((0, {"skipAnalytics": True}), 1), few, warm=True)
+        add("replace, other elements", "PUT", of(1, 2), few, warm=True)
+        add("replace, no elements", "PUT", {}, few, warm=True)
+        add("replace, first elements", "PUT", few, {}, warm=True)
+        add("replace, another program", "PUT", {"program": {"id": "Crp0Prog012"}} | few, few, warm=True)
+        add("replace, without the program", "PUT", {"program": "-"}, by="java")
+        add("replace, a style, with elements", "PUT", few | {"style": {"color": "#000"}}, few | {"style": {"color": "#fff"}})
+        add("replace, a style and a program", "PUT", few | {"program": {"id": "Crp0Prog012"}}, few | {"style": {"color": "#fff"}})
+        add("replace, a style and a form", "PUT", few, self.others | few)
+        add("replace, a style and a form, known to Java", "PUT", few, self.others | few, warm=True)
+        name = lambda: [put("name", f"Patched {self.uid()}")]
+        add("patch something else, with elements", "PATCH", name(), few, warm=True)
+        add("patch nothing, with elements", "PATCH", [], few)
+        add("patch something else, other values and elements", "PATCH", name(), self.others | few)
+        add("patch nothing, an element with nulls", "PATCH", [], of((0, {"displayInReports": None, "sortOrder": None})))
+        add("patch the elements", "PATCH", [put(key, [2])], few, warm=True)
+        add("patch: remove the elements", "PATCH", [{"op": "remove", "path": "/" + key}], few)
+        add("patch the program", "PATCH", [put("program", {"id": "Crp0Prog012"})], few, warm=True)
+        add("patch: remove the program", "PATCH", [{"op": "remove", "path": "/program"}], by="java")
+        for flag in ("autoGenerateEvent", "hideDueDate"):
+            add(f"patch something else, {flag} null", "PATCH", name(), {flag: None})
+            add(f"replace with the same, {flag} null", "PUT", {flag: None}, {flag: None})
+        add("set the sharing, with elements", "PUT", {"public": "r-r-----"}, few, sub="/sharing")
+        add("set the translations, with elements", "PUT", {"translations": TRANSLATIONS}, few, sub="/translations")
+        add("access control, with elements", "POST", {"object": {"publicAccess": "r-rw----"}}, few, path=f"/api/sharing?type=programStage&id={self.uid()}")
+        def with_sections(name, method, body=None, given=None, **more):
+            uids = [f"CrpWrSt{i}{self.uid()[-3:]}" for i in "vw"]
+            keeps = more.pop("keeps", uids)
+            keeps = {"programStageSections": [{"id": uids[i] if isinstance(i, int) else i} for i in keeps]} if method == "PUT" and "sub" not in more else {}
+            more["after"] = [["/api/programStageSections", {"id": u, "name": f"Section {u}", "programStage": {"id": self.uid()}, "sortOrder": i,
+                                                            "dataElements": [{"id": elements[i]}]}] for i, u in enumerate(uids)]
+            lists = {"members table": ["programstagesection_dataelements", "programstagesectionid", "dataelementid", "sort_order"]}
+            more["others"] = [{"type": "programStageSections", "table": "programstagesection", "uid": u} | lists for u in uids]
+            add(name, method, body if keeps == {} else (body or few) | keeps, given or few, **{"audited": "UPDATE"} | more)
+        with_sections("replace with the same, with sections", "PUT")
+        with_sections("replace with the same, with sections known to Java", "PUT", warm=True)
+        with_sections("replace, an element less, with sections", "PUT", of(1), warm=True)
+        with_sections("replace, a section less", "PUT", keeps=[1], by="java")
+        with_sections("replace, no sections", "PUT", keeps=[], by="java")
+        with_sections("patch something else, with sections", "PATCH", name(), warm=True)
+        with_sections("patch the elements, with sections", "PATCH", [put(key, [1])], warm=True)
+        with_sections("set the sharing, with sections", "PUT", {"public": "r-r-----"}, sub="/sharing")
+        with_sections("set the translations, with sections", "PUT", {"translations": TRANSLATIONS}, sub="/translations")
 
     def build_data_sets(self):
         """Java writes all elements of a data set anew with each update, and counts its versions."""
@@ -1385,6 +1479,19 @@ TYPES = [
          {"sortOrder": 4, "formName": "form", "description": "about", "style": {"color": "#fff"}},
          invalid=[("code", None), ("sortOrder", "x"), ("style", {})], zero=("sortOrder", "style", "formName"),
          never_deleted=True, attribute="Crp0Attr098", free=True, has=("attributes",)),
+    Type("programStages", "programstage", "CrpWrPSt", {"program": {"id": "Crp0Prog011"}},
+         {"description": "about", "formName": "form", "minDaysFromStart": 3, "repeatable": True, "dataEntryForm": {"id": "Crp0DEFm001"}, "standardInterval": 7,
+          "executionDateLabel": "Seen on", "dueDateLabel": "Due on", "programStageLabel": "Visit", "eventLabel": "One", "eventsLabel": "Many",
+          "autoGenerateEvent": False, "displayGenerateEventBox": False, "generatedByEnrollmentDate": True, "blockEntryForm": True, "remindCompleted": True,
+          "allowGenerateNextVisit": True, "openAfterEnrollment": True, "reportDateToUse": "enrollmentDate", "preGenerateUID": True, "hideDueDate": True,
+          "enableUserAssignment": True, "referral": True, "sortOrder": 4, "featureType": "POINT", "periodType": "Monthly",
+          "validationStrategy": "ON_UPDATE_AND_INSERT", "style": {"color": "#fff"}},
+         zero=("minDaysFromStart", "repeatable", "referral", "autoGenerateEvent", "hideDueDate", "enableUserAssignment", "validationStrategy", "style",
+               "dataEntryForm", "periodType", "sortOrder", "featureType", "eventLabel"),
+         boxed=("enableUserAssignment", "validationStrategy"),
+         invalid=(("featureType", "NOSUCH"), ("validationStrategy", "NOSUCH"), ("periodType", "Nosuch"), ("eventLabel", "x"), ("repeatable", "x"),
+                  ("minDaysFromStart", "x"), ("dataEntryForm", {"id": "Crp0Nosuch1"}), ("program", {"id": "Crp0Nosuch1"})),
+         free=True, never_deleted=True, attribute="Crp0Attr083", has=("sharing", "attributes")),
     Type("dataSets", "dataset", "CrpWrDSe", {"periodType": "Monthly"},
          {"periodType": "Weekly", "categoryCombo": {"id": "Crp0CCmb001"}, "dataEntryForm": {"id": "Crp0DEFm001"}, "notificationRecipients": {"id": GROUP},
           "description": "about", "formName": "form", "style": {"color": "#fff"}, "displayOptions": "{\"a\": 1}", "version": 3, "expiryDays": 2.5,

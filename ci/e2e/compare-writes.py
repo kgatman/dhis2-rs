@@ -83,6 +83,8 @@ def sql(query):
     return p.stdout.strip()
 
 
+# Java deletes their form with them
+FORM_COLUMNS = {"dataSets": "dataentryform", "programStages": "dataentryformid"}
 # Java answers 200 to their deletion, but saves them again with what they are part of
 KEPT = {"programStageSections": ("programstagesection", ["_dataelements", "_programindicators"])}
 
@@ -130,6 +132,8 @@ def row(s, uid):
         r["uuid"] = bool(r["uuid"])
     if s["table"] == "section":  # created anew for each run
         r["datasetid"] = sql(f"select uid from dataset where datasetid = {r['datasetid']}")
+    if s["table"] == "programstagesection" and r["programstageid"]:  # so is this
+        r["programstageid"] = sql(f"select uid from programstage where programstageid = {r['programstageid']}")
     if r.get("optionsetid"):
         r["optionsetid"] = sql(f"select uid from optionset where optionsetid = {r['optionsetid']}")
     if isinstance(r.get("translations"), list):  # a set
@@ -261,6 +265,11 @@ def seen_by_java(s, uid, made_up=None, written_by_java=True):
                 boundaries.sort(key=lambda v: ([str(v.get(k)) for k in time_of], v.get("id", "")))
                 if s.get("random ids"):
                     made_up.extend(v["id"] for v in boundaries if "id" in v and v["id"] not in made_up)
+            for stage in (body, *body.get("programStages", [])):  # a set
+                stage_elements = stage.get("programStageDataElements", [])
+                stage_elements.sort(key=lambda v: (v.get("dataElement", {}).get("id", ""), v.get("id", "")))
+                if s.get("random ids"):
+                    made_up.extend(v["id"] for v in stage_elements if "id" in v and v["id"] not in made_up)
             if s.get("random ids"):
                 made_up.extend(v["id"] for v in body.get("trackedEntityTypeAttributes", []) if "id" in v and v["id"] not in made_up)
             # Java makes up their ids; row() has their names
@@ -408,9 +417,9 @@ def run(s, send, by_java=True):
         time.sleep(0.7)  # for the audits, of which none is known to be the last
         delete_kept(s, target)
     cleaned = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
-    if s["type"] == "dataSets" and (out["row"] or {}).get("dataentryform"):
+    if s["type"] in FORM_COLUMNS and (out["row"] or {}).get(FORM_COLUMNS[s["type"]]):
         # which Java would delete as well
-        detached = request(java, "PATCH", f"/api/dataSets/{target}", [{"op": "remove", "path": "/dataEntryForm"}],
+        detached = request(java, "PATCH", f"/api/{s['type']}/{target}", [{"op": "remove", "path": "/dataEntryForm"}],
                            "admin", {"Content-Type": "application/json-patch+json"})
         assert detached[0] == 200, (s["name"], "form detached", detached)
     cleanup, _, answer = request(java, "DELETE", f"/api/{s['type']}/{target}")
@@ -424,12 +433,12 @@ def run(s, send, by_java=True):
         if status == 404 or status == 500 and not deleted:  # Java fails to audit a deletion
             last = None
         out["audits"] = audits(s, target, started, last)
-        if s["type"] == "dataSets":
+        if s["type"] in FORM_COLUMNS:
             for entries, time_of in ((out["audits"]["rows"], "createdat"), (out["audits"]["lines"], "createdAt")):
                 entries[:] = [e for e in entries if e[time_of] < cleaned]
         if made_up:
             for entry in out["audits"]["rows"] + out["audits"]["lines"]:
-                for made in ("legends", "analyticsPeriodBoundaries"):
+                for made in ("legends", "analyticsPeriodBoundaries", "programStageDataElements"):
                     entry["data"].get(made, []).sort(key=lambda u: made_up.index(u) if u in made_up else -1)
         for combo, name in combos.items():  # deleted before the category combo
             kind = {"type": "options", "sets": ["categoryOptions"]}  # two times, equal or not by chance
@@ -545,6 +554,7 @@ def create_attributes():
             ("Crp0Attr087", "TEXT", False, "programIndicator", "--------"),
             ("Crp0Attr086", "TEXT", False, "validationRule", "--------"),
             ("Crp0Attr084", "TEXT", False, "dataSet", "--------"),
+            ("Crp0Attr083", "TEXT", False, "programStage", "--------"),
             ("Crp0Attr089", "TEXT", False, "legendSet", "--------")):
         status, _, text = request(java, "POST", "/api/attributes", {
             "id": uid, "name": uid, "shortName": uid, "valueType": value_type, "unique": unique, "mandatory": False,
