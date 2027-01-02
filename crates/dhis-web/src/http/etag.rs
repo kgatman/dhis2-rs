@@ -41,14 +41,12 @@ pub fn etag_for(body: &[u8]) -> String {
     format!("\"0{hex}\"")
 }
 
-/// `If-None-Match` comparison as in `ServletWebRequest#checkNotModified` (weak comparison).
+/// `If-None-Match` comparison as in `ServletWebRequest#checkNotModified` (weak comparison; `*` is
+/// for requests that write).
 fn none_match(header: &str, etag: &str) -> bool {
     let strip = |t: &str| t.trim().trim_start_matches("W/").to_string();
     let wanted = strip(etag);
-    header
-        .split(',')
-        .map(str::trim)
-        .any(|t| t == "*" || strip(t) == wanted)
+    header.split(',').map(str::trim).any(|t| strip(t) == wanted)
 }
 
 pub async fn layer(req: Request, next: Next) -> Response {
@@ -131,7 +129,7 @@ mod tests {
         assert!(none_match("\"0abc\"", e));
         assert!(none_match("W/\"0abc\"", e));
         assert!(none_match("\"x\", \"0abc\"", e));
-        assert!(none_match("*", e));
+        assert!(!none_match("*", e));
         assert!(!none_match("\"0abd\"", e));
     }
 

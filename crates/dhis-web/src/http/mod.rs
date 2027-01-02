@@ -33,7 +33,38 @@ pub fn fallback(reason: &'static str) -> Response {
 
 /// A JSON `@ResponseBody` as Spring's Jackson converter writes it: `application/json;charset=UTF-8`,
 /// marked for the reflected-file-download check ([`rfd`]).
-pub fn json_response(body: impl Into<axum::body::Body>) -> Response {
+///
+/// Jackson writes characters outside the BMP as two escapes when it writes bytes, and as they are
+/// when it writes a text: for JSON that Java has as a text already, see [`json_text_response`].
+pub fn json_response(body: impl Into<Vec<u8>>) -> Response {
+    json_text_response(escape_supplementary(body.into()))
+}
+
+/// Characters outside the BMP as escaped surrogates. In JSON they occur in strings only.
+pub fn escape_supplementary(body: Vec<u8>) -> Vec<u8> {
+    // the first byte of four
+    if !body.iter().any(|b| *b >= 0xf0) {
+        return body;
+    }
+    let text = match String::from_utf8(body) {
+        Ok(text) => text,
+        Err(e) => return e.into_bytes(),
+    };
+    let mut out = String::with_capacity(text.len() + 32);
+    for c in text.chars() {
+        if c.len_utf16() == 1 {
+            out.push(c);
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04X}"));
+            }
+        }
+    }
+    out.into_bytes()
+}
+
+/// A JSON response of a text that Java passes on.
+pub fn json_text_response(body: impl Into<axum::body::Body>) -> Response {
     let mut r = Response::new(body.into());
     r.headers_mut().insert(
         http::header::CONTENT_TYPE,
@@ -51,4 +82,16 @@ pub struct RequestContext {
     pub original_path: String,
     /// Registered media-type extension that was stripped (e.g. `json`, `adx.xml`).
     pub extension: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_supplementary;
+
+    #[test]
+    fn only_characters_outside_the_bmp_are_escaped() {
+        let escaped = |s: &str| String::from_utf8(escape_supplementary(s.into())).unwrap();
+        assert_eq!(escaped("\"é\u{2028}\u{ffff}\""), "\"é\u{2028}\u{ffff}\"");
+        assert_eq!(escaped("\"x😀𝄞\""), r#""x\uD83D\uDE00\uD834\uDD1E""#);
+    }
 }

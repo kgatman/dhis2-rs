@@ -229,7 +229,7 @@ async fn get_current_user(
     let settings = match settings_keys(&fields)
         .and_then(|keys| settings_members(&current, keys.as_deref(), keys.is_some()))
     {
-        Ok(m) => m,
+        Ok(m) => object(&m),
         Err(reason) => return fallback(reason),
     };
     let Some(locale) = current
@@ -263,6 +263,7 @@ async fn get_current_user(
         drop(req);
         Impersonation::default()
     };
+    let written = settings.clone();
     let request = MeRequest {
         fields: &fields,
         locale,
@@ -270,8 +271,19 @@ async fn get_current_user(
         impersonation,
     };
     match current_user(db, &user, request).await {
-        Ok(body) => json_response(body, None),
+        Ok(body) => crate::http::json_text_response(around(&body, &written)),
         Err(NotPorted(reason)) => fallback(reason),
+    }
+}
+
+/// What Jackson writes around the settings has its escapes, the settings have their own.
+fn around(body: &str, settings: &str) -> String {
+    let escaped = |part: &str| {
+        String::from_utf8(crate::http::escape_supplementary(part.into())).expect("still UTF-8")
+    };
+    match body.split_once(settings) {
+        Some((before, after)) => format!("{}{settings}{}", escaped(before), escaped(after)),
+        None => escaped(body),
     }
 }
 
@@ -282,10 +294,14 @@ pub(super) fn settings_json(
 ) -> Result<String, &'static str> {
     let snapshot = user.settings.as_ref().ok_or("no user settings snapshot")?;
     let members = settings_members(&CurrentSettings { snapshot }, keys, false)?;
+    Ok(object(&members))
+}
+
+fn object(members: &[(String, String)]) -> String {
     let members: Vec<String> = (members.iter())
         .map(|(key, value)| format!("\"{key}\":{value}"))
         .collect();
-    Ok(format!("{{{}}}", members.join(",")))
+    format!("{{{}}}", members.join(","))
 }
 
 /// `getSettings`: `toJson(false)`, or `toJson(false, key)` for a non-empty `key` set.
@@ -299,7 +315,14 @@ async fn get_settings(
     }
     let keys = params.string_set("key").filter(|keys| !keys.is_empty());
     match settings_json(&user, keys.as_deref()) {
-        Ok(body) => json_response(body, Some("no-cache, private")),
+        Ok(body) => {
+            let mut r = crate::http::json_text_response(body);
+            r.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-cache, private"),
+            );
+            r
+        }
         Err(reason) => fallback(reason),
     }
 }
@@ -331,12 +354,21 @@ async fn get_setting(
             None => return fallback("user setting value"),
         }
     };
-    json_response(body, None)
+    crate::http::json_text_response(body)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_keep_their_characters() {
+        let settings = r#"{"keyStyle":"😀"}"#;
+        let body = format!(r#"{{"name":"😀","settings":{settings},"z":"😀"}}"#);
+        let expected = r#"{"name":"\uD83D\uDE00","settings":{"keyStyle":"😀"},"z":"\uD83D\uDE00"}"#;
+        assert_eq!(around(&body, settings), expected);
+        assert_eq!(around("\"😀\"", settings), r#""\uD83D\uDE00""#);
+    }
 
     #[test]
     fn keys_of_settings_fields() {

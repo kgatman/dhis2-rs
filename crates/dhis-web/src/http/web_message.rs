@@ -88,7 +88,7 @@ impl IntoResponse for WebMessage {
     fn into_response(self) -> Response {
         let status = StatusCode::from_u16(self.http_status_code)
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let body = dhis_core_model::java::json::to_vec(&self);
+        let body = super::escape_supplementary(dhis_core_model::java::json::to_vec(&self));
         let mut resp = Response::new(Body::from(body));
         *resp.status_mut() = status;
         // Written by the Jackson converter (@ResponseBody of the controller advice).

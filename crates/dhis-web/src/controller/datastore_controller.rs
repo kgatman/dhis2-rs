@@ -42,7 +42,7 @@ use super::metadata_object::NotPorted;
 use super::metadata_object::write::{Operation, check_request};
 use crate::cache_invalidation::Change;
 use crate::http::web_message::WebMessage;
-use crate::http::{fallback, json_response};
+use crate::http::{fallback, json_response, json_text_response};
 use crate::params::Params;
 use crate::{AppState, Authenticated};
 
@@ -289,7 +289,7 @@ async fn entries(
         value: "jbvalue",
     };
     let json = (query.answer(&mut connection, &table, &from, owner, namespace)).await?;
-    Ok(no_store(json_response(json)))
+    Ok(no_store(json_text_response(json)))
 }
 
 fn no_namespace(namespace: &str) -> Response {
@@ -374,7 +374,7 @@ async fn entry(
         .map_err(db)?;
     match row {
         None => Ok(no_entry(namespace, key)),
-        Some((Some(value), Some(false))) => Ok(json_response(value)),
+        Some((Some(value), Some(false))) => Ok(json_text_response(value)),
         Some((_, Some(false))) => Err(NotPorted("entry without a value")),
         Some(_) => Err(NotPorted("encrypted entry")),
     }
