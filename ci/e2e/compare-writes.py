@@ -20,8 +20,8 @@ audits of the write are compared as well: the rows in the table `audit` and the 
 
 Scenarios run side by side, so each needs a uid and names of its own.
 
-`ONLY=<text>` runs those with the text in their type or name, `PART="writes 2/3"` the second
-third of them, `PART=other` only makes the objects and the user that the other comparisons need, too.
+`ONLY=<text>` runs those with the text in their type or name, `PART="writes 2/5"` the second
+fifth of them, `PART=other` only makes the objects and the user that the other comparisons need, too.
 
 `warm` lets Java read (and cache) the object and the list before the write.
 """

@@ -42,7 +42,7 @@ jobs:
       fail-fast: false
       matrix:
         # Each on a server of its own: building both images takes 6 minutes, all of this in a row 90.
-        part: ${{ fromJSON(format('["suite","reads","writes 1/3","writes 2/3","writes 3/3","other"{0}]', inputs.baseline && ',"direct"' || '')) }}
+        part: ${{ fromJSON(format('["suite","reads","writes 1/5","writes 2/5","writes 3/5","writes 4/5","writes 5/5","other"{0}]', inputs.baseline && ',"direct"' || '')) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -101,7 +101,7 @@ jobs:
 
       - name: Compare writes, and the rest, with Java
         if: startsWith(matrix.part, 'writes') || matrix.part == 'other'
-        # about a second for each of 5,926 scenarios, divided by three, after starting a stack
+        # about a second for each of 5,926 scenarios, divided by five, after starting a stack
         timeout-minutes: 45
         env:
           PART: ${{ matrix.part }}
