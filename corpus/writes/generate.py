@@ -215,6 +215,28 @@ class Type:
             add("patch the periods", "PATCH", [put("relativePeriods", {"thisMonth": True})])
             add("set the sharing, with a visualization", "PUT", {"public": "r-------"}, self.others, sub="/sharing")
             add("set the translations, with a visualization", "PUT", {"translations": TRANSLATIONS}, self.others, sub="/translations")
+        if self.name == "programRuleVariables":
+            source = lambda s, **v: {"programRuleVariableSourceType": s, "dataElement": "-"} | v
+            stage = source("DATAELEMENT_NEWEST_EVENT_PROGRAM_STAGE", dataElement={"id": "Crp0DEl0000"}, programStage={"id": "Crp0PStg001"})
+            attribute = source("TEI_ATTRIBUTE", trackedEntityAttribute={"id": "Crp0TEA0001"})
+            for what, v in (("of a stage", stage), ("of an attribute", attribute), ("of a newest event", source(
+                    "DATAELEMENT_NEWEST_EVENT_PROGRAM", dataElement={"id": "Crp0DEl0001"})), ("with a value type", {"valueType": "DATE"}),
+                    ("of a stage, with a value type", stage | {"valueType": "DATE"})):
+                add(f"create {what}", "POST", v)
+                add(f"replace by one {what}", "PUT", v, warm=True)
+            add("patch a name", "PATCH", [put("name", f"Patched {self.uid()}")], stage, warm=True)
+            # both programs' lists, which Java has read before
+            programs = {"warm": True, "inverse": [f"programs/{p}?fields=id,programRuleVariables[id,name]" for p in ("Crp0Prog010", "Crp0Prog001")]}
+            add("create, the program's list", "POST", **programs)
+            add("patch the name, the program's list", "PATCH", [put("name", f"Patched {self.uid()}")], **programs)
+            add("replace, another program", "PUT", {"program": {"id": "Crp0Prog001"}}, **programs)
+            add("patch the data element", "PATCH", [put("dataElement", {"id": "Crp0DEl0001"})], warm=True)
+            add("patch the value type", "PATCH", [put("valueType", "DATE")])
+            add("set the translations, with a stage", "PUT", {"translations": TRANSLATIONS}, stage, sub="/translations")
+            for what, v in (("a stage without one", stage | {"programStage": "-"}), ("an attribute without one", attribute | {"trackedEntityAttribute": "-"}),
+                            ("no value type", self.others | {"valueType": None})):
+                add(f"create, {what}", "POST", v, by="java")
+            add("create with references it does not need", "POST", attribute | {"dataElement": {"id": "Crp0DEl0000"}}, by="java")
         if self.name == "sqlViews":
             for p in ("type", "cacheStrategy"):
                 add(f"create without {p}", "POST", {p: "-"})
@@ -859,6 +881,13 @@ TYPES = [
          zero=("cacheStrategy", "designContent", "reportParams", "relativePeriods"), never_deleted=True, has=("sharing",),
          invalid=(("type", "NOSUCH"), ("type", "JASPER_JDBC"), ("type", "-"), ("visualization", {"id": "Crp0Nosuch1"}),
                   ("relativePeriods", {"nosuch": True}), ("reportParams", {"parentOrganisationUnit": True}))),
+    Type("programRuleVariables", "programrulevariable", "CrpWrPRV",
+         {"program": {"id": "Crp0Prog010"}, "programRuleVariableSourceType": "DATAELEMENT_CURRENT_EVENT", "dataElement": {"id": "Crp0DEl0000"}},
+         {"programRuleVariableSourceType": "CALCULATED_VALUE", "dataElement": None, "valueType": "NUMBER", "useCodeForOptionSet": True},
+         zero=("useCodeForOptionSet", "valueType"), boxed=("valueType",), never_deleted=True,
+         invalid=(("programRuleVariableSourceType", "NOSUCH"), ("programRuleVariableSourceType", None), ("program", None),
+                  ("program", {"id": "Crp0Nosuch1"}), ("dataElement", None), ("dataElement", {"id": "Crp0Nosuch1"}),
+                  ("name", "this or that"), ("name", "corpus_var_1"), ("useCodeForOptionSet", "x"))),
     Type("sqlViews", "sqlview", "CrpWrSQL", {"sqlQuery": "select 1", "type": "QUERY", "cacheStrategy": "NO_CACHE"},
          {"sqlQuery": "select uid\nfrom constant", "type": "MATERIALIZED_VIEW", "cacheStrategy": "CACHE_1_HOUR", "description": "about"},
          zero=("description",), never_deleted=True, attribute="Crp0Attr088", has=("sharing", "attributes"),
