@@ -2951,7 +2951,7 @@ backend = "rust"
 note = "PredictorController#addCollectionItem, #deleteCollectionItem"
 
 # --- User data store -------------------------------------------------------------------------
-# ci/e2e/compare-datastore.py. Queries with `fields`, encrypted values and refusals are Java's.
+# ci/e2e/compare-datastore.py. Encrypted values and refusals are Java's.
 [[route]]
 methods = ["GET", "HEAD"]
 path = "/api/userDataStore"
@@ -2962,7 +2962,7 @@ note = "UserDatastoreController#getNamespaces"
 methods = ["GET", "HEAD", "DELETE"]
 path = "/api/userDataStore/{namespace}"
 backend = "rust"
-note = "UserDatastoreController#getKeysInNamespaceLegacy, #deleteNamespace"
+note = "UserDatastoreController#getKeysInNamespaceLegacy, #getEntries, #deleteNamespace"
 
 [[route]]
 methods = ["GET", "HEAD", "POST", "PUT", "DELETE"]

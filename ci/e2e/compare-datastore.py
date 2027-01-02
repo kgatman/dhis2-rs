@@ -11,8 +11,9 @@ the answer with its headers, the rows, and what Java says about the entries afte
 them all before, so it must notice what Rust has written (ADR 0010). The gateway's log tells
 whether Rust has answered; a case that has to be Java's says so.
 """
-import base64, difflib, http.client, json, re, subprocess, sys, time
-from urllib.parse import urlsplit
+import base64, collections, difflib, http.client, itertools, json, re, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote, urlsplit
 
 java, gateway = urlsplit(sys.argv[1]), urlsplit(sys.argv[2])
 db, gateway_container = sys.argv[3], sys.argv[4]
@@ -62,11 +63,13 @@ def prepare(method, path, body=None, user="admin"):
         r = c.getresponse()
         r.read()
         assert r.status == 200, (user, r.status)
-        sessions[user] = c, "; ".join(v.split(";")[0] for k, v in r.getheaders() if k.lower() == "set-cookie")
-    c, cookie = sessions[user]
-    c.request(method, ROOT + path, body if body is None else body.encode(), {"Cookie": cookie, "Content-Type": "application/json"})
+        sessions[user] = "; ".join(v.split(";")[0] for k, v in r.getheaders() if k.lower() == "set-cookie")
+    c = http.client.HTTPConnection(java.hostname, java.port, timeout=60)
+    c.request(method, ROOT + path, body if body is None else body.encode(), {"Cookie": sessions[user], "Content-Type": "application/json"})
     r = c.getresponse()
-    return r.status, r.read().decode()
+    text = r.read().decode()
+    c.close()
+    return r.status, text
 
 
 def fallbacks(since):
@@ -91,7 +94,6 @@ case("GET", N, user="corpuseditor")
 case("GET", N + "/obj", user="corpuseditor")
 case("GET", N + "?username=admin", by="java", user="corpuseditor")
 case("GET", N + "/obj?username=crpnobody", by="java")
-case("GET", N + "?fields=a", by="java")
 case("GET", N + "/obj", by="java", headers={"Accept": "application/xml"})
 case("GET", N + "/obj", headers={"Accept": "application/json"})
 for v in ('"s"', "true", "null", ' {"a": 1} ', '{"a":1,"a":2}', "[]", '"é€😀"', '"\\ud83d\\ude00"', "1.10", "-0", "1E5", '{"b":1,"aa":2,"c":{"z":1}}', "123456789012345678901234567890.123"):
@@ -178,6 +180,100 @@ def run(c, base):
     return {"answer": answer, "rows": json.loads(rows) if rows else None, "java": views()}, reasons
 
 
+# --- queries: they only read, so the same entries serve them all ---
+Q = "crpqry"
+ENTRIES = {
+    "a": '{"n": 1, "s": "Abc", "o": {"x": [1, {"y": 2.50}], "w": {"v": 1}}, "e": "", "b": true}',
+    "b": '{"n": 10, "s": "abd", "z": null, "b": false}', "c": '{"n": "9", "s": "B*c%_\\\\d", "e": []}', "d": '"text"', "e1": "5", "f": "null",
+    "g": '{"n": 2.5, "e": {}, "s": "5", "x-y_z": "[1,2]"}', "h": '{"n": 2147483647, "s": "É\u00e9\\"q", "o": {"x": []}}', "i": "[1, [2, 3], {\"n\": 4}]",
+    "jK": '{"n": -3, "s": "a,b:c", "o": "flat"}', "k5": "true", "l": '""', "m": '{"n": 1.0, "s": "null"}'}
+OPERATORS = ["null", "!null", "empty", "!empty", "in", "!in", "eq", "!eq", "neq", "ne", "lt", "lte", "le", "gt", "gte", "ge", "like", "!like", "$like",
+             "!$like", "like$", "!like$", "ieq", "ilike", "!ilike", "$ilike", "!$ilike", "startswith", "!startswith", "ilike$", "!ilike$", "endswith", "!endswith"]
+VALUES = ["", "1", "10", "2.5", "1.", "99999999999", "-3", "true", "null", "abc", "Abc", "A", "'5'", "a*", "%", "_", "\\", "text", "5", "a", "É", "[a,b]",
+          "[Abc,5,]", "[]", "[1,2]", "{}", '{"v":1}', " ", "a:b", "'", "1" * 400]
+
+
+def queries():
+    for operator, value in itertools.product(OPERATORS, VALUES):
+        for path in ("n", "s", "_", "."):
+            yield {"filter": f"{path}:{operator}:{value}"}
+    for path, operator in itertools.product(("o", "o.x", "e", "z", "b", "x-y_z", "o.x[1].y", "o.w.v", "nope"), ("null", "!null", "empty", "!empty", "eq:true", "!eq:null", "eq:null", "gt:1", "in:[1,2]")):
+        yield {"filter": f"{path}:{operator}"}
+    for f in ("n:eq:1,s:eq:Abc", "n:eq:1,s:eq:abd", "e:empty,n:eq:1", "n:eq:10,e:empty", "s:in:[Abc,abd],n:gt:1", "n:eq:1,", ",n:eq:1", "n", "n:foo:1", "n~eq~1", "n@eq@1", "n::eq::1",
+              "n:EQ:1", "a b:eq:1", "a.b.c.d.e.f.g:eq:1", "s:eq:a,b:c", "s:eq:(a,b)", "s:in:(Abc,abd)", ""):
+        for junction in (None, "AND", "OR", "or", "x"):
+            yield {"filter": f} | ({"rootJunction": junction} if junction else {})
+    for f in ("", "n", "n,s", "s,n", "n,n", "o.x", "o[x]", "o[x,w]", "o[x,w[v]],n", "o.x[1]", "o[x[1[y]]]", "o(x)", "n~hoist(num)", "n~hoist(a.b),s~hoist(a.c)", "o[x~hoist(y)]", "n~hoist()",
+              "n~hoist(a\"b)", "n~foo(a)", "n~hoist(", "~hoist(a)", "_", "nope", "n,nope", ",n,", "a b", "a_b", "n!", "a..b", "a.b.c.d.e.f", "a.b.c.d.e.f.g", "é", "n]", "n],s", "o[x]w", "o[x],o[w]", "o,o[x]",
+              "o[x],n,o[w]", ".,n", "n,.", "o[.]", "[n]", "z", "b"):
+        for more in ({}, {"includeAll": "true"}, {"headless": "true"}):
+            yield {"fields": f} | more
+    for path, way in itertools.product(("_", ".", "n", "s", "o", "o.x", "nope", "e"), ("", ":asc", ":desc", ":nasc", ":ndesc", ":DESC", "~desc", "::desc", ":", ":bad", ":asc:x")):
+        yield {"order": path + way, "pageSize": "20"}
+        yield {"order": path + way, "filter": "n:gt:0", "fields": "n"}
+    for page, size in itertools.product(("1", "2", "0", "-1", "99", "2147483647", "", "x", "2147483648"), ("3", "0", "-1", "99999", "2147483647", "", "x")):
+        yield {"page": page, "pageSize": size}
+    for name, value in itertools.product(("paging", "headless", "includeAll"), ("true", "false", "TRUE", "1", "0", "yes", "on", "Off", "no", " true ", "", "x")):
+        yield {name: value, "pageSize": "3"}
+    yield {"order": ""}
+
+
+def query(raw):
+    path = f"/{Q}?{raw}"
+    answers = []
+    for base in (java, gateway):
+        status, headers, text = request(base, "GET", path)
+        # Java's message about a value given twice has the address of the array
+        masked = re.sub(r"(\[Ljava\.lang\.String;)@[0-9a-f]+", r"\1", text)
+        if masked != text:
+            headers = [h for h in headers if h[0] != "content-length"]
+        answers.append((status, headers, masked))
+    return *answers, answers[0][0]
+
+
+def sent_on(raws):
+    """Those of the queries that the gateway leaves to Java."""
+    started = time.time()
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda raw: request(gateway, "GET", f"/{Q}?{raw}"), raws))
+    if not fallbacks(started):
+        return []
+    half = len(raws) // 2
+    return raws if not half else sent_on(raws[:half]) + sent_on(raws[half:])
+
+
+def compare_queries():
+    """Java has to be asked only for what it refuses. That is counted for all at once: they run side by side."""
+    for key, value in ENTRIES.items():
+        assert prepare("POST", f"/{Q}/{key}", value)[0] in (201, 409), key
+    sql("analyze userkeyjsonvalue")
+    raws = list(dict.fromkeys(
+        "&".join(f"{k}={quote(v, safe='')}" for k, v in ({"fields": ".,n"} | q).items()) for q in queries()))
+    raws += ["fields=n&fields=s", "fields=n&filter=n:eq:1&filter=s:eq:Abc", "fields=n&order=n&order=s", "fields=n&page=1&page=2", "fields=n&page=2&page=1&pageSize=2&pageSize=x", "fields=n&page=x&page=1",
+             "fields=n&headless=true&headless=false", "fields=n&includeAll=true&includeAll=false", "fields=n&includeAll=&includeAll=true",
+             "fields=n&rootJunction=OR&rootJunction=AND&filter=n:eq:1,n:eq:10", "fields=.&username=corpuseditor"]
+    raws = [r for r in raws if only in "GET /" + Q + "?" + r]
+    bad, refused, accepted, started = 0, 0, [], time.time()
+    with ThreadPoolExecutor(8) as pool:
+        for raw, (a, b, status) in zip(raws, pool.map(query, raws)):
+            refused += status != 200
+            if status == 200:
+                accepted.append(raw)
+            if a != b:
+                bad += 1
+                print("FAIL query", raw[:200], "\n    java   ", a[0], a[2][:300], "\n    gateway", b[0], b[2][:300])
+                if a[2] == b[2]:
+                    print("    headers", a[1], b[1])
+    reasons = fallbacks(started)
+    if len(reasons) != refused:
+        bad += 1
+        print("    reasons", collections.Counter(reasons))
+        print(f"FAIL Java refuses {refused} queries, but has been asked for {len(reasons)}:", *sent_on(accepted), sep="\n    ")
+    sql(f"delete from userkeyjsonvalue where namespace = '{Q}'")
+    print(f"queries: {len(raws) - bad} of {len(raws)} equal, {len(raws) - refused} of them answered by Rust")
+    return bad
+
+
 failed = 0
 only = sys.argv[5] if len(sys.argv) > 5 else ""
 chosen = [c for c in CASES if only in f"{c['method']} {c['path']}"]
@@ -193,4 +289,4 @@ for c in chosen:
         print("\n".join("    " + line for line in list(difflib.unified_diff(*text, "java", "gateway", "", "", 1))[:30]))
 sql(f"delete from userkeyjsonvalue where namespace like '{NS}%'")
 print(f"data store: {len(chosen) - failed} of {len(chosen)} equal")
-sys.exit(bool(failed))
+sys.exit(bool(failed + compare_queries()))

@@ -4,7 +4,7 @@
 //! |---|---|---|
 //! | `getNamespaces` | `GET /api/userDataStore` | ported |
 //! | `getKeysInNamespace`, `getKeysInNamespaceLegacy` | `GET /api/userDataStore/{namespace}[/keys]` | ported |
-//! | `getEntries` | `GET /api/userDataStore/{namespace}?fields=` | Java |
+//! | `getEntries` | `GET /api/userDataStore/{namespace}?fields=` | ported, see [`super::datastore_query`] |
 //! | `getEntry`, `addEntry`, `putUserValue`, `deleteEntry` | `/api/userDataStore/{namespace}/{key}` | ported |
 //! | `deleteNamespace` | `DELETE /api/userDataStore/{namespace}` | ported |
 //!
@@ -30,6 +30,7 @@ use http_body_util::BodyExt;
 use serde::de::IgnoredAny;
 use sqlx::PgConnection;
 
+use super::datastore_query::{DatastoreQuery, Table};
 use super::me_controller::json_only;
 use super::metadata_object::NotPorted;
 use super::metadata_object::write::{Operation, check_request};
@@ -39,6 +40,10 @@ use crate::http::{fallback, json_response};
 use crate::params::Params;
 use crate::{AppState, Authenticated};
 
+const TABLE: Table = Table {
+    key: "userkey",
+    value: "jbvalue",
+};
 const PATH: &str = "/api/userDataStore";
 const CLASS: &str = "org.hisp.dhis.userdatastore.UserDatastoreEntry";
 
@@ -188,6 +193,25 @@ async fn list(
     }))
 }
 
+/// `getEntries`
+async fn entries(
+    state: &AppState,
+    user: &CurrentUser,
+    namespace: &str,
+    asked: &Asked,
+) -> Result<Response, NotPorted> {
+    if !asked.json {
+        return Err(NotPorted("content negotiation"));
+    }
+    let query = DatastoreQuery::parse(&asked.params)?;
+    let pool = state.db.as_ref().ok_or(NotPorted("no database"))?;
+    let mut connection = pool.acquire().await.map_err(db)?;
+    let (owner, _) = users(&mut connection, user, &asked.params).await?;
+    let from = "from userkeyjsonvalue where userid = $1 and namespace = $2";
+    let json = (query.answer(&mut connection, &TABLE, from, Some(owner), namespace)).await?;
+    Ok(no_store(json_response(json)))
+}
+
 fn no_namespace(namespace: &str) -> Response {
     WebMessage::not_found(format!("Namespace not found: '{namespace}'")).into_response()
 }
@@ -214,8 +238,9 @@ async fn get_keys(
     let Ok(Path(namespace)) = path else {
         return fallback("path variable");
     };
-    if !Params::parse(req.uri().query()).all("fields").is_empty() {
-        return fallback("data store query");
+    let asked = Asked::of(&req);
+    if !asked.params.all("fields").is_empty() {
+        return answer(entries(&state, &user, &namespace, &asked).await);
     }
     answer(list(&state, &user, Some(&namespace), &Asked::of(&req)).await)
 }
