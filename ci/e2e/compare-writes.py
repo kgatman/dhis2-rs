@@ -109,6 +109,7 @@ def row(s, uid):
     if s["type"] not in ("options", "documents"):  # Java takes the two times separately: equal or not by chance
         r["created = lastupdated"] = r["created"] == r["lastupdated"]
     r.pop({"optionvalue": "optionvalueid", "dataapprovalworkflow": "workflowid"}.get(s["table"], s["table"] + "id"))
+    (r.get("environments") or []).sort()  # a set
     if r.get("optionsetid"):
         r["optionsetid"] = sql(f"select uid from optionset where optionsetid = {r['optionsetid']}")
     if isinstance(r.get("translations"), list):  # a set
@@ -169,7 +170,7 @@ def audits(s, uid, started, last):
         entry.get("translations", []).sort(key=json.dumps)
         for name, value in entry.items():
             if name in s.get("sets", []):
-                value.sort()
+                value.sort(key=json.dumps)
         # a PUT's audit shows a `created` of its own
         if s["type"] not in ("options", "documents"):
             entry["created = lastUpdated"] = entry["created"] == entry["lastUpdated"]
