@@ -491,11 +491,21 @@ def compare(s):
         return [f"stopped: {e!r}"[:600]], []
 
 
+# Java's audit of an object that it writes while another thread loads the attribute of a value: both are
+# null there, though it stores them. Only what Java has written is repeated for it.
+LOST_ATTRIBUTE = re.compile(r'"attribute": \{\s*"id": null\s*\},\s*"value": null')
+
+
 def compared(s):
     expected = run(s, lambda *args: request(java, *args))
+    for _ in range(3):
+        if not LOST_ATTRIBUTE.search(expected):
+            break
+        print("again:", s["type"] + ":", s["name"], "(Java's audit lost an attribute)", flush=True)
+        expected = run(s, lambda *args: request(java, *args))
     actual, reasons = through_gateway(s)
     for _ in range(3):  # with another scenario: says nothing about this one
-        if "database deadlock" not in reasons:
+        if "database deadlock" not in reasons and not (reasons and LOST_ATTRIBUTE.search(actual)):
             break
         actual, reasons = through_gateway(s)
     problems = []

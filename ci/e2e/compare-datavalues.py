@@ -345,7 +345,7 @@ def run(c, base):
     success = answer[0] < 300 and c["method"] not in ("GET", "HEAD")
     names = "select (to_jsonb(d) - 'created' - 'lastupdated' - 'datavalueauditid' || jsonb_build_object('created', case when d.created > '2024-07-01' then 'now' else d.created::text end"
     rows = sql(f"{names}, 'updated', case when lastupdated > '2024-07-01' then 'now' else lastupdated::text end, 'same', created = lastupdated, "
-               "'recent', abs(extract(epoch from now() at time zone 'utc' - greatest(created, lastupdated))) < 60))::text from datavalue d order by dataelementid, periodid, sourceid, attributeoptioncomboid")
+               "'recent', abs(extract(epoch from now() at time zone 'utc' - greatest(created, lastupdated))) < 60))::text from datavalue d order by dataelementid, periodid, sourceid, categoryoptioncomboid, attributeoptioncomboid")
     history = sql(f"{names}))::text from datavalueaudit d order by datavalueauditid")
     period = sql("select to_jsonb(p) - 'periodid' from period p where iso = '202310'")
     # the period has another id each time
