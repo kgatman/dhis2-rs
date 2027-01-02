@@ -95,3 +95,4 @@ python3 "$repo/ci/e2e/compare-datastore.py" "$java" "$gateway" "$db" "$gw" | tee
 python3 "$repo/ci/e2e/compare-settings.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-settings.log"
 python3 "$repo/ci/e2e/compare-http.py" "$java" "$gateway" | tee "$logs/compare-http.log"
 python3 "$repo/ci/e2e/compare-tracker.py" "$java" "$gateway" "$gw" | tee "$logs/compare-tracker.log"
+python3 "$repo/ci/e2e/compare-analytics.py" "$java" "$gateway" "$db" "$gw" | tee "$logs/compare-analytics.log"

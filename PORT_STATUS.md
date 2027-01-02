@@ -20,7 +20,7 @@ _Read this first at the start of every session; update it at the end._
 
 | Inventory | Total | `java` | `rust-shadow` | `rust` |
 |---|---:|---:|---:|---:|
-| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2487 | 0 | 616 |
+| Endpoint rows (method × path), `docs/inventory/endpoints.csv` | 3103 | 2486 | 0 | 617 |
 | — distinct handler methods | 770 | 747 | 0 | 23 |
 | — controllers | 196 | 196 | 0 | 0 |
 | Job types, `docs/inventory/jobs.csv` | 43 | 43 | 0 | 0 |
@@ -689,6 +689,20 @@ Tracer bullet that built the shared Web API layer every later endpoint reuses:
 - Java's: events of tracked entities, relationships where there are any, identifiers other than
   UIDs, several category options (their order is that of a set), and transformers in `fields`.
 - `ci/e2e/compare-tracker.py`: some 320 requests of six users, with data that Java imports.
+
+## Analytics
+
+- `GET /api/analytics` (`analytics_controller.rs`, SQL and values in `dhis-analytics`) when it asks for
+  data elements (`dx`), periods (`pe`) and organisation units (`ou`), the last two as dimensions or filters: numeric
+  data elements with the aggregation `SUM`, `AVERAGE`, `COUNT`, `MIN` or `MAX`; months, quarters,
+  half-years and years; organisation units by uid. `skipMeta`, `skipData`, `ignoreLimit` and `displayProperty` too.
+- Java makes the tables. Where they are not in the database of the gateway, Java answers.
+- Java's: everything else, above all indicators, relative periods, levels and groups of
+  organisation units, category dimensions, averages of data of longer periods than asked for, data
+  approval, users with dimension constraints, names of periods in other languages than English, and what it refuses.
+- As in Java, the names of parent units are left out (it looks for them in a list it never
+  fills), and the order of rows is that of a hash table. Java's depends on the number of processors too.
+- `ci/e2e/compare-analytics.py`: some 1,200 requests of six users, with data and tables that Java makes.
 
 ## The data stores
 

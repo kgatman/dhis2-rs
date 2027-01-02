@@ -529,6 +529,9 @@ version = "0.1.0"
 [[package]]
 name = "dhis-analytics"
 version = "0.1.0"
+dependencies = [
+ "dhis-core-model",
+]
 
 [[package]]
 name = "dhis-auth"
@@ -654,6 +657,7 @@ dependencies = [
  "axum",
  "bytes",
  "dhis-acl",
+ "dhis-analytics",
  "dhis-auth",
  "dhis-config",
  "dhis-core-model",
